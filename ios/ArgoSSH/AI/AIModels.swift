@@ -671,7 +671,8 @@ enum DangerCommandGuard {
                 }
             }
             if cmd == "iptables" || cmd == "ip6tables" {
-                if rest.contains("-F") || rest.contains("--flush") {
+                // normalized 已小写：原文 -F 变 -f，--flush 归一为 -F，两者都查
+                if rest.contains("-F") || rest.contains("-f") {
                     return "清空防火墙规则"
                 }
             }
@@ -745,7 +746,16 @@ enum DangerCommandGuard {
             if firstRaw.contains("="), !firstRaw.hasPrefix("-") { return false }
             let first = baseName(firstRaw)
             guard allowed.contains(first) else { return false }
-            let args = Array(ws.dropFirst()).map { $0.lowercased() }
+            let rawArgs = Array(ws.dropFirst())
+            let args = rawArgs.map { $0.lowercased() }
+            for rawArg in rawArgs {
+                // -K（ss 杀连接 / grep 读文件）、-O 大小写敏感，小写化后会丢，必须查原文；
+                // 合并短选项如 -tK 同样拒绝
+                let rawName = String(rawArg.split(separator: "=").first ?? "")
+                if writeParams.contains(rawName) { return false }
+                if rawName.hasPrefix("-"), !rawName.hasPrefix("--"),
+                   rawName.contains("K") || rawName.contains("O") { return false }
+            }
             for arg in args {
                 let name = String(arg.split(separator: "=").first ?? "")
                 if writeParams.contains(name) { return false }

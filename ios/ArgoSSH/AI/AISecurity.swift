@@ -221,7 +221,7 @@ enum AIDestructiveGuard {
             (#"\bkill\s+\S"#, "杀进程（kill）"),
             (#"\bcp\b[^|;]*\s/dev/null\s+\S"#, "用 /dev/null 覆盖文件（cp）"),
             (#"\b(mke2fs|mkswap)\b"#, "格式化文件系统/交换区"),
-            (#"\biptables\b[^|;]*\s-F\b"#, "清空防火墙规则（iptables）"),
+            (#"\biptables\b[^|;]*\s-[fF]\b"#, "清空防火墙规则（iptables）"),
             (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b"#, "下载脚本直接管道执行"),
             (#"\b(ba|z|da)?sh\s+<\(\s*(curl|wget)"#, "下载脚本直接执行（进程替换）"),
             (#"\bfind\b[^|;]*(-delete|-exec\s+rm)"#, "批量删除文件（find -delete）"),
