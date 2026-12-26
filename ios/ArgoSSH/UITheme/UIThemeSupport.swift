@@ -92,6 +92,29 @@ extension Font {
     }
 }
 
+extension Color {
+    /// WCAG 相对亮度 0...1。
+    var relativeLuminance: Double {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func lin(_ v: CGFloat) -> Double {
+            let d = Double(min(max(v, 0), 1))
+            return d <= 0.03928 ? d / 12.92 : pow((d + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+    /// 亮色背景判定（相对亮度 > 0.5）。
+    var isLight: Bool { relativeLuminance > 0.5 }
+}
+
+/// 对方工程的音效入口占位：空实现，不发声。
+enum SoundEffects {
+    enum Effect {
+        case rise, fall, pop, dismiss, tap
+    }
+    static func play(_ effect: Effect) {}
+}
+
 enum Haptics {
     @MainActor static func soft() {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
