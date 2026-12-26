@@ -2,6 +2,9 @@ import SwiftUI
 
 /// ui-rework 分支：底部三标签（服务器 / AI 聊天 / 设置），主题来自移植的 APP 主题系统。
 struct RootTabView: View {
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         TabView {
             ServerListView()
@@ -12,6 +15,17 @@ struct RootTabView: View {
             .tabItem { Label("AI 聊天", systemImage: "bubble.left.and.bubble.right") }
             AppSettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
+        }
+        // 主题系统的日夜必须跟随 App 实际外观（日间/夜间/跟随系统），
+        // 否则卡面按夜间色、文字按日间色，会黑卡黑字。
+        .onAppear { syncTheme() }
+        .onChange(of: colorScheme) { _, _ in syncTheme() }
+    }
+
+    private func syncTheme() {
+        let target: AppTheme = colorScheme == .dark ? .dark : .light
+        if themeManager.selectedTheme != target {
+            themeManager.selectedTheme = target
         }
     }
 }

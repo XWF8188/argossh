@@ -131,7 +131,7 @@ struct AIScriptCard: View {
         }
         .padding(GlassTheme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: GlassTheme.cardRadius))
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
     }
 }
 
@@ -188,6 +188,6 @@ struct AIToolOutputCard: View {
         }
         .padding(GlassTheme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: GlassTheme.cardRadius))
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
     }
 }

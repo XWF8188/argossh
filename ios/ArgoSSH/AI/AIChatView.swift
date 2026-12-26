@@ -953,8 +953,7 @@ struct AIChatView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(GlassTheme.cardPadding)
-                        .glassEffect(.regular.interactive(),
-                                     in: .rect(cornerRadius: GlassTheme.cardRadius))
+                        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
                     }
                     .buttonStyle(.plain)
                     .disabled(selectedServer == nil)

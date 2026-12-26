@@ -88,11 +88,11 @@ struct GlassFieldModifier: ViewModifier {
             .padding(.vertical, 9)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(colorScheme == .dark ? 0.10 : 0.45))
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.04))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.18 : 0.65), lineWidth: 1)
+                    .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10), lineWidth: 1)
             )
     }
 }

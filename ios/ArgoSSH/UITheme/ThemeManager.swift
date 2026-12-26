@@ -902,7 +902,7 @@ class ThemeManager: @unchecked Sendable {
     }
 
     var liquidGlassEnabled: Bool = {
-        if UserDefaults.standard.object(forKey: "APP.liquidGlass") == nil { return false }
+        if UserDefaults.standard.object(forKey: "APP.liquidGlass") == nil { return true }
         return UserDefaults.standard.bool(forKey: "APP.liquidGlass")
     }() {
         didSet {
@@ -917,7 +917,7 @@ class ThemeManager: @unchecked Sendable {
         if let stored = UserDefaults.standard.object(forKey: "APP.liquidGlass") as? Bool {
             return stored ? 1 : 0
         }
-        return 0
+        return 1
     }() {
         didSet {
             let clamped = min(max(glassIntensity, 0), 1)
@@ -1009,7 +1009,7 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
-    var accentColor: Color = Color(hex: "#007AFF") {
+    var accentColor: Color = Color(hex: "#7359F2") {
         didSet {
             accentForeground = readableAccent()
             updateWindowTintColor()
@@ -1019,7 +1019,7 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
-    private(set) var accentForeground: Color = Color(hex: "#007AFF")
+    private(set) var accentForeground: Color = Color(hex: "#7359F2")
 
     var useCustomBackground: Bool = UserDefaults.standard.bool(forKey: "APP.customBackgroundOn") {
         didSet {
@@ -1331,14 +1331,15 @@ class ThemeManager: @unchecked Sendable {
 
     private init() {
         let defaults = UserDefaults.standard
-        let needsGlassReset = !defaults.bool(forKey: "APP.glassDefaultV2")
+        // ArgoSSH 分支默认开液态玻璃（APP 式观感）；V3 重置一次，之后尊重用户开关。
+        let needsGlassReset = !defaults.bool(forKey: "APP.glassDefaultV3")
         if needsGlassReset {
-            defaults.removeObject(forKey: "APP.liquidGlass")
-            defaults.removeObject(forKey: "APP.glassIntensity")
+            defaults.set(true, forKey: "APP.liquidGlass")
+            defaults.set(1.0, forKey: "APP.glassIntensity")
             defaults.removeObject(forKey: "APP.glassStyle")
-            defaults.set(true, forKey: "APP.glassDefaultV2")
-            liquidGlassEnabled = false
-            glassIntensity = 0
+            defaults.set(true, forKey: "APP.glassDefaultV3")
+            liquidGlassEnabled = true
+            glassIntensity = 1
             glassStyle = nil
         }
         if defaults.string(forKey: "APP.glassStyle") == GlassStyle.frosted.rawValue {
@@ -1352,8 +1353,13 @@ class ThemeManager: @unchecked Sendable {
             glassIntensity = 0.32
         }
 
-        if let theme = Self.storedTheme() {
-            selectedTheme = theme
+        // 首帧日夜按 App 外观设置（appearance）定，避免日间先闪黑卡；
+        // 之后由 RootTabView 按实际 colorScheme 持续同步。
+        switch defaults.string(forKey: "appearance") {
+        case "light": selectedTheme = .light
+        case "dark": selectedTheme = .dark
+        default:
+            selectedTheme = Self.currentInterfaceStyle() == .dark ? .dark : .light
         }
 
         updateAccentColor()
@@ -1382,7 +1388,7 @@ class ThemeManager: @unchecked Sendable {
     }
 
     private func updateAccentColor() {
-        let savedColorHex = UserDefaults.standard.string(forKey: "APP.userTintColor") ?? "#007AFF"
+        let savedColorHex = UserDefaults.standard.string(forKey: "APP.userTintColor") ?? "#7359F2"
         guard savedColorHex != lastAppliedAccentHex else { return }
         let newColor = Color(hex: savedColorHex)
 
@@ -1653,14 +1659,8 @@ class ThemeManager: @unchecked Sendable {
     }
 
     func updateUserInterfaceStyle() {
-        let target: UIUserInterfaceStyle = selectedTheme == .light ? .light : .dark
-
-        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        for scene in windowScenes {
-            for window in scene.windows where window.overrideUserInterfaceStyle != target {
-                window.overrideUserInterfaceStyle = target
-            }
-        }
+        // 日夜由 ArgoSSH 的 preferredColorScheme 统一控制，这里不强制窗口样式，
+        // 否则「跟随系统」会被钉死、切系统外观不跟随。
 
         UserDefaults.standard.set(selectedTheme.rawValue, forKey: "Feather.userInterfaceStyle")
 

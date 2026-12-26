@@ -597,7 +597,7 @@ struct DeployView: View {
                     .padding(12)
                     .background(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color.black.opacity(0.28))
+                            .fill(Color(red: 0.07, green: 0.07, blue: 0.12))
                     )
                     .foregroundStyle(Color.white.opacity(0.92))
                     .tint(.cyan)

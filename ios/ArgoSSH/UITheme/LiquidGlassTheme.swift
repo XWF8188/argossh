@@ -70,7 +70,9 @@ struct LiquidGlassSurfaceModifier: ViewModifier {
 
         if glassStyle?.isClear == true, themeManager.presetCardOpacity == nil { return nil }
         guard themeManager.useCustomSurface || themeManager.useCustomBackground else { return themeManager.defaultSurfaceTint }
-        let alpha = (themeManager.presetCardOpacity ?? (isGlassPreset ? skin.tintAlpha : (colorScheme == .dark ? 0.55 : 0.72))) * themeManager.glassIntensity
+        // 玻璃强度只调质感：卡面染色设下限，强度拉到 0 文字对比也不塌。
+        let baseAlpha = themeManager.presetCardOpacity ?? (isGlassPreset ? skin.tintAlpha : (colorScheme == .dark ? 0.55 : 0.72))
+        let alpha = baseAlpha * (0.55 + 0.45 * themeManager.glassIntensity)
         return themeManager.surfacePrimary.opacity(alpha)
     }
 
@@ -768,8 +770,34 @@ final class BackdropImageCache {
                     options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
                 )
             }
-            let glow = mix(base, accent, (dark ? 0.16 : 0.10) * glowBoost)
-            if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [glow.cgColor, glow.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) {
+            // APP 式彩色光晕：蓝/紫/粉/青四团柔光，日间淡彩、夜间深邃。
+            let glowColors: [UIColor] = [
+                UIColor(red: 0.25, green: 0.55, blue: 1.0, alpha: 1),
+                UIColor(red: 0.55, green: 0.35, blue: 1.0, alpha: 1),
+                UIColor(red: 1.0, green: 0.45, blue: 0.75, alpha: 1),
+                UIColor(red: 0.20, green: 0.85, blue: 0.95, alpha: 1)
+            ]
+            let glowCenters: [CGPoint] = [
+                CGPoint(x: size.width * 0.15, y: size.height * 0.08),
+                CGPoint(x: size.width * 0.90, y: size.height * 0.28),
+                CGPoint(x: size.width * 0.10, y: size.height * 0.62),
+                CGPoint(x: size.width * 0.85, y: size.height * 0.92)
+            ]
+            for (color, center) in zip(glowColors, glowCenters) {
+                let glow = mix(base, color, (dark ? 0.42 : 0.30) * glowBoost)
+                if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [glow.cgColor, glow.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) {
+                    cg.drawRadialGradient(
+                        radial,
+                        startCenter: center,
+                        startRadius: 0,
+                        endCenter: center,
+                        endRadius: size.width * 1.1,
+                        options: []
+                    )
+                }
+            }
+            let accentGlow = mix(base, accent, (dark ? 0.16 : 0.10) * glowBoost)
+            if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [accentGlow.cgColor, accentGlow.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) {
                 cg.drawRadialGradient(
                     radial,
                     startCenter: CGPoint(x: size.width * 0.2, y: size.height * 0.1),

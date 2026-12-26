@@ -95,10 +95,10 @@ struct RunLogView: View {
                     .id("logBottom")
             }
             .background(
+                // 终端深色底日夜一致，亮绿字对比才稳（日间半透明黑会发灰）。
                 RoundedRectangle(cornerRadius: GlassTheme.cardRadius, style: .continuous)
-                    .fill(Color.black.opacity(0.55))
+                    .fill(Color(red: 0.04, green: 0.05, blue: 0.09))
             )
-            .glassEffect(.regular, in: .rect(cornerRadius: GlassTheme.cardRadius))
             .onChange(of: logText) { _, _ in
                 proxy.scrollTo("logBottom", anchor: .bottom)
             }
@@ -138,7 +138,7 @@ struct RunLogView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+                            .themedGlassCard(cornerRadius: 16)
                         }
                     }
                 }
