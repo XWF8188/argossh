@@ -8,9 +8,10 @@ struct ArgoSSHApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ServerListView()
+            RootTabView()
                 .environmentObject(serverStore)
                 .environmentObject(aiStore)
+                .environment(ThemeManager.shared)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

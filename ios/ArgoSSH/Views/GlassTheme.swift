@@ -45,45 +45,10 @@ enum GlassTheme {
 /// 全局固定背景：蓝/紫/粉光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
 /// 深色/浅色各一套（colorScheme 适配），浅色是淡彩光晕，深色是深蓝紫光晕。
 struct GlassBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: baseColors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            orb(color: .blue, size: 340, x: -120, y: -260)
-            orb(color: .purple, size: 380, x: 140, y: -60)
-            orb(color: .pink, size: 300, x: -140, y: 240)
-            orb(color: .cyan, size: 260, x: 150, y: 380)
-        }
-        .ignoresSafeArea()
+        LiquidGlassBackdrop()
     }
 
-    private var baseColors: [Color] {
-        if colorScheme == .dark {
-            return [
-                Color(red: 0.05, green: 0.06, blue: 0.16),
-                Color(red: 0.10, green: 0.07, blue: 0.24),
-                Color(red: 0.16, green: 0.06, blue: 0.20)
-            ]
-        }
-        return [
-            Color(red: 0.86, green: 0.90, blue: 1.00),
-            Color(red: 0.92, green: 0.87, blue: 1.00),
-            Color(red: 1.00, green: 0.88, blue: 0.94)
-        ]
-    }
-
-    private func orb(color: Color, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
-        Circle()
-            .fill(color.opacity(colorScheme == .dark ? 0.50 : 0.38))
-            .frame(width: size, height: size)
-            .blur(radius: 70)
-            .offset(x: x, y: y)
-    }
 }
 
 /// 玻璃卡片：一个模块一个框，标题在框内顶部。
@@ -109,7 +74,7 @@ struct GlassCard<Content: View>: View {
         }
         .padding(GlassTheme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: GlassTheme.cardRadius))
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
     }
 }
 
