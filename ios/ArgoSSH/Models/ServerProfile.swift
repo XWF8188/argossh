@@ -1,12 +1,19 @@
 import Foundation
 
-/// 一台 VPS 的 SSH 连接信息。密码不放在这里，单独存 Keychain（见 KeychainStore）。
-struct ServerProfile: Identifiable, Codable, Equatable, Hashable {
+/// SSH 登录优先顺序：密码与私钥可同时保存，第一种被拒绝后自动回退第二种。
+enum SSHAuthPriority: String, Codable, CaseIterable, Equatable, Hashable {
+    case privateKeyFirst
+    case passwordFirst
+}
+
+/// 一台 VPS 的 SSH 连接信息。密码/私钥/私钥口令不放在这里，单独存 Keychain（见 KeychainStore）。
+struct ServerProfile: Identifiable, Equatable, Hashable {
     var id: UUID = UUID()
     var name: String = ""
     var host: String = ""
     var port: Int = 22
     var username: String = "root"
+    var authPriority: SSHAuthPriority = .privateKeyFirst
 
     var displayName: String {
         name.trimmingCharacters(in: .whitespaces).isEmpty ? host : name
@@ -27,7 +34,34 @@ struct ServerProfile: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
-/// 服务器列表的本地存储：UserDefaults 里存 Codable JSON，不含密码。
+extension ServerProfile: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, host, port, username, authPriority
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        host = try container.decode(String.self, forKey: .host)
+        port = try container.decode(Int.self, forKey: .port)
+        username = try container.decode(String.self, forKey: .username)
+        // 旧版 JSON 没有 authPriority：默认私钥优先（旧数据只有密码时顺序不影响结果）
+        authPriority = try container.decodeIfPresent(SSHAuthPriority.self, forKey: .authPriority) ?? .privateKeyFirst
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(host, forKey: .host)
+        try container.encode(port, forKey: .port)
+        try container.encode(username, forKey: .username)
+        try container.encode(authPriority, forKey: .authPriority)
+    }
+}
+
+/// 服务器列表的本地存储：UserDefaults 里存 Codable JSON，不含密码/私钥/口令。
 @MainActor
 final class ServerStore: ObservableObject {
     @Published private(set) var servers: [ServerProfile] = []
@@ -60,7 +94,8 @@ final class ServerStore: ObservableObject {
 
     func delete(_ server: ServerProfile) {
         servers.removeAll { $0.id == server.id }
-        KeychainStore.deletePassword(for: server.id)
+        KeychainStore.deleteSSHCredentials(for: server.id)
+        SSHPrivateKeyParser.clearCache()
         HostKeyStore.forget(host: server.host, port: server.port)
         save()
     }

@@ -556,6 +556,63 @@ final class AIMCPTests: XCTestCase {
             "非法 JSON 参数整串查")
     }
 
+    // MARK: - 编辑页令牌回填/保存（空值不覆盖已存令牌）
+
+    func testTokenEditLogicUneditedEmptyFieldKeepsStored() {
+        // 回填失败框里为空、用户没动过：测试用已存令牌，保存不动 Keychain
+        XCTAssertEqual(AIMCPTokenEditLogic.effectiveToken(
+            field: "", stored: "secret", fieldEdited: false), "secret")
+        XCTAssertNil(AIMCPTokenEditLogic.tokenToPersist(
+            field: "", stored: "secret", fieldEdited: false))
+    }
+
+    func testTokenEditLogicEditedFieldWins() {
+        // 用户真清空：测试按空令牌，保存写空=删除
+        XCTAssertEqual(AIMCPTokenEditLogic.effectiveToken(
+            field: "", stored: "secret", fieldEdited: true), "")
+        XCTAssertEqual(AIMCPTokenEditLogic.tokenToPersist(
+            field: "", stored: "secret", fieldEdited: true), "")
+        // 用户改了新令牌：以框里为准
+        XCTAssertEqual(AIMCPTokenEditLogic.effectiveToken(
+            field: "new", stored: "secret", fieldEdited: true), "new")
+        XCTAssertEqual(AIMCPTokenEditLogic.tokenToPersist(
+            field: "new", stored: "secret", fieldEdited: true), "new")
+    }
+
+    func testTokenEditLogicRefilledFieldUnedited() {
+        // 正常回填：框里就是已存令牌，没编辑过，保存写回同值无害
+        XCTAssertEqual(AIMCPTokenEditLogic.effectiveToken(
+            field: "secret", stored: "secret", fieldEdited: false), "secret")
+        XCTAssertEqual(AIMCPTokenEditLogic.tokenToPersist(
+            field: "secret", stored: "secret", fieldEdited: false), "secret")
+        // 新服务器无已存令牌
+        XCTAssertEqual(AIMCPTokenEditLogic.effectiveToken(
+            field: "", stored: "", fieldEdited: false), "")
+        XCTAssertEqual(AIMCPTokenEditLogic.tokenToPersist(
+            field: "", stored: "", fieldEdited: false), "")
+    }
+
+    // MARK: - 错误分类（401 鉴权 vs 网络中断）
+
+    func testHTTP401IsAuthFailureNotNetwork() {
+        let msg = AIMCPClient.httpErrorMessage(
+            statusCode: 401, method: "initialize", serverName: "muse", body: "")
+        XCTAssertTrue(msg.contains("鉴权失败"), msg)
+        XCTAssertTrue(msg.contains("401"), msg)
+        XCTAssertFalse(msg.contains("网络连接已中断"), msg)
+        let msg403 = AIMCPClient.httpErrorMessage(
+            statusCode: 403, method: "tools/list", serverName: "muse", body: "forbidden")
+        XCTAssertTrue(msg403.contains("鉴权失败"), msg403)
+    }
+
+    func testNetworkConnectionLostIsNotAuthFailure() {
+        let msg = AIMCPClient.friendlyNetworkError(
+            URLError(.networkConnectionLost), serverName: "muse", timeoutSeconds: 20)
+        XCTAssertTrue(msg.contains("网络连接已中断"), msg)
+        XCTAssertTrue(msg.contains("不是令牌问题"), msg)
+        XCTAssertFalse(msg.contains("鉴权失败（HTTP"), msg)
+    }
+
     func testMCPConfirmPolicySameAsNormalCommand() {
         // MCP 按普通命令档：非只读、非破坏性
         XCTAssertEqual(AIConfirmPolicy.decide(mode: .everyTime, isReadOnly: false,

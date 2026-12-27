@@ -91,10 +91,14 @@ struct AIMCPServersView: View {
         }
         .sheet(isPresented: $isAdding) {
             AIMCPServerEditView(
-                server: AIMCPServerConfig(name: "", url: "https://"), isNew: true)
+                server: AIMCPServerConfig(name: "", url: "https://"), isNew: true,
+                initialToken: "")
         }
         .sheet(item: $editing) { server in
-            AIMCPServerEditView(server: server, isNew: false)
+            // 已存令牌直接传进编辑页初始值，不靠 onAppear 回填（回填时机
+            // 不可靠时令牌框为空、测试误用空令牌、保存还会覆盖已存令牌）。
+            AIMCPServerEditView(server: server, isNew: false,
+                                initialToken: ai.mcpToken(for: server))
         }
     }
 }
@@ -142,7 +146,10 @@ struct AIMCPServerEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State var server: AIMCPServerConfig
     let isNew: Bool
-    @State private var token: String = ""
+    @State private var token: String
+    /// 用户是否真编辑过令牌框（手动输入/清空、改地址自动清空都算）。
+    /// 没编辑过时框里为空不删已存令牌：测试用已存令牌、保存不覆盖。
+    @State private var tokenEdited = false
     @State private var showToken = false
     @State private var status: String?
     @State private var statusIsError = false
@@ -152,10 +159,20 @@ struct AIMCPServerEditView: View {
     @State private var originalURL: String
     @State private var tokenClearedNotice = false
 
-    init(server: AIMCPServerConfig, isNew: Bool) {
+    init(server: AIMCPServerConfig, isNew: Bool, initialToken: String) {
         _server = State(initialValue: server)
         self.isNew = isNew
+        _token = State(initialValue: initialToken)
         _originalURL = State(initialValue: server.url)
+    }
+
+    /// Keychain 里现存令牌（新服务器为 ""）。
+    private var storedToken: String { isNew ? "" : ai.mcpToken(for: server) }
+
+    /// 测试连接实际用的令牌：没编辑过令牌框且框里为空时用已存令牌。
+    private var effectiveToken: String {
+        AIMCPTokenEditLogic.effectiveToken(field: token, stored: storedToken,
+                                           fieldEdited: tokenEdited)
     }
 
     /// 库里现存配置（指纹/pending 以库里为准，编辑页快照可能已过期）。
@@ -216,6 +233,15 @@ struct AIMCPServerEditView: View {
                                 }
                                 .buttonStyle(.glass)
                                 .accessibilityLabel(showToken ? "隐藏令牌" : "显示令牌")
+                            }
+                            .onChange(of: token) { _, newValue in
+                                // 回填已存令牌（值与已存一致）不算用户编辑
+                                if newValue != storedToken { tokenEdited = true }
+                            }
+                            if !isNew, !storedToken.isEmpty, !tokenEdited {
+                                Text("已加载已保存的令牌，点眼睛查看；清空令牌框并保存则删除令牌。")
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             if tokenClearedNotice {
                                 Label("地址已改动，原令牌已清空（令牌只发给原地址）。请为新地址重新填写令牌，不填则按无令牌保存。",
@@ -317,7 +343,15 @@ struct AIMCPServerEditView: View {
                 Text("同时删掉 Keychain 里存的令牌。聊天记录里已有的工具卡片不受影响。")
             }
             .onAppear {
-                if token.isEmpty { token = ai.mcpToken(for: server) }
+                // 兜底回填：初始值没带上已存令牌时补一次（不算用户编辑，
+                // 保存仍走「未编辑不覆盖」规则）。
+                if token.isEmpty, !tokenEdited {
+                    let stored = storedToken
+                    if !stored.isEmpty {
+                        token = stored
+                        tokenEdited = false
+                    }
+                }
             }
         }
     }
@@ -329,7 +363,7 @@ struct AIMCPServerEditView: View {
         candidate.name = server.name.trimmingCharacters(in: .whitespaces)
         candidate.url = server.url.trimmingCharacters(in: .whitespaces)
         do {
-            let tools = try await ai.testMCPServer(candidate, token: token)
+            let tools = try await ai.testMCPServer(candidate, token: effectiveToken)
             statusIsError = false
             status = tools.isEmpty
                 ? "✓ 连接成功，但这台服务器没提供任何工具（tools/list 为空）。"
@@ -352,7 +386,12 @@ struct AIMCPServerEditView: View {
             status = error
             return
         }
-        ai.setMCPToken(token, for: server)
+        // 没编辑过令牌框且框里为空时不动 Keychain，防空值覆盖已存令牌；
+        // 用户真清空过（tokenEdited）才按空保存=删除令牌。
+        if let toPersist = AIMCPTokenEditLogic.tokenToPersist(
+            field: token, stored: storedToken, fieldEdited: tokenEdited) {
+            ai.setMCPToken(toPersist, for: server)
+        }
         dismiss()
     }
 }

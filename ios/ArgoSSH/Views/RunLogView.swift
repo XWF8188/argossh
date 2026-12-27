@@ -146,16 +146,10 @@ struct RunLogView: View {
     }
 
     private func start() async {
-        guard let password = KeychainStore.password(for: server.id), !password.isEmpty else {
-            isRunning = false
-            statusIsError = true
-            statusMessage = "这台服务器还没存密码。回服务器列表点编辑按钮，把 SSH 密码填上再来。"
-            return
-        }
-
         backgroundKeeper.begin(name: "SSHRun")
         defer { backgroundKeeper.end() }
-        let stream = SSHService.run(server: server, password: password, command: command)
+        // 凭据（密码/私钥双套+回退）由 SSHService 从 Keychain 读，没存会在日志里明说
+        let stream = SSHService.run(server: server, command: command)
         let task = Task { @MainActor in
             var lastLinkExtract = ContinuousClock.now - .seconds(2)
             for await event in stream {

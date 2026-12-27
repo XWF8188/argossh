@@ -203,6 +203,10 @@ struct ServerEditView: View {
     @State private var portText: String
     @State private var password: String
     @State private var showPassword = false
+    @State private var privateKey: String
+    @State private var privateKeyPassphrase: String
+    @State private var showPrivateKey = false
+    @State private var showPassphrase = false
     @State private var errorMessage: String?
     @State private var showDeleteConfirm = false
 
@@ -213,6 +217,8 @@ struct ServerEditView: View {
         _draft = State(initialValue: server)
         _portText = State(initialValue: String(server.port))
         _password = State(initialValue: isNew ? "" : (KeychainStore.password(for: server.id) ?? ""))
+        _privateKey = State(initialValue: isNew ? "" : (KeychainStore.privateKey(for: server.id) ?? ""))
+        _privateKeyPassphrase = State(initialValue: isNew ? "" : (KeychainStore.privateKeyPassphrase(for: server.id) ?? ""))
     }
 
     var body: some View {
@@ -249,6 +255,16 @@ struct ServerEditView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
+
+                            // 密码与私钥可同时保存；优先顺序决定先试哪种，失败自动回退
+                            Picker(L10n.t("server.authPriority", language), selection: $draft.authPriority) {
+                                Text(L10n.t("server.privateKeyFirst", language))
+                                    .tag(SSHAuthPriority.privateKeyFirst)
+                                Text(L10n.t("server.passwordFirst", language))
+                                    .tag(SSHAuthPriority.passwordFirst)
+                            }
+                            .pickerStyle(.segmented)
+
                             HStack(spacing: 8) {
                                 Group {
                                     if showPassword {
@@ -269,6 +285,84 @@ struct ServerEditView: View {
                                 .accessibilityLabel(L10n.t(showPassword ? "server.hidePassword" : "server.showPassword", language))
                             }
                             .glassField()
+
+                            // 私钥默认隐藏，点开才显示/编辑，避免旁人瞥见
+                            HStack(spacing: 8) {
+                                Button {
+                                    showPrivateKey = true
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "key")
+                                            .foregroundStyle(GlassTheme.readableSecondary)
+                                        Text(privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                             ? L10n.t("server.privateKeyEmpty", language)
+                                             : L10n.t("server.privateKeySaved", language))
+                                            .foregroundStyle(GlassTheme.readableSecondary)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button {
+                                    showPrivateKey.toggle()
+                                } label: {
+                                    Image(systemName: showPrivateKey ? "eye.slash" : "eye")
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L10n.t(showPrivateKey ? "server.hidePrivateKey" : "server.showPrivateKey", language))
+                            }
+                            .glassField()
+
+                            if showPrivateKey {
+                                TextEditor(text: $privateKey)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .frame(minHeight: 130)
+                                    .scrollContentBackground(.hidden)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .glassField()
+                                    .accessibilityLabel(L10n.t("server.privateKey", language))
+                                Text(L10n.t("server.privateKeyHint", language))
+                                    .font(.caption)
+                                    .foregroundStyle(GlassTheme.readableSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Button(role: .destructive) {
+                                        privateKey = ""
+                                        privateKeyPassphrase = ""
+                                    } label: {
+                                        Label(L10n.t("server.clearPrivateKey", language), systemImage: "trash")
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(GlassTheme.statusRed)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+
+                            if !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                HStack(spacing: 8) {
+                                    Group {
+                                        if showPassphrase {
+                                            TextField(L10n.t("server.privateKeyPassphrase", language), text: $privateKeyPassphrase)
+                                        } else {
+                                            SecureField(L10n.t("server.privateKeyPassphrase", language), text: $privateKeyPassphrase)
+                                        }
+                                    }
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    Button {
+                                        showPassphrase.toggle()
+                                    } label: {
+                                        Image(systemName: showPassphrase ? "eye.slash" : "eye")
+                                            .foregroundStyle(GlassTheme.readableSecondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(L10n.t(showPassphrase ? "server.hidePassphrase" : "server.showPassphrase", language))
+                                }
+                                .glassField()
+                            }
                         }
                     }
 
@@ -331,16 +425,38 @@ struct ServerEditView: View {
             errorMessage = problem
             return
         }
-        if password.isEmpty {
-            errorMessage = L10n.t("server.passwordError", language)
+        let trimmedKey = privateKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if password.isEmpty, trimmedKey.isEmpty {
+            errorMessage = L10n.t("server.credentialError", language)
             return
+        }
+        // 私钥保存前先解析校验：格式/口令不对当场明说，不存一把用不了的钥匙
+        var keyInfo: SSHPrivateKeyInfo?
+        if !trimmedKey.isEmpty {
+            do {
+                keyInfo = try SSHPrivateKeyParser.inspect(
+                    privateKey: trimmedKey,
+                    passphrase: privateKeyPassphrase.isEmpty ? nil : privateKeyPassphrase)
+            } catch {
+                errorMessage = (error as? LocalizedError)?.errorDescription ?? "私钥解析失败。"
+                return
+            }
         }
         if isNew {
             store.add(server)
         } else {
             store.update(server)
         }
+        // 两套独立保存：清空哪套就删哪套（另一套还在时）；私钥删了口令一并删，
+        // 无口令私钥不存口令，避免留一个用不上的口令误导自己。
         KeychainStore.savePassword(password, for: server.id)
+        KeychainStore.savePrivateKey(trimmedKey, for: server.id)
+        if trimmedKey.isEmpty || keyInfo?.isEncrypted == false {
+            KeychainStore.deletePrivateKeyPassphrase(for: server.id)
+        } else {
+            KeychainStore.savePrivateKeyPassphrase(privateKeyPassphrase, for: server.id)
+        }
+        SSHPrivateKeyParser.clearCache()
         dismiss()
     }
 }

@@ -133,7 +133,7 @@ struct DeployView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("协议开关、端口和全部参数恢复初始状态，命令代码回到初始样子。服务器列表和 SSH 密码不受影响。")
+            Text("协议开关、端口和全部参数恢复初始状态，命令代码回到初始样子。服务器列表和 SSH 密码/私钥不受影响。")
         }
         .confirmationDialog(
             pendingMaintenance.map { "确定要\($0.title)吗？" } ?? "",

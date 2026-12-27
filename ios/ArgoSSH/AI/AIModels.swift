@@ -613,6 +613,22 @@ struct AISkill: Identifiable, Codable, Equatable {
         return nil
     }
 
+    /// 内置技能清单（技能页可开关，不能删除/覆盖；升级时按名称刷新文案、保留开关状态）
+    static let builtIns: [AISkill] = [.skillCreator, .callMuse]
+
+    static let callMuse = AISkill(
+        name: "call-muse",
+        description: "呼叫 Muse：把任务通过 MCP 工具 send_task_to_muse 发给 Muse，再用 check_task_result 查结果。用户说「让 Muse 做/问 Muse/呼叫 Muse/交给 Muse」时使用。",
+        instructions: """
+        当用户想让 Muse 做事、问 Muse、呼叫 Muse，或任务超出本聊天能力（需要 Muse 的记忆、文件、项目与工具）时，用 MCP 工具转交，不要假装自己就是 Muse：
+        1. 在可用工具里找名称包含 send_task_to_muse 的工具（实际工具名带 mcp_ 前缀和服务器名）。找不到时如实告诉用户：还没接上 Muse 的 MCP 服务器，需要先到「设置 → MCP」添加并启用（地址和令牌用她自己配置的那套），不要向用户索要令牌，也不要编造已发送。
+        2. 调用前把任务写成自包含的一段：目标、必要背景、约束、期望输出。任务文本里绝不写 SSH 密码、私钥、口令、API Key、令牌、节点配置全文；用户贴了凭据也不要转发，提醒她凭据不要发聊天。按工具的参数说明填写，调用前会有确认弹窗给用户看参数。
+        3. 发送成功后把返回的任务 ID 告诉用户，并说明这是异步的：Muse 那边约每 2 分钟巡检一次取任务，不是实时对话，不要声称已经做完。
+        4. 用户问进展或结果时，找名称包含 check_task_result 的工具，用任务 ID 查询。还在处理就如实说处理中，不要连环轮询刷屏；有结果就忠实转述，并分清哪些是 Muse 的回复、哪些是你自己的补充。
+        5. 计划模式下不能调用任何 MCP 工具，只能先出计划并说明切回正常模式才能发送。涉及花钱、对外发消息、删除或不可逆操作时，在任务文本里写明需要 Wen 本人确认，不要替她拍板。
+        """,
+        isBuiltIn: true, isEnabled: true)
+
     static let skillCreator = AISkill(
         name: "skill-creator",
         description: "Create new skills or improve existing ones. Use this skill whenever the user wants to create or edit a skill.",

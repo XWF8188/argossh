@@ -151,20 +151,26 @@ final class AIChatEngine: ObservableObject {
     }
 
     /// 本机已知真实凭据（脱敏器精确打码用）：各服务商 API Key、SOCKS5 密码、
-    /// 全部服务器 SSH 密码、全部部署预设的节点密钥（uuid/subid/agk）、MCP 令牌。
+    /// 全部服务器 SSH 密码/私钥/私钥口令、全部部署预设的节点密钥（uuid/subid/agk）、MCP 令牌。
     /// 只在本机内存里传给脱敏器，绝不进系统提示词/模型上下文/MCP 参数。
     private func knownSecrets(ai: AIStore, server: ServerProfile?) -> [String] {
         var secrets = ai.providers.map { ai.apiKey(for: $0) }
         secrets.append(ai.socks5Password)
         secrets += ai.mcpServers.map { ai.mcpToken(for: $0) }
         secrets += PresetStore.allKnownSecrets()
-        // 全部已存服务器的 SSH 密码（不只目标机）：参数/输出里出现哪台的都不许外发
+        // 全部已存服务器的 SSH 密码/私钥/私钥口令（不只目标机）：参数/输出里出现哪台的都不许外发
         if let data = UserDefaults.standard.data(forKey: "servers.v1"),
            let servers = try? JSONDecoder().decode([ServerProfile].self, from: data) {
-            secrets += servers.compactMap { KeychainStore.password(for: $0.id) }
+            for item in servers {
+                if let value = KeychainStore.password(for: item.id) { secrets.append(value) }
+                if let value = KeychainStore.privateKey(for: item.id) { secrets.append(value) }
+                if let value = KeychainStore.privateKeyPassphrase(for: item.id) { secrets.append(value) }
+            }
         }
-        if let server, let password = KeychainStore.password(for: server.id) {
-            secrets.append(password)
+        if let server {
+            if let value = KeychainStore.password(for: server.id) { secrets.append(value) }
+            if let value = KeychainStore.privateKey(for: server.id) { secrets.append(value) }
+            if let value = KeychainStore.privateKeyPassphrase(for: server.id) { secrets.append(value) }
         }
         return secrets.filter { !$0.isEmpty }
     }
@@ -550,17 +556,14 @@ final class AIChatEngine: ObservableObject {
             guard approved else { return "用户拒绝执行：\(command)" }
             if decision == .confirm { confirmedThisTurn = true }
         }
-        guard let password = KeychainStore.password(for: server.id) else {
-            return "没找到这台服务器保存的 SSH 密码，先在服务器列表编辑里补上。"
-        }
-        return await executeSSH(command: command, server: server, password: password,
+        return await executeSSH(command: command, server: server,
                                 timeout: ai.settings.commandTimeoutSeconds)
     }
 
     /// MCP 工具执行安全边界：
     /// - Plan 模式零调用（连只读也不调，执行层硬拒绝）；
     /// - 执行前复核工具清单指纹/pending/地址，中途变脸拒绝；
-    /// - 参数发出前过同一层脱敏（SSH 密码/节点配置永不进参数），只发脱敏版；
+    /// - 参数发出前过同一层脱敏（SSH 密码/私钥/口令/节点配置永不进参数），只发脱敏版；
     /// - 破坏性自判（工具名+参数），不信服务器自报 readOnly；命中标红二次确认；
     /// - 输出回模型前由 runTool 统一脱敏。
     private func runMCPTool(_ call: AIToolCall, resolved: AIMCPResolvedTool,
@@ -604,11 +607,12 @@ final class AIChatEngine: ObservableObject {
         }
     }
 
-    private func executeSSH(command: String, server: ServerProfile, password: String, timeout: Int) async -> String {
+    private func executeSSH(command: String, server: ServerProfile, timeout: Int) async -> String {
         await withTaskGroup(of: String?.self) { group in
             group.addTask {
                 var output = ""
-                for await event in SSHService.run(server: server, password: password, command: command) {
+                // 与部署/状态探测同一认证：密码+私钥双套，优先顺序+失败回退
+                for await event in SSHService.run(server: server, command: command) {
                     switch event {
                     case .log(let text): output += text
                     case .failed(let message): output += "\n[失败] \(message)"

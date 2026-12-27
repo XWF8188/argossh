@@ -422,16 +422,19 @@ final class AIStore: ObservableObject {
         if let data = defaults.data(forKey: "ai.skills.v1"),
            let decoded = try? JSONDecoder().decode([AISkill].self, from: data), !decoded.isEmpty {
             skills = decoded
-            if let i = skills.firstIndex(where: { $0.name == AISkill.skillCreator.name }) {
-                var refreshed = AISkill.skillCreator
-                refreshed.id = skills[i].id
-                refreshed.isEnabled = skills[i].isEnabled
-                skills[i] = refreshed
-            } else {
-                skills.insert(.skillCreator, at: 0)
+            // 内置技能升级刷新文案、保留用户开关；新内置技能（如呼叫 Muse）自动补入且默认启用
+            for (offset, builtIn) in AISkill.builtIns.enumerated() {
+                if let i = skills.firstIndex(where: { $0.name == builtIn.name }) {
+                    var refreshed = builtIn
+                    refreshed.id = skills[i].id
+                    refreshed.isEnabled = skills[i].isEnabled
+                    skills[i] = refreshed
+                } else {
+                    skills.insert(builtIn, at: min(offset, skills.count))
+                }
             }
         } else {
-            skills = [.skillCreator]
+            skills = AISkill.builtIns
         }
         if let data = defaults.data(forKey: "ai.sentMessages.v1"),
            let decoded = try? JSONDecoder().decode([AISentMessage].self, from: data) {

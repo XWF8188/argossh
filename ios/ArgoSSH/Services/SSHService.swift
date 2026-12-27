@@ -89,6 +89,74 @@ final class TOFUHostKeyDelegate: NIOSSHClientServerAuthenticationDelegate, @unch
     }
 }
 
+/// 双凭据回退委托：按服务器设定的优先顺序逐个尝试私钥/密码。
+/// 第一种被服务器拒绝（或服务器根本不提供这种登录方式）时自动试下一种；
+/// 两种都失败才让连接报错。记录尝试/跳过情况，供界面提示与错误文案使用。
+final class SSHFallbackAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
+    private let username: String
+    private let password: String?
+    private let parsedKey: SSHPrivateKeyParser.Parsed?
+    private let lock = NSLock()
+    private var queue: [SSHAuthKind]
+    private var _attempted: [SSHAuthKind] = []
+    private var _skipped: [SSHAuthKind] = []
+
+    init(username: String, credentials: SSHCredentials, parsedKey: SSHPrivateKeyParser.Parsed?) {
+        self.username = username
+        self.password = credentials.password
+        self.parsedKey = parsedKey
+        // 私钥解析失败且已降级为只用密码时，队列里不再放私钥
+        self.queue = credentials.orderedKinds.filter { kind in
+            kind == .password || parsedKey != nil
+        }
+    }
+
+    var attemptedKinds: [SSHAuthKind] {
+        lock.lock(); defer { lock.unlock() }
+        return _attempted
+    }
+
+    var skippedKinds: [SSHAuthKind] {
+        lock.lock(); defer { lock.unlock() }
+        return _skipped
+    }
+
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        lock.lock()
+        var offer: NIOSSHUserAuthenticationOffer?
+        while !queue.isEmpty {
+            let kind = queue.removeFirst()
+            switch kind {
+            case .privateKey:
+                guard availableMethods.contains(.publicKey), let parsedKey else {
+                    _skipped.append(kind)
+                    continue
+                }
+                _attempted.append(kind)
+                offer = NIOSSHUserAuthenticationOffer(
+                    username: username, serviceName: "",
+                    offer: .privateKey(.init(privateKey: parsedKey.nioKey)))
+            case .password:
+                guard availableMethods.contains(.password), let password, !password.isEmpty else {
+                    _skipped.append(kind)
+                    continue
+                }
+                _attempted.append(kind)
+                offer = NIOSSHUserAuthenticationOffer(
+                    username: username, serviceName: "",
+                    offer: .password(.init(password: password)))
+            }
+            break
+        }
+        lock.unlock()
+        // nil = 没有更多方式可试，连接以认证失败结束
+        nextChallengePromise.succeed(offer)
+    }
+}
+
 /// SSH 执行过程抛给界面的事件。
 enum SSHRunEvent {
     case log(String)          // 一段原始输出（可能不以换行结尾）
@@ -98,18 +166,69 @@ enum SSHRunEvent {
 }
 
 enum SSHService {
+    /// 从 Keychain 读一台服务器的登录凭据（密码+私钥+口令+优先顺序）。
+    /// 两种都没存时抛中文错误；私钥内容不在这里解析（连接时解析，失败可回退密码）。
+    static func credentials(for server: ServerProfile) throws -> SSHCredentials {
+        let credentials = SSHCredentials(
+            password: KeychainStore.password(for: server.id),
+            privateKey: KeychainStore.privateKey(for: server.id),
+            privateKeyPassphrase: KeychainStore.privateKeyPassphrase(for: server.id),
+            priority: server.authPriority
+        )
+        guard !credentials.orderedKinds.isEmpty else {
+            throw SSHCredentialError(message: "这台服务器还没存登录凭据。回服务器列表点编辑，填 SSH 密码或粘贴私钥（可两个都填）再来。")
+        }
+        return credentials
+    }
+
+    /// 连接服务器并流式执行命令（凭据自动从 Keychain 读）。
+    static func run(server: ServerProfile, command: String) -> AsyncStream<SSHRunEvent> {
+        do {
+            return run(server: server, credentials: try credentials(for: server), command: command)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? "登录凭据读取失败。"
+            return AsyncStream { continuation in
+                continuation.yield(.failed(message))
+                continuation.finish()
+            }
+        }
+    }
+
     /// 连接服务器并流式执行命令。取消订阅（界面点断开）会断开 SSH。
     /// 命令统一用 bash -c 包一层，保证 <(curl ...) 进程替换在任何登录 shell 下都能跑。
-    static func run(server: ServerProfile, password: String, command: String) -> AsyncStream<SSHRunEvent> {
+    /// 登录按凭据优先顺序尝试，第一种被拒绝自动回退第二种。
+    static func run(server: ServerProfile, credentials: SSHCredentials, command: String) -> AsyncStream<SSHRunEvent> {
         AsyncStream { continuation in
             let task = Task {
+                // 先解析私钥：解析失败且存了密码时降级为只用密码并明说；
+                // 没存密码则直接报私钥解析错误，不连服务器。
+                var parsedKey: SSHPrivateKeyParser.Parsed?
+                var keyProblem: String?
+                if let privateKey = credentials.privateKey,
+                   !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    do {
+                        parsedKey = try SSHPrivateKeyParser.parse(
+                            privateKey: privateKey,
+                            passphrase: credentials.privateKeyPassphrase)
+                    } catch {
+                        keyProblem = (error as? LocalizedError)?.errorDescription
+                            ?? "私钥解析失败。"
+                    }
+                }
+                let hasPassword = !(credentials.password ?? "").isEmpty
+                if parsedKey == nil, keyProblem != nil, !hasPassword {
+                    continuation.yield(.failed(keyProblem ?? "私钥解析失败。"))
+                    continuation.finish()
+                    return
+                }
+
                 let delegate = TOFUHostKeyDelegate(host: server.host, port: server.port)
+                let authDelegate = SSHFallbackAuthDelegate(
+                    username: server.username, credentials: credentials, parsedKey: parsedKey)
                 var settings = SSHClientSettings(
                     host: server.host,
                     port: server.port,
-                    authenticationMethod: {
-                        .passwordBased(username: server.username, password: password)
-                    },
+                    authenticationMethod: { .custom(authDelegate) },
                     hostKeyValidator: .custom(delegate)
                 )
                 settings.connectTimeout = .seconds(20)
@@ -119,6 +238,7 @@ enum SSHService {
                 var algorithms = SSHAlgorithms.all
                 // .all 只带老的 ssh-rsa（SHA-1）；再补 rsa-sha2-256/512，
                 // 只有 RSA 主机密钥的服务器也能直连，不用手动补 ed25519。
+                // rsa-sha2-256 同时是 RSA 私钥登录的签名算法。
                 algorithms.publicKeyAlgorihtms = .add([
                     (Insecure.RSA.PublicKey.self, Insecure.RSA.Signature.self),
                     (RSASHA256PublicKey.self, RSASHA256Signature.self),
@@ -128,6 +248,13 @@ enum SSHService {
 
                 var client: SSHClient?
                 do {
+                    if let keyProblem {
+                        continuation.yield(.notice("保存的私钥用不了（\(keyProblem)），本次改用密码登录。回编辑页检查私钥。"))
+                    } else if credentials.orderedKinds.count > 1 {
+                        let first = credentials.orderedKinds[0].displayName
+                        let second = credentials.orderedKinds[1].displayName
+                        continuation.yield(.notice("登录方式：\(first)优先，失败自动回退\(second)。"))
+                    }
                     continuation.yield(.notice("正在连接 \(server.host):\(server.port) …"))
                     let connected = try await SSHClient.connect(to: settings)
                     client = connected
@@ -139,6 +266,13 @@ enum SSHService {
                         continuation.yield(.notice("服务器指纹核对通过 \(fingerprint)"))
                     case .mismatched, .none:
                         break
+                    }
+                    let attempted = authDelegate.attemptedKinds
+                    if attempted.count > 1, let used = attempted.last {
+                        let failed = attempted.dropLast().map(\.displayName).joined(separator: "、")
+                        continuation.yield(.notice("\(failed)登录未成功，已回退\(used.displayName)登录。"))
+                    } else if let used = attempted.last, credentials.orderedKinds.count > 1 {
+                        continuation.yield(.notice("已用\(used.displayName)登录。"))
                     }
 
                     continuation.yield(.notice("已连接，开始执行…"))
@@ -158,7 +292,9 @@ enum SSHService {
                 } catch is CancellationError {
                     continuation.yield(.failed("已断开。注意：服务器上的脚本可能还在继续跑，断开只是关掉这边的连接。"))
                 } catch {
-                    continuation.yield(.failed(friendlyMessage(for: error, delegate: delegate, server: server)))
+                    continuation.yield(.failed(friendlyMessage(
+                        for: error, delegate: delegate, server: server,
+                        authDelegate: authDelegate, keyProblem: keyProblem)))
                 }
 
                 if let client {
@@ -178,9 +314,10 @@ enum SSHService {
     }
 
     /// 拉一台服务器的实时状态（CPU/内存/硬盘/网速/负载/运行时间）。
-    static func fetchStatus(server: ServerProfile, password: String) async throws -> ServerStatus {
+    /// 登录走与部署/AI 工具相同的双凭据回退认证。
+    static func fetchStatus(server: ServerProfile) async throws -> ServerStatus {
         var output = ""
-        for await event in run(server: server, password: password, command: ServerStatus.probeCommand) {
+        for await event in run(server: server, command: ServerStatus.probeCommand) {
             switch event {
             case .log(let text):
                 output += text
@@ -198,7 +335,9 @@ enum SSHService {
     }
 
     /// 把英文错误翻成大白话，并给出下一步怎么办。
-    static func friendlyMessage(for error: Error, delegate: TOFUHostKeyDelegate, server: ServerProfile) -> String {
+    static func friendlyMessage(for error: Error, delegate: TOFUHostKeyDelegate, server: ServerProfile,
+                                authDelegate: SSHFallbackAuthDelegate? = nil,
+                                keyProblem: String? = nil) -> String {
         if case .mismatched(let stored, let presented) = delegate.outcome {
             return """
             服务器指纹变了，已拒绝连接。
@@ -215,8 +354,9 @@ enum SSHService {
         }
 
         let text = String(describing: error).lowercased()
-        if text.contains("allauthentication") || text.contains("authentication") {
-            return "登录失败：用户名或密码不对，或者服务器不允许密码登录。检查一下密码，服务器若只开密钥登录，这个版本还不支持（私钥认证后续版本再加）。"
+        if text.contains("allauthentication") || text.contains("authentication")
+            || (authDelegate?.attemptedKinds.isEmpty == false && text.contains("failed")) {
+            return authFailureMessage(authDelegate: authDelegate, keyProblem: keyProblem)
         }
         if text.contains("connecttimeout") || text.contains("timed out") || text.contains("timeout") {
             return "连接超时：20 秒没连上。检查 IP 和 SSH 端口对不对、服务器开没开机、防火墙有没有放行这个端口。"
@@ -234,5 +374,35 @@ enum SSHService {
             return "SSH 通道打开失败，可能是服务器限制了会话数或算法不兼容。稍等一会儿重试，还不行把日志截图发我看。"
         }
         return "连接或执行失败：\(String(reflecting: error))。检查网络和服务器状态后重试。"
+    }
+
+    /// 登录失败文案：说清试了哪几种、哪种被服务器关着、下一步查什么。
+    static func authFailureMessage(authDelegate: SSHFallbackAuthDelegate?,
+                                   keyProblem: String?) -> String {
+        let attempted = authDelegate?.attemptedKinds ?? []
+        let skipped = authDelegate?.skippedKinds ?? []
+        var parts: [String] = []
+        if attempted.count > 1 {
+            parts.append("登录失败：私钥和密码都被服务器拒绝了。")
+        } else if attempted == [.privateKey] {
+            parts.append("登录失败：私钥被服务器拒绝。确认对应公钥已加入服务器该用户的 authorized_keys，用户名填对，服务器允许 publickey 登录。")
+        } else if attempted == [.password] {
+            parts.append("登录失败：密码被服务器拒绝。检查用户名和密码，服务器是否允许密码登录。")
+        } else {
+            parts.append("登录失败：保存的凭据没能登进去。")
+        }
+        if skipped.contains(.privateKey) {
+            parts.append("服务器没有提供私钥（publickey）登录方式。")
+        }
+        if skipped.contains(.password) {
+            parts.append("服务器没有提供密码登录方式（可能只开密钥登录）。")
+        }
+        if let keyProblem {
+            parts.append("另外，保存的私钥本身用不了：\(keyProblem)")
+        }
+        if attempted.count > 1 {
+            parts.append("检查用户名、公钥是否已加入 authorized_keys、密码是否正确。")
+        }
+        return parts.joined()
     }
 }

@@ -306,6 +306,29 @@ enum AIMCPToolNaming {
     }
 }
 
+// MARK: - 编辑页令牌回填/保存（防空值覆盖已存令牌）
+
+/// 编辑页令牌框与 Keychain 已存令牌的合并规则（纯逻辑，可单测）：
+/// 用户没动过令牌框时，框里为空不代表要删令牌——回填失败/未回填时
+/// 测试连接用已存令牌、保存不覆盖 Keychain；用户真编辑过（包括手动清空、
+/// 改地址自动清空）才以框里内容为准，清空保存即删除令牌。
+enum AIMCPTokenEditLogic {
+    /// 测试连接实际用的令牌。
+    static func effectiveToken(field: String, stored: String,
+                               fieldEdited: Bool) -> String {
+        if fieldEdited { return field }
+        return field.isEmpty ? stored : field
+    }
+
+    /// 保存时要写进 Keychain 的令牌；nil = 不动 Keychain（保留已存令牌）。
+    static func tokenToPersist(field: String, stored: String,
+                               fieldEdited: Bool) -> String? {
+        if fieldEdited { return field }
+        if field.isEmpty, !stored.isEmpty { return nil }
+        return field
+    }
+}
+
 // MARK: - Plan 模式边界
 
 enum AIMCPLogic {
@@ -604,7 +627,11 @@ final class AIMCPClient {
     }
 
     private func makeSession() -> URLSession {
-        let config = URLSessionConfiguration.default
+        // ephemeral：不复用缓存/Cookie/旧连接。私网小服务器（Python http.server
+        // 等）常在响应后关连接，复用已断的 keep-alive 连接会报「网络连接已中断」。
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        config.httpShouldUsePipelining = false
         config.timeoutIntervalForRequest = TimeInterval(timeoutSeconds)
         config.timeoutIntervalForResource = TimeInterval(timeoutSeconds)
         // 重定向守卫：跨 origin / https 降 http 时剥 Authorization 与会话 ID
@@ -627,6 +654,8 @@ final class AIMCPClient {
         req.timeoutInterval = TimeInterval(timeoutSeconds)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+        // 每请求新连接：避免复用服务器已关闭的 keep-alive 连接导致连接中断
+        req.setValue("close", forHTTPHeaderField: "Connection")
         if !token.isEmpty {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -646,7 +675,10 @@ final class AIMCPClient {
         let id = nextID
         nextID += 1
         let body = try AIMCPJSONRPC.requestData(id: id, method: method, params: params)
-        let (data, response) = try await send(body: body)
+        // 只读类请求（tools/list 等）断线自动重试一次；tools/call 可能已在
+        // 服务器执行、只是回程断了，绝不自动重发防重复执行。
+        let (data, response) = try await send(
+            body: body, retryOnConnectionLost: method != "tools/call")
         if let http = response as? HTTPURLResponse, http.statusCode == 404,
            sessionID != nil, allowSessionRetry, method != "initialize" {
             // 会话被服务器回收：清掉旧会话，重新握手后重试这一次
@@ -664,16 +696,29 @@ final class AIMCPClient {
             expectedID: id)
     }
 
-    private func send(body: Data) async throws -> (Data, URLResponse) {
-        let request = try makeRequest(body: body)
-        let session = makeSession()
-        defer { session.finishTasksAndInvalidate() }
-        do {
-            return try await session.data(for: request)
-        } catch let error as URLError {
-            throw AIMCPError(message: Self.friendlyNetworkError(error, serverName: server.name,
-                                                                 timeoutSeconds: timeoutSeconds))
+    private func send(body: Data, retryOnConnectionLost: Bool = true)
+        async throws -> (Data, URLResponse) {
+        let attempts = retryOnConnectionLost ? 2 : 1
+        var lastError: URLError?
+        for attempt in 0..<attempts {
+            let request = try makeRequest(body: body)
+            let session = makeSession()
+            do {
+                let result = try await session.data(for: request)
+                session.finishTasksAndInvalidate()
+                return result
+            } catch let error as URLError {
+                session.finishTasksAndInvalidate()
+                lastError = error
+                // 连接中断多为复用已断连接/隧道瞬时切换，新连接重试一次；
+                // 其他错误（超时/DNS/证书）重试无益，直接明说。
+                guard error.code == .networkConnectionLost,
+                      attempt + 1 < attempts else { break }
+            }
         }
+        throw AIMCPError(message: Self.friendlyNetworkError(
+            lastError ?? URLError(.unknown), serverName: server.name,
+            timeoutSeconds: timeoutSeconds))
     }
 
     static func friendlyNetworkError(_ error: URLError, serverName: String,
@@ -683,8 +728,10 @@ final class AIMCPClient {
             return "连接 MCP 服务器「\(serverName)」超时（\(timeoutSeconds) 秒没响应），检查地址与服务器是否在运行。"
         case .cannotFindHost, .dnsLookupFailed:
             return "找不到 MCP 服务器「\(serverName)」的主机名，检查地址拼写与网络。"
-        case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
-            return "连不上 MCP 服务器「\(serverName)」（\(error.localizedDescription)），检查地址、端口与服务器是否在运行。"
+        case .networkConnectionLost:
+            return "与 MCP 服务器「\(serverName)」的网络连接已中断（请求发出后连接被断开，已自动重试一次仍失败）。多为 Tailscale/Surge 隧道切换或服务器重启，稍后重试；这不是令牌问题——令牌不对服务器会返回 HTTP 401 鉴权失败。"
+        case .cannotConnectToHost, .notConnectedToInternet:
+            return "连不上 MCP 服务器「\(serverName)」（\(error.localizedDescription)），检查地址、端口与服务器是否在运行，以及手机是否在同一私网/Tailscale 内。"
         case .appTransportSecurityRequiresSecureConnection:
             return "iOS 系统拦截了 MCP 服务器「\(serverName)」的明文 http 连接。公网地址请改 https；私网地址请确认在私网/Tailscale 内，或改用 MagicDNS 名字（*.ts.net）。"
         case .secureConnectionFailed, .serverCertificateUntrusted,
@@ -695,19 +742,30 @@ final class AIMCPClient {
         }
     }
 
+    /// HTTP 非 2xx 的错误文案（纯逻辑，可单测）：401/403 明确是鉴权失败，
+    /// 与「网络连接已中断」分开，免得令牌问题被误诊成网络问题、反之亦然。
+    static func httpErrorMessage(statusCode: Int, method: String,
+                                 serverName: String, body: String) -> String {
+        switch statusCode {
+        case 401, 403:
+            return "MCP 服务器「\(serverName)」鉴权失败（HTTP \(statusCode)）：令牌不对、未填或没权限，检查令牌栏与服务器端令牌是否一致。这不是网络问题，服务器已收到请求并拒绝。"
+        case 404:
+            return "MCP 服务器「\(serverName)」\(method) 返回 HTTP 404（地址路径不对，或服务器不支持 Streamable HTTP 的这个端点）\(body.isEmpty ? "" : "：\(body)")"
+        case 405:
+            return "MCP 服务器「\(serverName)」\(method) 返回 HTTP 405（服务器不接受 POST，多半不是 Streamable HTTP 端点；旧版 SSE 长连接端点当前版本不支持）\(body.isEmpty ? "" : "：\(body)")"
+        default:
+            return "MCP 服务器「\(serverName)」\(method) 返回 HTTP \(statusCode)\(body.isEmpty ? "" : "：\(body)")"
+        }
+    }
+
     private func checkHTTP(_ response: URLResponse, data: Data, method: String) throws {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
             let body = String(decoding: data.prefix(300), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let hint: String
-            switch http.statusCode {
-            case 401, 403: hint = "（多半是令牌不对或没权限，检查令牌）"
-            case 404: hint = "（地址路径不对，或服务器不支持 Streamable HTTP 的这个端点）"
-            case 405: hint = "（服务器不接受 POST，多半不是 Streamable HTTP 端点；旧版 SSE 长连接端点当前版本不支持）"
-            default: hint = ""
-            }
-            throw AIMCPError(message: "MCP 服务器「\(server.name)」\(method) 返回 HTTP \(http.statusCode)\(hint)\(body.isEmpty ? "" : "：\(body)")")
+            throw AIMCPError(message: Self.httpErrorMessage(
+                statusCode: http.statusCode, method: method,
+                serverName: server.name, body: body))
         }
     }
 

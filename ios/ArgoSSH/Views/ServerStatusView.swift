@@ -124,15 +124,11 @@ struct ServerStatusSection: View {
     }
 
     private func load() async {
-        guard let password = KeychainStore.password(for: server.id), !password.isEmpty else {
-            errorMessage = "没存 SSH 密码，编辑这台服务器填上密码后就能看状态。"
-            return
-        }
         // 已有状态时后台静默刷新：不切 spinner、不无条件重绘整卡
         if status == nil { loading = true }
         defer { loading = false }
         do {
-            let fresh = try await SSHService.fetchStatus(server: server, password: password)
+            let fresh = try await SSHService.fetchStatus(server: server)
             if fresh != status { status = fresh }
             if errorMessage != nil { errorMessage = nil }
         } catch let error as SSHService.StatusError {
