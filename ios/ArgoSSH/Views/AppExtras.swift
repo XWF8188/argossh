@@ -1,6 +1,7 @@
 import SwiftUI
 import LocalAuthentication
 import UIKit
+import WidgetKit
 
 // MARK: - 语言（AppLanguage + L10n 查表）
 //
@@ -102,7 +103,8 @@ enum L10n {
         "backup.m.skills": ["技能（含自建）与启用状态", "技能（含自建）與啟用狀態", "Skills (including custom) and their enabled state", "スキル（自作を含む）と有効状態", "스킬(사용자 제작 포함)과 활성화 상태", "Fähigkeiten (inkl. eigene) und Aktivierungsstatus", "Compétences (y compris personnalisées) et leur état", "Habilidades (incluidas las personalizadas) y su estado"],
         "backup.m.memory": ["记忆库", "記憶庫", "Memory library", "メモリライブラリ", "메모리 라이브러리", "Gedächtnisbibliothek", "Bibliothèque de mémoire", "Biblioteca de memoria"],
         "backup.m.mcp": ["MCP 服务器配置与工具清单指纹", "MCP 伺服器設定與工具清單指紋", "MCP server configs and tool-list fingerprints", "MCP サーバー設定とツールリストのフィンガープリント", "MCP 서버 설정과 도구 목록 지문", "MCP-Serverkonfigurationen und Tool-Listen-Fingerabdrücke", "Configurations des serveurs MCP et empreintes des listes d’outils", "Configuraciones de servidores MCP y huellas de listas de herramientas"],
-        "backup.m.settings": ["状态阈值、外观/液态玻璃、语言、文字大小、设置页折叠状态", "狀態閾值、外觀/液態玻璃、語言、文字大小、設定頁折疊狀態", "Status thresholds, appearance/Liquid Glass, language, text size, settings collapse state", "状態のしきい値、外観/Liquid Glass、言語、文字サイズ、設定の折りたたみ状態", "상태 임계값, 외관/Liquid Glass, 언어, 글자 크기, 설정 접힘 상태", "Status-Schwellen, Darstellung/Liquid Glass, Sprache, Textgröße, Einklappstatus der Einstellungen", "Seuils d’état, apparence/Liquid Glass, langue, taille du texte, état replié des réglages", "Umbrales de estado, apariencia/Liquid Glass, idioma, tamaño del texto, estado contraído de ajustes"],
+        "backup.m.usageStats": ["各模型 Token 用量统计（全局累计）", "各模型 Token 用量統計（全域累計）", "Per-model token usage stats (global totals)", "モデル別 Token 使用量統計（全体累計）", "모델별 토큰 사용량 통계(전체 누적)", "Token-Verbrauchsstatistik nach Modell (Gesamtsummen)", "Statistiques d’utilisation de tokens par modèle (totaux globaux)", "Estadísticas de uso de tokens por modelo (totales globales)"],
+        "backup.m.settings": ["状态阈值、外观/液态玻璃、语言、文字大小、设置页折叠状态、桌面组件配置", "狀態閾值、外觀/液態玻璃、語言、文字大小、設定頁折疊狀態、桌面小工具設定", "Status thresholds, appearance/Liquid Glass, language, text size, settings collapse state, widget configuration", "状態のしきい値、外観/Liquid Glass、言語、文字サイズ、設定の折りたたみ状態、ウィジェット設定", "상태 임계값, 외관/Liquid Glass, 언어, 글자 크기, 설정 접힘 상태, 위젯 설정", "Status-Schwellen, Darstellung/Liquid Glass, Sprache, Textgröße, Einklappstatus der Einstellungen, Widget-Konfiguration", "Seuils d’état, apparence/Liquid Glass, langue, taille du texte, état replié des réglages, configuration du widget", "Umbrales de estado, apariencia/Liquid Glass, idioma, tamaño del texto, estado contraído de ajustes, configuración del widget"],
         "backup.m.snippets": ["终端命令片段", "終端命令片段", "Terminal command snippets", "ターミナルコマンドスニペット", "터미널 명령 스니펫", "Terminal-Befehlsschnipsel", "Extraits de commandes du terminal", "Fragmentos de comandos del terminal"],
         "backup.m.credentials": ["凭据：SSH 密码/私钥/私钥口令、API Key、SOCKS5 密码、MCP 令牌", "憑據：SSH 密碼/私鑰/私鑰口令、API Key、SOCKS5 密碼、MCP 令牌", "Credentials: SSH password/private key/passphrase, API keys, SOCKS5 password, MCP tokens", "認証情報：SSH パスワード/秘密鍵/パスフレーズ、API Key、SOCKS5 パスワード、MCP トークン", "자격 증명: SSH 비밀번호/개인 키/패스프레이즈, API Key, SOCKS5 비밀번호, MCP 토큰", "Zugangsdaten: SSH-Passwort/Privatschlüssel/Passphrase, API-Keys, SOCKS5-Passwort, MCP-Tokens", "Identifiants : mot de passe SSH/clé privée/phrase secrète, clés API, mot de passe SOCKS5, jetons MCP", "Credenciales: contraseña SSH/clave privada/frase de paso, claves API, contraseña SOCKS5, tokens MCP"],
         "backup.noteEncrypted": [
@@ -302,6 +304,23 @@ enum L10n {
         "auth.lockout": ["面容已锁定，请用设备密码解锁", "面容已鎖定，請用裝置密碼解鎖", "Face ID is locked; unlock with your device passcode", "Face ID がロックされています。デバイスパスコードで解除してください", "Face ID가 잠겼습니다. 기기 암호로 잠금을 해제하세요", "Face ID ist gesperrt; bitte mit Gerätecode entsperren", "Face ID est verrouillé ; déverrouillez avec le code de l’appareil", "Face ID está bloqueado; desbloquea con el código del dispositivo"],
 
         "settings.storage": ["存储", "儲存空間", "Storage", "ストレージ", "저장 공간", "Speicher", "Stockage", "Almacenamiento"],
+        "settings.widget": ["桌面组件", "桌面小工具", "Home Screen Widget", "ホーム画面ウィジェット", "홈 화면 위젯", "Home-Screen-Widget", "Widget d’écran d’accueil", "Widget de pantalla de inicio"],
+        "widget.name": ["名称", "名稱", "Name", "名前", "이름", "Name", "Nom", "Nombre"],
+        "widget.namePlaceholder": ["我的服务器", "我的伺服器", "My Server", "マイサーバー", "내 서버", "Mein Server", "Mon serveur", "Mi servidor"],
+        "widget.host": ["地址", "地址", "Address", "アドレス", "주소", "Adresse", "Adresse", "Dirección"],
+        "widget.hostPlaceholder": ["服务器 IP 或域名", "伺服器 IP 或網域", "Server IP or domain", "サーバー IP またはドメイン", "서버 IP 또는 도메인", "Server-IP oder Domain", "IP ou domaine du serveur", "IP o dominio del servidor"],
+        "widget.port": ["SSH 端口", "SSH 連接埠", "SSH Port", "SSH ポート", "SSH 포트", "SSH-Port", "Port SSH", "Puerto SSH"],
+        "widget.invalidPort": ["SSH 端口不合法（要 1–65535）", "SSH 連接埠不合法（要 1–65535）", "Invalid SSH port (1–65535)", "SSH ポートが不正です（1–65535）", "SSH 포트가 올바르지 않습니다(1–65535)", "Ungültiger SSH-Port (1–65535)", "Port SSH invalide (1–65535)", "Puerto SSH no válido (1–65535)"],
+        "widget.desc": [
+            "在这里填桌面小组件要探测的服务器，小组件只连 SSH 端口测在线与延迟，不登录、不需要密码。当前签名方式没有共享容器，小组件可能读不到这里的配置：填好后桌面仍显示未配置提示，就是读不到，不是没填。",
+            "在這裡填桌面小工具要探測的伺服器，小工具只連 SSH 連接埠測線上與延遲，不登入、不需要密碼。目前簽名方式沒有共享容器，小工具可能讀不到這裡的設定：填好後桌面仍顯示未設定提示，就是讀不到，不是沒填。",
+            "Enter the server the home-screen widget should probe. The widget only connects to the SSH port to check status and latency; it never logs in and needs no password. This signing has no shared container, so the widget may be unable to read this configuration: if it still shows the unconfigured message after you enter a server, it cannot read it — not that you forgot.",
+            "ホーム画面ウィジェットが確認するサーバーをここで入力します。ウィジェットは SSH ポートへの接続で状態と遅延のみ確認し、ログインせずパスワードも不要です。現在の署名には共有コンテナがないため、この設定を読めない場合があります。入力後も未設定の表示なら、読み取れていないということです。",
+            "홈 화면 위젯이 확인할 서버를 여기서 입력하세요. 위젯은 SSH 포트에 연결해 상태와 지연만 확인하며 로그인하지 않고 비밀번호도 필요 없습니다. 현재 서명에는 공유 컨테이너가 없어 이 설정을 읽지 못할 수 있습니다. 입력 후에도 미설정 안내가 보이면 읽지 못하는 것입니다.",
+            "Hier den Server eintragen, den das Home-Screen-Widget prüfen soll. Es verbindet sich nur mit dem SSH-Port für Status und Latenz, meldet sich nie an und braucht kein Passwort. Diese Signierung hat keinen gemeinsamen Container, daher kann das Widget diese Konfiguration möglicherweise nicht lesen: Zeigt es nach dem Eintragen weiter den Hinweis, kann es sie nicht lesen.",
+            "Saisissez ici le serveur que le widget d’écran d’accueil doit vérifier. Le widget se connecte seulement au port SSH pour l’état et la latence, sans connexion ni mot de passe. Cette signature n’a pas de conteneur partagé : le widget peut donc ne pas lire cette configuration. Si le message « non configuré » persiste après la saisie, c’est qu’il ne peut pas la lire.",
+            "Introduce aquí el servidor que debe comprobar el widget de pantalla de inicio. El widget solo se conecta al puerto SSH para ver estado y latencia, sin iniciar sesión ni necesitar contraseña. Esta firma no tiene contenedor compartido, así que el widget puede no leer esta configuración: si tras introducirla sigue el aviso de no configurado, es que no puede leerla."
+        ],
         "settings.expandSection": ["点按展开", "點按展開", "Tap to expand", "タップして展開", "탭하여 펼치기", "Tippen zum Ausklappen", "Toucher pour déplier", "Toca para expandir"],
         "settings.collapseSection": ["点按折叠", "點按折疊", "Tap to collapse", "タップして折りたたむ", "탭하여 접기", "Tippen zum Einklappen", "Toucher pour replier", "Toca para contraer"],
         "cache.total": ["缓存占用", "快取佔用", "Cache size", "キャッシュ使用量", "캐시 사용량", "Cache-Größe", "Taille du cache", "Tamaño de la caché"],
@@ -1054,5 +1073,72 @@ struct AppExtrasSettingsSections: View {
         clearResult = result
         cacheBusy = false
         await refreshBreakdown()
+    }
+}
+
+// MARK: - 设置页桌面组件分区
+
+/// 桌面小组件服务器配置（v1.1.3 起改在主 App 填，替代小组件长按编辑）。
+/// 存主 App UserDefaults，键名与小组件扩展一致。名实：企业签无 App Groups
+/// 共享容器，扩展读不到主 App 的 UserDefaults，界面文案已明示；
+/// 改动后 reloadAllTimelines 让小组件尽快按新配置刷新（能读到时）。
+struct WidgetSettingsSection: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @AppStorage("widget.serverName") private var serverName = ""
+    @AppStorage("widget.host") private var host = ""
+    @AppStorage("widget.port") private var portText = ""
+
+    private var portInvalid: Bool {
+        let text = portText.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return false }
+        guard let port = Int(text) else { return true }
+        return !(1...65535).contains(port)
+    }
+
+    var body: some View {
+        GlassCard(title: L10n.t("settings.widget", language),
+                  collapseKey: "widget", defaultExpanded: false) {
+            HStack {
+                Text(L10n.t("widget.name", language))
+                Spacer()
+                TextField(L10n.t("widget.namePlaceholder", language), text: $serverName)
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+            }
+            GlassDivider()
+            HStack {
+                Text(L10n.t("widget.host", language))
+                Spacer()
+                TextField(L10n.t("widget.hostPlaceholder", language), text: $host)
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+            }
+            GlassDivider()
+            HStack {
+                Text(L10n.t("widget.port", language))
+                Spacer()
+                TextField("22", text: $portText)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.numberPad)
+                    .frame(maxWidth: 90)
+            }
+            if portInvalid {
+                Text(L10n.t("widget.invalidPort", language))
+                    .font(.footnote)
+                    .foregroundStyle(GlassTheme.statusRed)
+            }
+            Text(L10n.t("widget.desc", language))
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+        }
+        .onChange(of: serverName) { reloadWidget() }
+        .onChange(of: host) { reloadWidget() }
+        .onChange(of: portText) { reloadWidget() }
+    }
+
+    private func reloadWidget() {
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }

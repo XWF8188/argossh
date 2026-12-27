@@ -257,6 +257,8 @@ struct TerminalView: View {
     @State private var cols = 80
     @State private var rows = 24
 
+    @Environment(\.argosshTabBarBottomReserve) private var tabBarBottomReserve
+
     var fixedServer: ServerProfile?
 
     private var server: ServerProfile? {
@@ -282,6 +284,10 @@ struct TerminalView: View {
                 shortcutBar
             }
         }
+        // 给自定义标签栏浮层留位，快捷栏不被遮挡；栏缩长条/键盘弹出时回收
+        .padding(.bottom, tabBarBottomReserve)
+        .animation(.spring(response: 0.32, dampingFraction: 0.9),
+                   value: tabBarBottomReserve)
         .background(Color(red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255))
         .navigationTitle(L10n.t("term.title", language))
         .navigationBarTitleDisplayMode(.inline)
@@ -391,6 +397,8 @@ struct TerminalView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
+        // 横向滚动不吃根视图给纵向列表的底部留白
+        .contentMargins(.bottom, 0, for: .scrollContent)
         .background(Color.white.opacity(0.06))
     }
 

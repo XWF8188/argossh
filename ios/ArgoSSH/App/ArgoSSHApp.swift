@@ -49,6 +49,17 @@ struct ArgoSSHApp: App {
             .onChange(of: scenePhase) { _, phase in
                 lockManager.handleScenePhase(phase)
             }
+            // Files 里点备份文件用 ArgoSSH 打开：拷贝读入收件箱，
+            // 切到设置页后由备份分区弹出导入页（锁定中也不丢）。
+            .onOpenURL { url in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url) {
+                    BackupImportInbox.shared.store(data)
+                    NotificationCenter.default.post(
+                        name: .argosshOpenBackupFile, object: nil)
+                }
+            }
         }
     }
 }

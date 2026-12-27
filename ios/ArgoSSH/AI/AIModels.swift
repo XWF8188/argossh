@@ -366,6 +366,19 @@ struct TokenUsage: Codable, Equatable {
         cacheCreationTokens += other.cacheCreationTokens
         requestCount += max(other.requestCount, 1)
     }
+    /// 纯字段求和（汇总各模型/总计时用）：requestCount 原样相加，
+    /// 不像 add() 那样每项至少 +1，避免总计请求数虚增。
+    static func sum(_ items: [TokenUsage]) -> TokenUsage {
+        var total = TokenUsage()
+        for item in items {
+            total.inputTokens += item.inputTokens
+            total.outputTokens += item.outputTokens
+            total.cachedInputTokens += item.cachedInputTokens
+            total.cacheCreationTokens += item.cacheCreationTokens
+            total.requestCount += item.requestCount
+        }
+        return total
+    }
     static func format(_ n: Int) -> String {
         if n >= 1000 { return String(format: "%.1fK", Double(n) / 1000) }
         return "\(n)"
@@ -378,9 +391,79 @@ struct TokenUsage: Codable, Equatable {
     }
 }
 
+/// 全局按模型累计用量（v1.1.3 起）：跨会话累计，删会话/删服务商不清零。
+/// 归属键 = 服务商 ID + 模型名（不同服务商同名模型不合并）；
+/// providerName 是记录时快照，服务商改名/被删后仍能认出是哪家。
+/// 此前历史用量没有模型归属，不伪造回填。
+struct ModelUsageStat: Identifiable, Codable, Equatable {
+    var providerID: UUID
+    var providerName: String
+    var model: String
+    var usage: TokenUsage = TokenUsage()
+    var id: String { "\(providerID.uuidString)|\(model)" }
+
+    init(providerID: UUID, providerName: String, model: String,
+         usage: TokenUsage = TokenUsage()) {
+        self.providerID = providerID
+        self.providerName = providerName
+        self.model = model
+        self.usage = usage
+    }
+
+    /// 把一次请求的 usage 并入累计表：同服务商同模型合并，
+    /// 服务商名快照刷新为最新；每次事件请求数至少记 1（与会话 add() 口径一致）。
+    static func merged(_ stats: [ModelUsageStat], providerID: UUID,
+                       providerName: String, model: String,
+                       usage: TokenUsage) -> [ModelUsageStat] {
+        let name = model.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return stats }
+        var event = usage
+        event.requestCount = max(event.requestCount, 1)
+        var out = stats
+        if let i = out.firstIndex(where: { $0.providerID == providerID && $0.model == name }) {
+            out[i].providerName = providerName
+            out[i].usage = TokenUsage.sum([out[i].usage, event])
+        } else {
+            out.append(ModelUsageStat(providerID: providerID,
+                                      providerName: providerName,
+                                      model: name, usage: event))
+        }
+        return out
+    }
+
+    /// 全部总计：纯字段求和，请求数不虚增。
+    static func total(of stats: [ModelUsageStat]) -> TokenUsage {
+        TokenUsage.sum(stats.map(\.usage))
+    }
+
+    /// 展示顺序：总 token 降序，同量按模型名稳定排序。
+    static func sortedForDisplay(_ stats: [ModelUsageStat]) -> [ModelUsageStat] {
+        stats.sorted {
+            if $0.usage.totalTokens != $1.usage.totalTokens {
+                return $0.usage.totalTokens > $1.usage.totalTokens
+            }
+            return $0.model < $1.model
+        }
+    }
+}
+
+extension ModelUsageStat {
+    /// 容错解码：旧/缺字段 JSON 不崩，缺的给默认值。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        providerID = try c.decodeIfPresent(UUID.self, forKey: .providerID) ?? UUID()
+        providerName = try c.decodeIfPresent(String.self, forKey: .providerName) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        usage = try c.decodeIfPresent(TokenUsage.self, forKey: .usage) ?? TokenUsage()
+    }
+}
+
 struct AIConversation: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var title: String = "新聊天"
+    /// 用户手动重命名的标题：为 true 时自动标题（首条消息截取）永不覆盖，
+    /// 哪怕自定义标题恰好与默认「新聊天」同名。旧数据无此字段，解码为 false。
+    var titleIsCustom: Bool = false
     var messages: [AIMessage] = []
     var usage: TokenUsage = TokenUsage()
     var serverID: UUID? = nil
@@ -415,7 +498,10 @@ extension AIConversation {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "新聊天"
+        // 标题相关字段容错解码：旧 JSON 缺字段、或字段类型损坏时回退默认，
+        // 不让一条坏数据拖垮整份会话列表的解码
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "新聊天"
+        titleIsCustom = (try? c.decodeIfPresent(Bool.self, forKey: .titleIsCustom)) ?? false
         messages = try c.decodeIfPresent([AIMessage].self, forKey: .messages) ?? []
         usage = try c.decodeIfPresent(TokenUsage.self, forKey: .usage) ?? TokenUsage()
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
@@ -423,6 +509,49 @@ extension AIConversation {
         memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         contextTokens = try c.decodeIfPresent(Int.self, forKey: .contextTokens) ?? 0
+    }
+}
+
+// MARK: - 会话标题（自定义重命名 / 自动标题，纯逻辑，可单测）
+
+enum AIConversationTitleLogic {
+    /// 自定义标题归一化：去首尾空白/换行；空（或纯空白）返回 nil 表示不保存
+    /// （不恢复默认标题，原标题保持不变）。
+    static func normalizedCustomTitle(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 应用用户重命名。空标题拒绝（返回 false、会话不变）；
+    /// 成功则标记 titleIsCustom，之后自动标题不再覆盖。
+    @discardableResult
+    static func applyCustomTitle(_ raw: String,
+                                 to conversation: inout AIConversation) -> Bool {
+        guard let title = normalizedCustomTitle(raw) else { return false }
+        conversation.title = title
+        conversation.titleIsCustom = true
+        return true
+    }
+
+    /// 自动标题：仅当标题仍是任一语言的默认「新聊天」且非自定义时，
+    /// 用首条用户消息前 24 字命名（与原有行为一致）。
+    static func applyAutoTitleIfNeeded(to conversation: inout AIConversation,
+                                       defaultTitles: [String]) {
+        guard !conversation.titleIsCustom,
+              defaultTitles.contains(conversation.title),
+              let first = conversation.messages.first(where: { $0.role == .user })
+        else { return }
+        conversation.title = String(first.content.prefix(24))
+    }
+
+    /// 落盘合并防回退：库里已是自定义标题、而待落盘的内存副本还不是
+    /// （如在历史里改名后，后台引擎拿旧副本落盘），以库里自定义标题为准，
+    /// 不被旧副本覆盖。待落盘副本本身已是自定义时以它为准（当前会话改名）。
+    static func preserveStoredCustomTitle(stored: AIConversation?,
+                                          into incoming: inout AIConversation) {
+        guard let stored, stored.titleIsCustom, !incoming.titleIsCustom else { return }
+        incoming.title = stored.title
+        incoming.titleIsCustom = true
     }
 }
 

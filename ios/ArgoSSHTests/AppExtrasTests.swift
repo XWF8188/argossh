@@ -9,6 +9,8 @@ final class AppExtrasTests: XCTestCase {
                     "cache.clear", "cache.clearSelected", "cache.selectHint",
                     "cache.selectedTotal", "lock.title", "servers.empty",
                     "appearance.system", "appearance.light", "appearance.dark",
+                    "settings.widget", "widget.name", "widget.host",
+                    "widget.port", "widget.invalidPort", "widget.desc",
                     "textSize.small", "textSize.standard",
                     "textSize.large", "textSize.xlarge"]
         for language in AppLanguage.allCases {

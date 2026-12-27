@@ -3,6 +3,7 @@ import SwiftUI
 import CryptoKit
 import CommonCrypto
 import UniformTypeIdentifiers
+import UIKit
 
 /// 备份与恢复：导出/导入 App 全部数据。
 /// 含：服务器配置、部署预设、主机指纹、终端命令片段、AI 服务商/设置/聊天历史/
@@ -59,7 +60,9 @@ enum BackupService {
         "ai.providers.v1", "ai.activeProviderID", "ai.settings.v1",
         "ai.conversations.v1", "ai.skills.v1", "ai.sentMessages.v1",
         "ai.memories.v1", "ai.mcpServers.v1", "ai.openChatIDs.v1",
+        "ai.usageStats.v1",
         "appearance", "appLanguage", "appTextSize", "terminal.snippets.v1",
+        "widget.serverName", "widget.host", "widget.port",
         "Feather.userInterfaceStyle",
     ]
     static let keyPrefixes = [
@@ -79,7 +82,8 @@ enum BackupService {
     static let manifestKeys = [
         "backup.m.servers", "backup.m.presets", "backup.m.hostkeys",
         "backup.m.providers", "backup.m.chats", "backup.m.skills",
-        "backup.m.memory", "backup.m.mcp", "backup.m.settings",
+        "backup.m.memory", "backup.m.mcp", "backup.m.usageStats",
+        "backup.m.settings",
         "backup.m.snippets",
     ]
     static func manifestLines(_ language: AppLanguage) -> [String] {
@@ -313,7 +317,14 @@ struct BackupSettingsSection: View {
     @State private var exportPasswordConfirm = ""
     @State private var includeCredentials = true
     @State private var exportFile: BackupFile?
-    @State private var showImporter = false
+    // 单个 sheet 状态机：同一视图挂多个 sheet/alert 呈现会互相吞掉，
+    // 这正是此前「点了文件没反应」的根源之一。
+    enum BackupSheet: Identifiable {
+        case picker, importPage
+        var id: String { self == .picker ? "picker" : "importPage" }
+    }
+    @State private var activeSheet: BackupSheet?
+    @State private var pendingFromPicker = false
     @State private var pendingData: Data?
     @State private var importPassword = ""
     @State private var preview: BackupService.Preview?
@@ -358,7 +369,7 @@ struct BackupSettingsSection: View {
             GlassDivider()
 
             Button {
-                showImporter = true
+                activeSheet = .picker
             } label: {
                 Label(L10n.t("backup.import", language), systemImage: "square.and.arrow.down")
             }
@@ -386,35 +397,28 @@ struct BackupSettingsSection: View {
             }
             exportFile = nil
         }
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.json, .data, .item]) { result in
-            switch result {
-            case .success(let url):
-                loadImport(url)
-            case .failure(let error):
-                message = String(format: L10n.t("backup.readFailed", language), error.localizedDescription)
+        // 不用 SwiftUI fileImporter + alert 串联：选择器关闭动画未结束时
+        // alert 呈现会被系统吞掉，表现为「点了文件没反应」。
+        // 改 UIKit 选择器（asCopy 拷贝模式）+ onDismiss 后再弹导入页。
+        .sheet(item: $activeSheet, onDismiss: presentImportSheetIfNeeded) { sheet in
+            switch sheet {
+            case .picker:
+                BackupDocumentPicker(isPresented: Binding(
+                    get: { activeSheet == .picker },
+                    set: { if !$0 { activeSheet = nil } })) { url in
+                    loadImport(url)
+                }
+                .ignoresSafeArea()
+            case .importPage:
+                importSheet
             }
         }
-        .alert(L10n.t("backup.importTitle", language), isPresented: Binding(
-            get: { pendingData != nil && preview == nil },
-            set: { if !$0 { pendingData = nil } })) {
-            SecureField(L10n.t("backup.importPassword", language), text: $importPassword)
-            Button(L10n.t("common.cancel", language), role: .cancel) { pendingData = nil }
-            Button(L10n.t("backup.validatePreview", language)) { validateImport() }
-        } message: {
-            Text(L10n.t("backup.importPasswordNote", language))
-        }
-        .alert(L10n.t("backup.confirmOverwriteTitle", language), isPresented: Binding(
-            get: { preview != nil }, set: { if !$0 { preview = nil } })) {
-            Button(L10n.t("common.cancel", language), role: .cancel) { preview = nil }
-            Button(L10n.t("backup.overwrite", language), role: .destructive) { applyImport() }
-        } message: {
-            if let preview {
-                Text(String(format: L10n.t(
-                        preview.envelope.includesCredentials
-                            ? "backup.previewWithCred" : "backup.previewNoCred",
-                        language),
-                    preview.envelope.createdAt, preview.envelope.appVersion))
+        .onAppear { consumeExternalBackup() }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshOpenBackupFile)) { _ in
+            // 外部打开备份文件：等切到设置页、分区挂载后再消费
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                consumeExternalBackup()
             }
         }
     }
@@ -434,14 +438,90 @@ struct BackupSettingsSection: View {
     }
 
     private func loadImport(_ url: URL) {
+        // asCopy 选择器给的是本机拷贝；仍按安全域流程读并再拷贝到临时目录，
+        // 兼容 iCloud/聊天软件转发/改名文件，读完即删临时拷贝。
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("argossh-import-\(UUID().uuidString).json")
         do {
-            pendingData = try Data(contentsOf: url)
+            try FileManager.default.copyItem(at: url, to: temp)
+            pendingData = try Data(contentsOf: temp)
+            pendingFromPicker = true
+            try? FileManager.default.removeItem(at: temp)
             importPassword = ""
+            preview = nil
         } catch {
+            try? FileManager.default.removeItem(at: temp)
             message = String(format: L10n.t("backup.readFailed", language), error.localizedDescription)
         }
+    }
+
+    /// 选择器 sheet 完全关闭后再弹导入页，避免呈现冲突被吞。
+    private func presentImportSheetIfNeeded() {
+        // 只在选择器关闭后衔接导入页；导入页下滑关闭不重弹
+        guard pendingFromPicker, pendingData != nil, activeSheet == nil else { return }
+        pendingFromPicker = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            activeSheet = .importPage
+        }
+    }
+
+    private func consumeExternalBackup() {
+        guard let data = BackupImportInbox.shared.take() else { return }
+        pendingData = data
+        importPassword = ""
+        preview = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            if activeSheet == nil { activeSheet = .importPage }
+        }
+    }
+
+    private var importSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField(L10n.t("backup.importPassword", language),
+                                text: $importPassword)
+                    Text(L10n.t("backup.importPasswordNote", language))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button(L10n.t("backup.validatePreview", language)) {
+                        validateImport()
+                    }
+                    .disabled(pendingData == nil)
+                }
+                if let preview {
+                    Section(L10n.t("backup.confirmOverwriteTitle", language)) {
+                        Text(String(format: L10n.t(
+                                preview.envelope.includesCredentials
+                                    ? "backup.previewWithCred" : "backup.previewNoCred",
+                                language),
+                            preview.envelope.createdAt, preview.envelope.appVersion))
+                        Button(L10n.t("backup.overwrite", language), role: .destructive) {
+                            applyImport()
+                        }
+                        .disabled(busy)
+                    }
+                }
+                if let message {
+                    Section { Text(message).font(.footnote) }
+                }
+            }
+            .navigationTitle(L10n.t("backup.importTitle", language))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.t("common.cancel", language)) {
+                        activeSheet = nil
+                        pendingData = nil
+                        preview = nil
+                        importPassword = ""
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private func validateImport() {
@@ -449,12 +529,11 @@ struct BackupSettingsSection: View {
         do {
             preview = try BackupService.parse(
                 pendingData, password: importPassword.isEmpty ? nil : importPassword)
-            self.pendingData = nil
-            importPassword = ""
+            message = nil
         } catch {
+            // 密码不对等错误留在导入页内提示，可改密码重试，不关页不丢文件
+            preview = nil
             message = error.localizedDescription
-            self.pendingData = nil
-            importPassword = ""
         }
     }
 
@@ -465,6 +544,9 @@ struct BackupSettingsSection: View {
         do {
             try BackupService.apply(preview)
             message = L10n.t("backup.importDone", language)
+            pendingData = nil
+            importPassword = ""
+            activeSheet = nil
         } catch {
             message = String(format: L10n.t("backup.importFailed", language), error.localizedDescription)
         }
@@ -485,5 +567,61 @@ struct BackupFile: FileDocument {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmm"
         return "argossh-backup-\(f.string(from: Date())).json"
+    }
+}
+
+// MARK: - 文档选择器（UIKit，拷贝模式）
+
+/// UIDocumentPicker asCopy：系统把选中文件拷贝到本机再交回，
+/// 不依赖安全域原地读取；iCloud/转发/改名文件都能选、都能读。
+/// 类型放宽到 .item 兜底，是否备份由 BackupService.parse 校验文件头。
+struct BackupDocumentPicker: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    var onPick: (URL) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.json, .data, .item], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController,
+                                context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: BackupDocumentPicker
+        init(_ parent: BackupDocumentPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { parent.onPick(url) }
+            parent.isPresented = false
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.isPresented = false
+        }
+    }
+}
+
+// MARK: - 外部打开备份文件（Files 点文件用 ArgoSSH 打开）
+
+extension Notification.Name {
+    static let argosshOpenBackupFile = Notification.Name("argossh.openBackupFile")
+}
+
+/// 外部打开的文件先存这里，设置页备份分区挂载后消费；
+/// App 锁定/未切到设置页时不丢。
+final class BackupImportInbox {
+    static let shared = BackupImportInbox()
+    private var pending: Data?
+    func store(_ data: Data) { pending = data }
+    func take() -> Data? {
+        defer { pending = nil }
+        return pending
     }
 }

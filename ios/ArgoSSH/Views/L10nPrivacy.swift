@@ -68,14 +68,14 @@ extension L10n {
             "Las contraseñas SSH, claves privadas y frases de paso, claves API de proveedores de IA, contraseñas SOCKS5 y tokens MCP se guardan en el Keychain de iOS, legibles solo por ArgoSSH y nunca sincronizados a la nube."
         ],
         "privacy.s3c": [
-            "桌面小组件中你填写的服务器名称、地址与端口，由系统保存在本机，小组件只做 TCP 在线探测，不登录服务器。",
-            "桌面小工具中你填寫的伺服器名稱、地址與連接埠，由系統保存在本機，小工具只做 TCP 線上探測，不登入伺服器。",
-            "The server name, address and port you enter in the home-screen widget are kept on this device by the system; the widget only probes TCP reachability and never logs in to the server.",
-            "ホーム画面ウィジェットに入力したサーバー名、アドレス、ポートはシステムがこのデバイスに保持し、ウィジェットは TCP 到達性のみ確認してサーバーにログインしません。",
-            "홈 화면 위젯에 입력한 서버 이름, 주소, 포트는 시스템이 이 기기에 보관하며 위젯은 TCP 연결 가능 여부만 확인하고 서버에 로그인하지 않습니다.",
-            "Servername, Adresse und Port im Home-Screen-Widget bleiben auf diesem Gerät; das Widget prüft nur die TCP-Erreichbarkeit und meldet sich nie am Server an.",
-            "Le nom, l’adresse et le port du serveur saisis dans le widget de l’écran d’accueil restent sur cet appareil ; le widget vérifie seulement l’accessibilité TCP et ne se connecte jamais au serveur.",
-            "El nombre, la dirección y el puerto del servidor que introduces en el widget de la pantalla de inicio permanecen en este dispositivo; el widget solo comprueba la accesibilidad TCP y nunca inicia sesión en el servidor."
+            "设置 → 桌面组件中你填写的服务器名称、地址与端口保存在本机，小组件只做 TCP 在线探测，不登录服务器。",
+            "設定 → 桌面小工具中你填寫的伺服器名稱、地址與連接埠保存在本機，小工具只做 TCP 線上探測，不登入伺服器。",
+            "The server name, address and port you enter in Settings → Home Screen Widget are kept on this device; the widget only probes TCP reachability and never logs in to the server.",
+            "設定 → ホーム画面ウィジェットに入力したサーバー名、アドレス、ポートはこのデバイスに保持され、ウィジェットは TCP 到達性のみ確認してサーバーにログインしません。",
+            "설정 → 홈 화면 위젯에 입력한 서버 이름, 주소, 포트는 이 기기에 보관되며 위젯은 TCP 연결 가능 여부만 확인하고 서버에 로그인하지 않습니다.",
+            "Servername, Adresse und Port aus Einstellungen → Home-Screen-Widget bleiben auf diesem Gerät; das Widget prüft nur die TCP-Erreichbarkeit und meldet sich nie am Server an.",
+            "Le nom, l’adresse et le port du serveur saisis dans Réglages → Widget d’écran d’accueil restent sur cet appareil ; le widget vérifie seulement l’accessibilité TCP et ne se connecte jamais au serveur.",
+            "El nombre, la dirección y el puerto del servidor que introduces en Ajustes → Widget de pantalla de inicio permanecen en este dispositivo; el widget solo comprueba la accesibilidad TCP y nunca inicia sesión en el servidor."
         ],
         "privacy.s3d": [
             "这些数据你可以随时在 App 内逐项删除；删除 App 会清除本地数据，凭据建议删除 App 前先在 App 内逐个清除。",

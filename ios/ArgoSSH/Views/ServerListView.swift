@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ServerListView: View {
+    var scrollSensor: TabBarScrollSensor
     @EnvironmentObject private var store: ServerStore
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
@@ -26,6 +27,7 @@ struct ServerListView: View {
                     }
                 }
             }
+            .tabBarScrollSensor(scrollSensor)
             .padding(.horizontal, GlassTheme.pagePadding)
             .padding(.vertical, GlassTheme.cardSpacing)
             .glassPage()

@@ -24,6 +24,45 @@ struct AIServerLabelChip: View {
     }
 }
 
+// MARK: - 会话重命名弹窗（历史 / Open Chats / 当前聊天共用）
+
+/// 弹窗输入新标题：预填现标题；空标题（纯空白）保存按钮禁用，
+/// 说明里明说留空不保存、也不恢复默认标题。保存回调收到原始输入，
+/// 归一化与空值拒绝由 AIConversationTitleLogic / AIStore 再把关一层。
+struct AIConversationRenameAlert: ViewModifier {
+    @Binding var target: AIConversation?
+    @Binding var draft: String
+    var language: AppLanguage
+    var onSave: (AIConversation, String) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(L10n.t("chat.rename.current", language),
+                      isPresented: Binding(
+                        get: { target != nil },
+                        set: { if !$0 { target = nil } })) {
+            TextField(L10n.t("chat.rename.placeholder", language), text: $draft)
+            Button(L10n.t("common.cancel", language), role: .cancel) {}
+            Button(L10n.t("common.save", language)) {
+                if let target { onSave(target, draft) }
+            }
+            .disabled(AIConversationTitleLogic.normalizedCustomTitle(draft) == nil)
+        } message: {
+            Text(L10n.t("chat.rename.emptyNote", language))
+        }
+    }
+}
+
+extension View {
+    func aiConversationRenameAlert(target: Binding<AIConversation?>,
+                                   draft: Binding<String>,
+                                   language: AppLanguage,
+                                   onSave: @escaping (AIConversation, String) -> Void)
+        -> some View {
+        modifier(AIConversationRenameAlert(target: target, draft: draft,
+                                           language: language, onSave: onSave))
+    }
+}
+
 // MARK: - Open Chats（多会话后台切换）
 
 struct AIOpenChatsView: View {
@@ -38,6 +77,10 @@ struct AIOpenChatsView: View {
     var badge: (UUID) -> String? = { _ in nil }
     /// 关闭会话时处理引擎（停流/切走当前会话）
     var onClose: (AIConversation) -> Void = { _ in }
+    /// 重命名落库后同步内存引擎副本（防旧副本落盘覆盖新标题），参数为归一化后的标题
+    var onRename: (AIConversation, String) -> Void = { _, _ in }
+    @State private var renameTarget: AIConversation?
+    @State private var renameDraft = ""
 
     /// 现存服务器 id → 显示名（行标签现名优先，删了用快照名）
     private var currentServerNames: [UUID: String] {
@@ -80,8 +123,7 @@ struct AIOpenChatsView: View {
                                     Text(L10n.t("extras.current", language)).font(.caption).foregroundStyle(GlassTheme.accent)
                                 }
                                 Button {
-                                    ai.closeChat(conversation.id)
-                                    onClose(conversation)
+                                    close(conversation)
                                 } label: { Image(systemName: "xmark.circle") }
                                 .buttonStyle(.glass)
                                 .accessibilityLabel(L10n.t("extras.closeChatA11y", language))
@@ -91,6 +133,20 @@ struct AIOpenChatsView: View {
                                 onPick(conversation)
                                 dismiss()
                             }
+                        }
+                        // 卡片列表非 List，无左滑；长按菜单重命名/关闭
+                        .contextMenu {
+                            Button { beginRename(conversation) } label: {
+                                Label(L10n.t("chat.rename", language),
+                                      systemImage: "pencil")
+                            }
+                            Button { close(conversation) } label: {
+                                Label(L10n.t("extras.closeChatA11y", language),
+                                      systemImage: "xmark.circle")
+                            }
+                        }
+                        .accessibilityAction(named: Text(L10n.t("chat.rename", language))) {
+                            beginRename(conversation)
                         }
                     }
                 }
@@ -109,7 +165,24 @@ struct AIOpenChatsView: View {
                         .accessibilityLabel(L10n.t("chat.new", language))
                 }
             }
+            .aiConversationRenameAlert(target: $renameTarget, draft: $renameDraft,
+                                       language: language) { conversation, raw in
+                guard let title = AIConversationTitleLogic.normalizedCustomTitle(raw),
+                      ai.renameConversation(id: conversation.id, title: title)
+                else { return }
+                onRename(conversation, title)
+            }
         }
+    }
+
+    private func beginRename(_ conversation: AIConversation) {
+        renameDraft = conversation.title
+        renameTarget = conversation
+    }
+
+    private func close(_ conversation: AIConversation) {
+        ai.closeChat(conversation.id)
+        onClose(conversation)
     }
 }
 
@@ -181,25 +254,22 @@ struct AIUsageDetailView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @Environment(\.dismiss) private var dismiss
     var conversation: AIConversation
+    /// 全局各模型累计（v1.1.3 起，跨会话、删会话不清）
+    var modelStats: [ModelUsageStat] = []
+
+    private var sortedStats: [ModelUsageStat] {
+        ModelUsageStat.sortedForDisplay(modelStats)
+    }
+    private var allTotal: TokenUsage { ModelUsageStat.total(of: modelStats) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: L10n.t("chat.usage.token", language)) {
+                    GlassCard(title: L10n.t("extras.usage.session", language)) {
                         VStack(spacing: 10) {
-                            row(L10n.t("extras.usage.total", language), conversation.usage.totalTokens)
+                            usageRows(conversation.usage)
                             GlassDivider()
-                            row(L10n.t("extras.usage.input", language), conversation.usage.inputTokens)
-                            row(L10n.t("extras.usage.cacheRead", language), conversation.usage.cachedInputTokens)
-                            row(L10n.t("extras.usage.cacheWrite", language), conversation.usage.cacheCreationTokens)
-                            row(L10n.t("extras.usage.output", language), conversation.usage.outputTokens)
-                            GlassDivider()
-                            HStack {
-                                Text(L10n.t("extras.usage.requests", language))
-                                Spacer()
-                                Text("\(conversation.usage.requestCount)").monospacedDigit()
-                            }
                             HStack {
                                 Text(L10n.t("extras.usage.context", language))
                                 Spacer()
@@ -212,6 +282,48 @@ struct AIUsageDetailView: View {
                             }
                         }
                     }
+                    GlassCard(title: L10n.t("extras.usage.allTotal", language)) {
+                        VStack(spacing: 10) {
+                            usageRows(allTotal)
+                        }
+                    }
+                    GlassCard(title: L10n.t("extras.usage.byModel", language)) {
+                        VStack(spacing: 10) {
+                            if sortedStats.isEmpty {
+                                Text(L10n.t("extras.usage.modelEmpty", language))
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            ForEach(sortedStats) { stat in
+                                VStack(spacing: 6) {
+                                    HStack {
+                                        Text(stat.model)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(stat.providerName)
+                                            .font(.footnote)
+                                            .foregroundStyle(GlassTheme.readableSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    row(L10n.t("extras.usage.total", language), stat.usage.totalTokens)
+                                    row(L10n.t("extras.usage.input", language), stat.usage.inputTokens)
+                                    row(L10n.t("extras.usage.output", language), stat.usage.outputTokens)
+                                    HStack {
+                                        Text(L10n.t("extras.usage.requests", language))
+                                        Spacer()
+                                        Text("\(stat.usage.requestCount)").monospacedDigit()
+                                    }
+                                }
+                                if stat.id != sortedStats.last?.id {
+                                    GlassDivider()
+                                }
+                            }
+                        }
+                    }
+                    Text(L10n.t("extras.usage.sinceNote", language))
+                        .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
                 .padding(.vertical, GlassTheme.cardSpacing)
@@ -224,6 +336,22 @@ struct AIUsageDetailView: View {
                     Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func usageRows(_ usage: TokenUsage) -> some View {
+        row(L10n.t("extras.usage.total", language), usage.totalTokens)
+        GlassDivider()
+        row(L10n.t("extras.usage.input", language), usage.inputTokens)
+        row(L10n.t("extras.usage.cacheRead", language), usage.cachedInputTokens)
+        row(L10n.t("extras.usage.cacheWrite", language), usage.cacheCreationTokens)
+        row(L10n.t("extras.usage.output", language), usage.outputTokens)
+        GlassDivider()
+        HStack {
+            Text(L10n.t("extras.usage.requests", language))
+            Spacer()
+            Text("\(usage.requestCount)").monospacedDigit()
         }
     }
 

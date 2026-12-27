@@ -12,10 +12,14 @@ final class AIStore: ObservableObject {
     @Published var openChatIDs: [UUID] = []   // Open Chats：后台打开的会话
     @Published var memories: [AIMemoryEntry] = []   // 长期记忆库（/memory）
     @Published var mcpServers: [AIMCPServerConfig] = []   // MCP 服务器（令牌只进 Keychain）
+    @Published var modelUsageStats: [ModelUsageStat] = []   // 全局按模型累计用量（v1.1.3 起，删会话不清）
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
-    init() { load() }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        load()
+    }
 
     var activeProvider: AIProviderConfig? {
         providers.first { $0.id == activeProviderID } ?? providers.first
@@ -77,9 +81,13 @@ final class AIStore: ObservableObject {
         }
         var c = sanitized
         c.updatedAt = Date()
-        if AppLanguage.allCases.contains(where: { c.title == L10n.t("store.newChat", $0) }), let first = c.messages.first(where: { $0.role == .user }) {
-            c.title = String(first.content.prefix(24))
-        }
+        // 历史/Open Chats 里改过的自定义标题不被引擎旧副本落盘覆盖；
+        // 自定义标题也不被自动标题（首条消息截取）覆盖
+        AIConversationTitleLogic.preserveStoredCustomTitle(
+            stored: conversations.first { $0.id == c.id }, into: &c)
+        AIConversationTitleLogic.applyAutoTitleIfNeeded(
+            to: &c,
+            defaultTitles: AppLanguage.allCases.map { L10n.t("store.newChat", $0) })
         if let i = conversations.firstIndex(where: { $0.id == c.id }) {
             conversations[i] = c
         } else {
@@ -87,6 +95,20 @@ final class AIStore: ObservableObject {
         }
         conversations.sort { $0.updatedAt > $1.updatedAt }
         save()
+    }
+
+    /// 重命名会话并持久化。空标题（去空白后为空）不保存、原标题不变，
+    /// 也不恢复默认标题；会话不在库里（还没发过消息的空会话）返回 false，
+    /// 由调用方改引擎内存副本，首条消息入库时随之落盘。
+    /// 改名不刷新 updatedAt：历史顺序按最后活跃排，不因改名跳到最前。
+    @discardableResult
+    func renameConversation(id: UUID, title rawTitle: String) -> Bool {
+        guard let title = AIConversationTitleLogic.normalizedCustomTitle(rawTitle),
+              let i = conversations.firstIndex(where: { $0.id == id }) else { return false }
+        conversations[i].title = title
+        conversations[i].titleIsCustom = true
+        save()
+        return true
     }
 
     func deleteConversation(_ conversation: AIConversation) {
@@ -177,6 +199,21 @@ final class AIStore: ObservableObject {
     }
 
     func saveSettings() { save() }
+
+    // MARK: - 全局用量统计（各模型 + 总计）
+
+    /// 全部模型总计（纯字段求和，请求数不虚增）。
+    var totalModelUsage: TokenUsage { ModelUsageStat.total(of: modelUsageStats) }
+
+    /// 记录一次请求的 usage 到全局累计，归属请求时的服务商 + 选中模型。
+    /// 与会话内 usage.add() 同点调用；删会话/删服务商都不清这里。
+    func recordUsage(provider: AIProviderConfig, usage: TokenUsage) {
+        modelUsageStats = ModelUsageStat.merged(
+            modelUsageStats, providerID: provider.id,
+            providerName: provider.name, model: provider.selectedModel,
+            usage: usage)
+        save()
+    }
 
     // MARK: - MCP 服务器
 
@@ -452,6 +489,10 @@ final class AIStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([UUID].self, from: data) {
             openChatIDs = decoded
         }
+        if let data = defaults.data(forKey: "ai.usageStats.v1"),
+           let decoded = try? JSONDecoder().decode([ModelUsageStat].self, from: data) {
+            modelUsageStats = decoded
+        }
     }
 
     private func save() {
@@ -479,6 +520,9 @@ final class AIStore: ObservableObject {
         }
         if let data = try? JSONEncoder().encode(openChatIDs) {
             defaults.set(data, forKey: "ai.openChatIDs.v1")
+        }
+        if let data = try? JSONEncoder().encode(modelUsageStats) {
+            defaults.set(data, forKey: "ai.usageStats.v1")
         }
     }
 }

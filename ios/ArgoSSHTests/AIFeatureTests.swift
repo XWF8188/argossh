@@ -888,6 +888,100 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertEqual(TokenUsage.exact(128000), "128,000")
     }
 
+    // MARK: - 全局用量统计（各模型 + 总计，v1.1.3）
+
+    func testModelUsageStatMergesSameProviderModel() {
+        let pid = UUID()
+        var stats: [ModelUsageStat] = []
+        stats = ModelUsageStat.merged(stats, providerID: pid, providerName: "甲",
+                                      model: "m1",
+                                      usage: TokenUsage(inputTokens: 100, outputTokens: 20,
+                                                        cachedInputTokens: 30))
+        stats = ModelUsageStat.merged(stats, providerID: pid, providerName: "甲改名",
+                                      model: "m1",
+                                      usage: TokenUsage(inputTokens: 50, outputTokens: 10))
+        XCTAssertEqual(stats.count, 1)
+        XCTAssertEqual(stats[0].providerName, "甲改名")   // 快照刷新
+        XCTAssertEqual(stats[0].usage.inputTokens, 150)
+        XCTAssertEqual(stats[0].usage.outputTokens, 30)
+        XCTAssertEqual(stats[0].usage.cachedInputTokens, 30)
+        XCTAssertEqual(stats[0].usage.requestCount, 2)   // 每次事件至少记 1
+        // 同服务商不同模型分开记；空模型名不记
+        stats = ModelUsageStat.merged(stats, providerID: pid, providerName: "甲改名",
+                                      model: "m2",
+                                      usage: TokenUsage(inputTokens: 5, outputTokens: 5))
+        XCTAssertEqual(stats.count, 2)
+        stats = ModelUsageStat.merged(stats, providerID: pid, providerName: "甲改名",
+                                      model: "  ",
+                                      usage: TokenUsage(inputTokens: 999))
+        XCTAssertEqual(stats.count, 2)
+    }
+
+    func testModelUsageStatSameModelDifferentProvidersNotMerged() {
+        var stats: [ModelUsageStat] = []
+        stats = ModelUsageStat.merged(stats, providerID: UUID(), providerName: "甲",
+                                      model: "same",
+                                      usage: TokenUsage(inputTokens: 10, outputTokens: 1))
+        stats = ModelUsageStat.merged(stats, providerID: UUID(), providerName: "乙",
+                                      model: "same",
+                                      usage: TokenUsage(inputTokens: 20, outputTokens: 2))
+        XCTAssertEqual(stats.count, 2)
+        XCTAssertEqual(Set(stats.map(\.providerName)), ["甲", "乙"])
+    }
+
+    func testModelUsageTotalRequestCountNotInflated() {
+        // 总计纯字段求和：3 条各 requestCount=2 → 6，不是 add() 式每项 +1 的 9
+        let stats = (0..<3).map { i in
+            ModelUsageStat(providerID: UUID(), providerName: "p\(i)", model: "m\(i)",
+                           usage: TokenUsage(inputTokens: 100, outputTokens: 10,
+                                             cachedInputTokens: 5,
+                                             cacheCreationTokens: 3,
+                                             requestCount: 2))
+        }
+        let total = ModelUsageStat.total(of: stats)
+        XCTAssertEqual(total.inputTokens, 300)
+        XCTAssertEqual(total.outputTokens, 30)
+        XCTAssertEqual(total.cachedInputTokens, 15)
+        XCTAssertEqual(total.cacheCreationTokens, 9)
+        XCTAssertEqual(total.requestCount, 6)
+        XCTAssertEqual(TokenUsage.sum([]), TokenUsage())
+        // 展示按总 token 降序
+        let sorted = ModelUsageStat.sortedForDisplay(Array(stats.reversed()))
+        XCTAssertEqual(sorted.map(\.usage.totalTokens), [110, 110, 110])
+    }
+
+    func testModelUsageStatDecodesLegacyAndRoundTrips() throws {
+        // 缺字段旧 JSON 容错解码（providerName/usage 缺失不崩）
+        let pid = UUID()
+        let legacy = #"[{"providerID":"\#(pid.uuidString)","model":"old-model"}]"#
+        let decoded = try JSONDecoder().decode([ModelUsageStat].self,
+                                               from: Data(legacy.utf8))
+        XCTAssertEqual(decoded.count, 1)
+        XCTAssertEqual(decoded[0].providerID, pid)
+        XCTAssertEqual(decoded[0].model, "old-model")
+        XCTAssertEqual(decoded[0].providerName, "")
+        XCTAssertEqual(decoded[0].usage, TokenUsage())
+        // 正常往返
+        let stat = ModelUsageStat(providerID: pid, providerName: "甲", model: "m1",
+                                  usage: TokenUsage(inputTokens: 7, outputTokens: 3,
+                                                    requestCount: 1))
+        let data = try JSONEncoder().encode([stat])
+        XCTAssertEqual(try JSONDecoder().decode([ModelUsageStat].self, from: data),
+                       [stat])
+    }
+
+    func testUsageStatsLocalizationAllLanguages() {
+        let keys = ["extras.usage.session", "extras.usage.allTotal",
+                    "extras.usage.byModel", "extras.usage.modelEmpty",
+                    "extras.usage.sinceNote", "chat.usage.allLine",
+                    "chat.usage.modelLine", "backup.m.usageStats"]
+        for language in AppLanguage.allCases {
+            for key in keys {
+                XCTAssertNotEqual(L10n.t(key, language), key, "\(key) \(language)")
+            }
+        }
+    }
+
     // MARK: - 语音输入状态机 / 文本合并
 
     func testVoiceStateMachine() {
@@ -1135,5 +1229,125 @@ final class AIFeatureTests: XCTestCase {
         let roundTrip = try JSONDecoder().decode(
             AIProviderConfig.self, from: JSONEncoder().encode(provider))
         XCTAssertEqual(roundTrip.customUserAgent, "ProviderUA/2.0")
+    }
+
+    // MARK: - 会话自定义标题（重命名，v1.1.3）
+
+    @MainActor
+    func testRenameConversationPersistenceAndEmptyRejected() {
+        let suite = "rename-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var conversation = AIConversation()
+        conversation.messages = [
+            AIMessage(role: .user, content: "帮我巡检荷兰机磁盘"),
+            AIMessage(role: .assistant, content: "磁盘用了 40%。"),
+        ]
+        store.upsertConversation(conversation)
+        XCTAssertEqual(store.conversations.first?.title, "帮我巡检荷兰机磁盘")   // 自动标题
+        XCTAssertEqual(store.conversations.first?.titleIsCustom, false)
+
+        // 重命名：去首尾空白、标记自定义、落盘后重读不丢
+        XCTAssertTrue(store.renameConversation(id: conversation.id, title: "  我的巡检  "))
+        let reloaded = AIStore(defaults: defaults)
+        XCTAssertEqual(reloaded.conversations.first?.title, "我的巡检")
+        XCTAssertEqual(reloaded.conversations.first?.titleIsCustom, true)
+
+        // 空标题不保存：原标题不变，也不恢复默认
+        XCTAssertFalse(reloaded.renameConversation(id: conversation.id, title: "   "))
+        XCTAssertEqual(reloaded.conversations.first?.title, "我的巡检")
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.title, "我的巡检")
+        // 不在库里的会话改名返回 false（空会话由引擎副本承载）
+        XCTAssertFalse(reloaded.renameConversation(id: UUID(), title: "x"))
+
+        // 后台引擎旧副本（改名前、非自定义）落盘不覆盖自定义标题
+        reloaded.upsertConversation(conversation)
+        XCTAssertEqual(reloaded.conversations.first?.title, "我的巡检")
+        XCTAssertEqual(reloaded.conversations.first?.titleIsCustom, true)
+    }
+
+    func testCustomTitleNotOverwrittenByAutoTitle() {
+        let defaults = ["新聊天", "New chat"]
+        // 非自定义：自动标题照常取首条用户消息前 24 字
+        var auto = AIConversation()
+        auto.messages = [AIMessage(role: .user, content: "查一下磁盘使用情况")]
+        AIConversationTitleLogic.applyAutoTitleIfNeeded(to: &auto, defaultTitles: defaults)
+        XCTAssertEqual(auto.title, "查一下磁盘使用情况")
+        XCTAssertFalse(auto.titleIsCustom)
+
+        // 自定义标题不被自动标题覆盖，哪怕与默认名同名
+        var custom = AIConversation()
+        custom.messages = [AIMessage(role: .user, content: "查一下磁盘使用情况")]
+        XCTAssertTrue(AIConversationTitleLogic.applyCustomTitle("新聊天", to: &custom))
+        AIConversationTitleLogic.applyAutoTitleIfNeeded(to: &custom, defaultTitles: defaults)
+        XCTAssertEqual(custom.title, "新聊天")
+        XCTAssertTrue(custom.titleIsCustom)
+
+        // 空标题拒绝：不变、不标记
+        var untouched = AIConversation()
+        XCTAssertFalse(AIConversationTitleLogic.applyCustomTitle("  \n ", to: &untouched))
+        XCTAssertEqual(untouched.title, "新聊天")
+        XCTAssertFalse(untouched.titleIsCustom)
+        XCTAssertNil(AIConversationTitleLogic.normalizedCustomTitle(""))
+        XCTAssertEqual(AIConversationTitleLogic.normalizedCustomTitle("  标题 "), "标题")
+    }
+
+    func testConversationTitleIsCustomOldJSONAndRoundTrip() throws {
+        // 旧数据没有 titleIsCustom：解码为 false，标题保留
+        let old = #"{"id":"11111111-1111-1111-1111-111111111111","title":"旧聊天"}"#
+        let oldDecoded = try JSONDecoder().decode(AIConversation.self, from: Data(old.utf8))
+        XCTAssertEqual(oldDecoded.title, "旧聊天")
+        XCTAssertFalse(oldDecoded.titleIsCustom)
+
+        // 字段类型损坏容错：不拖垮整条会话解码
+        let corrupt = #"{"id":"11111111-1111-1111-1111-111111111111","title":"旧聊天","titleIsCustom":"yes"}"#
+        let corruptDecoded = try JSONDecoder().decode(AIConversation.self, from: Data(corrupt.utf8))
+        XCTAssertEqual(corruptDecoded.title, "旧聊天")
+        XCTAssertFalse(corruptDecoded.titleIsCustom)
+        let corruptTitle = #"{"id":"11111111-1111-1111-1111-111111111111","title":123}"#
+        XCTAssertEqual(try JSONDecoder().decode(AIConversation.self,
+                                                from: Data(corruptTitle.utf8)).title, "新聊天")
+
+        // 自定义标题落盘/读回不丢（含备份走的同一份 ai.conversations.v1 JSON）
+        var conversation = AIConversation()
+        XCTAssertTrue(AIConversationTitleLogic.applyCustomTitle("荷兰机巡检", to: &conversation))
+        let decoded = try JSONDecoder().decode(
+            AIConversation.self, from: JSONEncoder().encode(conversation))
+        XCTAssertEqual(decoded.title, "荷兰机巡检")
+        XCTAssertTrue(decoded.titleIsCustom)
+    }
+
+    func testHistorySearchMatchesCustomTitle() {
+        var renamed = AIConversation()
+        renamed.messages = [AIMessage(role: .assistant, content: "摘要里没有那个词")]
+        XCTAssertTrue(AIConversationTitleLogic.applyCustomTitle("荷兰机巡检记录", to: &renamed))
+        var latin = AIConversation()
+        XCTAssertTrue(AIConversationTitleLogic.applyCustomTitle("My Server Notes", to: &latin))
+        let conversations = [renamed, latin]
+
+        // 按自定义标题搜（中文子串 + 拉丁不分大小写）
+        XCTAssertEqual(
+            AIHistoryGrouping.groups(conversations: conversations,
+                                     currentServerNames: [:], search: "巡检")
+                .flatMap(\.conversations).map(\.title),
+            ["荷兰机巡检记录"])
+        XCTAssertTrue(AIHistoryGrouping.matches(latin, search: "server",
+                                                currentServerNames: [:]))
+        XCTAssertFalse(AIHistoryGrouping.matches(renamed, search: "不存在的词",
+                                                 currentServerNames: [:]))
+    }
+
+    func testRenameLocalizationKeys() {
+        // 重命名词条 8 语齐全（全局分表审计另覆盖每行 8 列/占位符一致）
+        for key in ["chat.rename", "chat.rename.current",
+                    "chat.rename.placeholder", "chat.rename.emptyNote"] {
+            for language in AppLanguage.allCases {
+                XCTAssertNotEqual(L10n.t(key, language), key, "\(key) \(language)")
+                XCTAssertFalse(L10n.t(key, language).isEmpty, "\(key) \(language)")
+            }
+        }
+        XCTAssertEqual(L10n.t("chat.rename.current", .zhHans), "重命名会话")
+        XCTAssertEqual(L10n.t("chat.rename.current", .en), "Rename chat")
     }
 }

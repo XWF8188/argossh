@@ -130,7 +130,9 @@ final class AIChatEngine: ObservableObject {
                     toolsEnabled: false) {
                     switch event {
                     case .textDelta(let delta): summary += delta
-                    case .usage(let usage): conversation.usage.add(usage)
+                    case .usage(let usage):
+                        conversation.usage.add(usage)
+                        ai.recordUsage(provider: provider, usage: usage)
                     default: break
                     }
                 }
@@ -359,6 +361,7 @@ final class AIChatEngine: ObservableObject {
                         case .usage(let usage):
                             sawUsageThisRound = true
                             conversation.usage.add(usage)
+                            ai.recordUsage(provider: provider, usage: usage)
                             conversation.contextTokens = usage.inputTokens
                         case .finished:
                             flushStreaming(force: true)
@@ -677,6 +680,15 @@ final class AIChatSessionManager: ObservableObject {
         return conversation
     }
 
+    /// 重命名后同步内存引擎副本：当前/后台会话改名后引擎标题即时更新，
+    /// 之后引擎落盘不会拿旧标题覆盖库里的自定义标题。引擎不在内存则无操作
+    /// （下次从历史打开时读到的就是新标题）。
+    func applyRenamedTitle(conversationID: UUID, title: String) {
+        guard let engine = engines[conversationID] else { return }
+        engine.conversation.title = title
+        engine.conversation.titleIsCustom = true
+    }
+
     /// Open Chats 徽标：生成中 / 待确认（引擎还在内存里才有，关掉的没有）
     func badge(for conversationID: UUID) -> String? {
         guard let engine = engines[conversationID] else { return nil }
@@ -719,6 +731,8 @@ struct AIChatView: View {
     @State private var input: String = ""
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
+    @State private var renameTarget: AIConversation?
+    @State private var renameDraft = ""
     @State private var showOpenChats = false
     @State private var showSentMessages = false
     @State private var showUsage = false
@@ -994,6 +1008,10 @@ struct AIChatView: View {
                     Button { newChat() } label: { Label(L10n.t("chat.new", language), systemImage: "plus.circle") }
                     // 右划手势不可达时（无障碍/误触顾虑）的同动作入口
                     Button { goHome() } label: { Label(L10n.t("chat.goHome", language), systemImage: "house") }
+                    Button {
+                        renameDraft = engine.conversation.title
+                        renameTarget = engine.conversation
+                    } label: { Label(L10n.t("chat.rename.current", language), systemImage: "pencil") }
                     Button { showOpenChats = true } label: { Label(L10n.t("extras.openChats", language), systemImage: "rectangle.stack") }
                     Button { showHistory = true } label: { Label(L10n.t("chat.history", language), systemImage: "clock.arrow.circlepath") }
                     Button { showSentMessages = true } label: { Label(L10n.t("chat.sent", language), systemImage: "paperplane") }
@@ -1034,6 +1052,8 @@ struct AIChatView: View {
                 let fallback = ai.openConversations.first { $0.id != conversation.id }
                 sessions.closeEngine(conversation.id, fallback: fallback)
                 selectedServerID = sessions.current.conversation.serverID ?? selectedServerID
+            }, onRename: { conversation, title in
+                sessions.applyRenamedTitle(conversationID: conversation.id, title: title)
             })
         }
         .sheet(isPresented: $showOpenChats) {
@@ -1046,13 +1066,15 @@ struct AIChatView: View {
                 let fallback = ai.openConversations.first { $0.id != conversation.id }
                 sessions.closeEngine(conversation.id, fallback: fallback)
                 selectedServerID = sessions.current.conversation.serverID ?? selectedServerID
+            }, onRename: { conversation, title in
+                sessions.applyRenamedTitle(conversationID: conversation.id, title: title)
             })
         }
         .sheet(isPresented: $showSentMessages) {
             AISentMessagesView { input = $0 }
         }
         .sheet(isPresented: $showUsage) {
-            AIUsageDetailView(conversation: engine.conversation)
+            AIUsageDetailView(conversation: engine.conversation, modelStats: ai.modelUsageStats)
         }
         .sheet(isPresented: $showSkillPanel) {
             AISkillPanelView(memoryEnabled: engine.conversation.memoryEnabled,
@@ -1121,6 +1143,16 @@ struct AIChatView: View {
             Button(L10n.t("chat.ok", language), role: .cancel) {}
         } message: {
             Text(L10n.t("chat.camera.unavailableBody", language))
+        }
+        .aiConversationRenameAlert(target: $renameTarget, draft: $renameDraft,
+                                   language: language) { conversation, raw in
+            guard let title = AIConversationTitleLogic.normalizedCustomTitle(raw)
+            else { return }
+            // 引擎副本与库里同步改：已入库的直接落盘；还没发过消息的空会话
+            // 不入库（原有规则），标题先记在引擎里，首条消息入库时随之保存，
+            // 且 titleIsCustom 保证不被自动标题覆盖
+            sessions.applyRenamedTitle(conversationID: conversation.id, title: title)
+            ai.renameConversation(id: conversation.id, title: title)
         }
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
@@ -1497,6 +1529,23 @@ struct AIChatView: View {
             if engine.lastUsageMissing || u.requestCount == 0 {
                 line += "\n" + L10n.t("chat.usage.missingNote", language)
             }
+            let stats = ModelUsageStat.sortedForDisplay(ai.modelUsageStats)
+            if !stats.isEmpty {
+                let total = ai.totalModelUsage
+                line += "\n" + L10n.tf("chat.usage.allLine", language,
+                                       TokenUsage.exact(total.totalTokens),
+                                       TokenUsage.exact(total.inputTokens),
+                                       TokenUsage.exact(total.outputTokens),
+                                       total.requestCount)
+                for stat in stats {
+                    line += "\n" + L10n.tf("chat.usage.modelLine", language,
+                                           stat.providerName, stat.model,
+                                           TokenUsage.exact(stat.usage.totalTokens),
+                                           TokenUsage.exact(stat.usage.inputTokens),
+                                           TokenUsage.exact(stat.usage.outputTokens),
+                                           stat.usage.requestCount)
+                }
+            }
             appendLocal(line)
         case .model:
             showModelSettings = true
@@ -1539,8 +1588,12 @@ struct AIHistoryView: View {
     @EnvironmentObject private var serverStore: ServerStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var renameTarget: AIConversation?
+    @State private var renameDraft = ""
     var onPick: (AIConversation) -> Void
     var onDelete: (AIConversation) -> Void = { _ in }
+    /// 重命名落库后同步内存引擎副本，参数为归一化后的标题
+    var onRename: (AIConversation, String) -> Void = { _, _ in }
 
     /// 现存服务器 id → 显示名（分组时现名优先于发送时的名字快照）
     private var currentServerNames: [UUID: String] {
@@ -1581,7 +1634,19 @@ struct AIHistoryView: View {
                     Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
+            .aiConversationRenameAlert(target: $renameTarget, draft: $renameDraft,
+                                       language: language) { conversation, raw in
+                guard let title = AIConversationTitleLogic.normalizedCustomTitle(raw),
+                      ai.renameConversation(id: conversation.id, title: title)
+                else { return }
+                onRename(conversation, title)
+            }
         }
+    }
+
+    private func beginRename(_ conversation: AIConversation) {
+        renameDraft = conversation.title
+        renameTarget = conversation
     }
 
     private func sectionTitle(_ group: AIHistoryGrouping.Group) -> some View {
@@ -1624,6 +1689,21 @@ struct AIHistoryView: View {
                 onPick(conversation)
                 dismiss()
             }
+        }
+        // 卡片列表非 List，无左滑；长按菜单重命名/删除（删除按钮仍在行内）
+        .contextMenu {
+            Button { beginRename(conversation) } label: {
+                Label(L10n.t("chat.rename", language), systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                ai.deleteConversation(conversation)
+                onDelete(conversation)
+            } label: {
+                Label(L10n.t("common.delete", language), systemImage: "trash")
+            }
+        }
+        .accessibilityAction(named: Text(L10n.t("chat.rename", language))) {
+            beginRename(conversation)
         }
     }
 }
