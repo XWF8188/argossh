@@ -671,7 +671,8 @@ struct AISkill: Identifiable, Codable, Equatable {
 // MARK: - 快捷提问
 
 struct AIQuickPrompt: Identifiable {
-    let id = UUID()
+    // 不给默认值：带默认值的 let 不进 memberwise init，下面传固定 id 会报 extra argument
+    let id: UUID
     let icon: String
     let text: String
     static var all: [AIQuickPrompt] {
