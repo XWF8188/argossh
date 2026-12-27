@@ -70,9 +70,9 @@ struct LiquidGlassSurfaceModifier: ViewModifier {
 
         if glassStyle?.isClear == true, themeManager.presetCardOpacity == nil { return nil }
         guard themeManager.useCustomSurface || themeManager.useCustomBackground else { return themeManager.defaultSurfaceTint }
-        // 玻璃强度只调质感：卡面染色设下限，强度拉到 0 文字对比也不塌。
+        // 强度越高染色越淡、透感越强；实色罩在背景层另行随强度消退，文字始终清晰。
         let baseAlpha = themeManager.presetCardOpacity ?? (isGlassPreset ? skin.tintAlpha : (colorScheme == .dark ? 0.55 : 0.72))
-        let alpha = baseAlpha * (0.55 + 0.45 * themeManager.glassIntensity)
+        let alpha = min(0.95, baseAlpha * (2.1 - 1.65 * themeManager.glassIntensity))
         return themeManager.surfacePrimary.opacity(alpha)
     }
 
@@ -120,8 +120,8 @@ struct LiquidGlassSurfaceModifier: ViewModifier {
     private var themedBorder: some View {
         if showsRim, themeManager.useCustomBorder, presetBackdrop != nil || !isGlassPreset {
             shape.strokeBorder(
-                themeManager.borderPrimary.opacity(presetBackdrop != nil ? 0.55 : 0.55 * themeManager.glassIntensity),
-                lineWidth: presetBackdrop != nil ? 0.8 : 0.6
+                themeManager.borderPrimary.opacity(presetBackdrop != nil ? 0.55 : 0.12 + 0.78 * themeManager.glassIntensity),
+                lineWidth: presetBackdrop != nil ? 0.8 : 0.6 + 0.9 * themeManager.glassIntensity
             )
         }
     }
@@ -159,19 +159,24 @@ struct LiquidGlassSurfaceModifier: ViewModifier {
     private func solidGradientSurface(_ content: Content) -> some View {
         content
             .background {
-                Image(uiImage: glossImage)
-                    .resizable(resizingMode: .stretch)
-                    .clipShape(shape)
+                ZStack {
+                    Image(uiImage: glossImage)
+                        .resizable(resizingMode: .stretch)
+                        .clipShape(shape)
+                    if showsRim {
+                        GlassGlossOverlay(
+                            shape: shape,
+                            intensity: themeManager.glassGlossScale,
+                            showsRim: false,
+                            style: glassStyle,
+                            hdrHeadroom: hdrHeadroom
+                        )
+                    }
+                }
             }
             .overlay {
                 if showsRim {
-                    GlassGlossOverlay(
-                        shape: shape,
-                        intensity: themeManager.glassIntensity,
-                        showsRim: showsRim,
-                        style: glassStyle,
-                        hdrHeadroom: hdrHeadroom
-                    )
+                    GlassGlossOverlay(shape: shape, intensity: themeManager.glassGlossScale, showsRim: true, style: glassStyle, rimOnly: true, rimScale: themeManager.glassRimScale)
                 }
             }
             .overlay(themedBorder)
@@ -217,28 +222,44 @@ struct LiquidGlassSurfaceModifier: ViewModifier {
                     .background(themeManager.surfacePrimary, in: shape)
                     .overlay(themedBorder)
             } else if #available(iOS 26.0, *), glassStyle?.usesSystemGlass != false {
+                // 玻璃只做背景层，内容在上层，overlay 只留细边框。
                 content
-                    .glassEffect(resolvedGlass(), in: shape)
+                    .background {
+                        ZStack {
+                            shape.fill(Color.clear)
+                                .glassEffect(resolvedGlass(), in: shape)
+                            shape.fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            if !flat {
+                                GlassGlossOverlay(shape: shape, intensity: themeManager.glassGlossScale, showsRim: false, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                            }
+                        }
+                    }
                     .overlay {
                         if !flat {
-                            GlassGlossOverlay(shape: shape, intensity: themeManager.glassIntensity, showsRim: showsRim, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                            GlassGlossOverlay(shape: shape, intensity: themeManager.glassGlossScale, showsRim: showsRim, style: glassStyle, rimOnly: true, rimScale: themeManager.glassRimScale)
                         }
                     }
                     .overlay(themedBorder)
             } else if live || glassStyle != nil {
                 content
-                    .background { backdropFill }
                     .background {
-                        GlassBackdropViewRepresentable(
-                            blur: skin.blur,
-                            saturation: skin.saturation,
-                            style: skin.material
-                        )
-                        .clipShape(shape)
+                        ZStack {
+                            GlassBackdropViewRepresentable(
+                                blur: skin.blur,
+                                saturation: skin.saturation,
+                                style: skin.material
+                            )
+                            .clipShape(shape)
+                            backdropFill
+                            shape.fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            if !flat {
+                                GlassGlossOverlay(shape: shape, intensity: themeManager.glassGlossScale, showsRim: false, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                            }
+                        }
                     }
                     .overlay {
                         if !flat {
-                            GlassGlossOverlay(shape: shape, intensity: themeManager.glassIntensity, showsRim: showsRim, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                            GlassGlossOverlay(shape: shape, intensity: themeManager.glassGlossScale, showsRim: showsRim, style: glassStyle, rimOnly: true, rimScale: themeManager.glassRimScale)
                         }
                     }
                     .overlay(themedBorder)
@@ -403,9 +424,16 @@ struct LiquidGlassCircleModifier: ViewModifier {
                     .shadow(color: shadowColor.opacity(skin.shadowOpacity * 0.6 * themeManager.glassIntensity), radius: skin.shadowRadius, x: skin.shadowY * 0.45, y: skin.shadowY)
             } else if #available(iOS 26.0, *), glassStyle?.usesSystemGlass != false {
                 content
-                    .glassEffect(resolvedGlass(), in: Circle())
+                    .background {
+                        ZStack {
+                            Circle().fill(Color.clear)
+                                .glassEffect(resolvedGlass(), in: Circle())
+                            Circle().fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassGlossScale, showsRim: false, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                        }
+                    }
                     .overlay {
-                        GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassIntensity, showsRim: showsRim, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                        GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassGlossScale, showsRim: showsRim, style: glassStyle, rimOnly: true, rimScale: themeManager.glassRimScale)
                     }
                     .shadow(
                         color: shadowColor.opacity(skin.shadowOpacity * themeManager.glassIntensity),
@@ -415,17 +443,21 @@ struct LiquidGlassCircleModifier: ViewModifier {
                     )
             } else if live || glassStyle != nil {
                 content
-                    .background { backdropFill }
                     .background {
-                        GlassBackdropViewRepresentable(
-                            blur: skin.blur,
-                            saturation: skin.saturation,
-                            style: skin.material
-                        )
-                        .clipShape(Circle())
+                        ZStack {
+                            GlassBackdropViewRepresentable(
+                                blur: skin.blur,
+                                saturation: skin.saturation,
+                                style: skin.material
+                            )
+                            .clipShape(Circle())
+                            backdropFill
+                            Circle().fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassGlossScale, showsRim: false, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                        }
                     }
                     .overlay {
-                        GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassIntensity, showsRim: showsRim, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                        GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassGlossScale, showsRim: showsRim, style: glassStyle, rimOnly: true, rimScale: themeManager.glassRimScale)
                     }
                     .shadow(
                         color: shadowColor.opacity(skin.shadowOpacity * themeManager.glassIntensity),
@@ -435,9 +467,15 @@ struct LiquidGlassCircleModifier: ViewModifier {
                     )
             } else {
                 content
-                    .background { Circle().fill(fillGradient) }
+                    .background {
+                        ZStack {
+                            Circle().fill(fillGradient)
+                            Circle().fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassGlossScale, showsRim: false, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                        }
+                    }
                     .overlay {
-                        GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassIntensity, showsRim: showsRim, style: glassStyle, hdrHeadroom: hdrHeadroom)
+                        GlassGlossOverlay(shape: Circle(), intensity: themeManager.glassGlossScale, showsRim: showsRim, style: glassStyle, rimOnly: true, rimScale: themeManager.glassRimScale)
                     }
                     .shadow(
                         color: shadowColor.opacity(skin.shadowOpacity * 0.8 * themeManager.glassIntensity),
@@ -484,14 +522,28 @@ struct LiquidGlassActionCapsuleModifier: ViewModifier {
                 .background(shape.fill(themeManager.surfaceSecondary))
         } else if #available(iOS 26.0, *), themeManager.glassStyle?.usesSystemGlass != false {
             content
-                .glassEffect(resolvedGlass, in: shape)
+                .background {
+                    ZStack {
+                        shape.fill(Color.clear)
+                            .glassEffect(resolvedGlass, in: shape)
+                        shape.fill((tint ?? themeManager.surfacePrimary).opacity(themeManager.glassVeilOpacity))
+                        GlassGlossOverlay(
+                            shape: shape,
+                            intensity: themeManager.glassGlossScale,
+                            showsRim: false,
+                            style: themeManager.glassStyle,
+                            hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                        )
+                    }
+                }
                 .overlay {
                     GlassGlossOverlay(
                         shape: shape,
-                        intensity: themeManager.glassIntensity,
+                        intensity: themeManager.glassGlossScale,
                         showsRim: showsRim,
                         style: themeManager.glassStyle,
-                        hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                        rimOnly: true,
+                        rimScale: themeManager.glassRimScale
                     )
                 }
         } else {
@@ -540,14 +592,28 @@ struct LiquidGlassActionRoundedModifier: ViewModifier {
                 .background(shape.fill(themeManager.surfaceSecondary))
         } else if #available(iOS 26.0, *), themeManager.glassStyle?.usesSystemGlass != false {
             content
-                .glassEffect(resolvedGlass, in: shape)
+                .background {
+                    ZStack {
+                        shape.fill(Color.clear)
+                            .glassEffect(resolvedGlass, in: shape)
+                        shape.fill((tint ?? themeManager.surfacePrimary).opacity(themeManager.glassVeilOpacity))
+                        GlassGlossOverlay(
+                            shape: shape,
+                            intensity: themeManager.glassGlossScale,
+                            showsRim: false,
+                            style: themeManager.glassStyle,
+                            hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                        )
+                    }
+                }
                 .overlay {
                     GlassGlossOverlay(
                         shape: shape,
-                        intensity: themeManager.glassIntensity,
+                        intensity: themeManager.glassGlossScale,
                         showsRim: showsRim,
                         style: themeManager.glassStyle,
-                        hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                        rimOnly: true,
+                        rimScale: themeManager.glassRimScale
                     )
                 }
         } else {
@@ -772,10 +838,10 @@ final class BackdropImageCache {
             }
             // APP 式彩色光晕：蓝/紫/粉/青四团柔光，日间淡彩、夜间深邃。
             let glowColors: [UIColor] = [
-                UIColor(red: 0.25, green: 0.55, blue: 1.0, alpha: 1),
-                UIColor(red: 0.55, green: 0.35, blue: 1.0, alpha: 1),
-                UIColor(red: 1.0, green: 0.45, blue: 0.75, alpha: 1),
-                UIColor(red: 0.20, green: 0.85, blue: 0.95, alpha: 1)
+                UIColor(red: 0.35, green: 0.58, blue: 0.92, alpha: 1),
+                UIColor(red: 0.58, green: 0.45, blue: 0.92, alpha: 1),
+                UIColor(red: 0.92, green: 0.52, blue: 0.70, alpha: 1),
+                UIColor(red: 0.35, green: 0.78, blue: 0.86, alpha: 1)
             ]
             let glowCenters: [CGPoint] = [
                 CGPoint(x: size.width * 0.15, y: size.height * 0.08),
@@ -784,7 +850,7 @@ final class BackdropImageCache {
                 CGPoint(x: size.width * 0.85, y: size.height * 0.92)
             ]
             for (color, center) in zip(glowColors, glowCenters) {
-                let glow = mix(base, color, (dark ? 0.42 : 0.30) * glowBoost)
+                let glow = mix(base, color, (dark ? 0.30 : 0.22) * glowBoost) // 降饱和防刺眼，尤其夜间
                 if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [glow.cgColor, glow.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) {
                     cg.drawRadialGradient(
                         radial,

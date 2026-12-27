@@ -619,7 +619,7 @@ struct AIChatView: View {
                                 ProgressView()
                                 Text(engine.isCompacting ? "正在把对话压缩成摘要…"
                                      : (engine.planMode ? "计划中…" : "思考中…"))
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 Spacer()
                             }
                         }
@@ -926,7 +926,7 @@ struct AIChatView: View {
                 Text(selectedServer == nil
                      ? "在下方选择服务器后我可以直接巡检和执行命令，或直接提问纯聊天。快捷卡需要先选服务器。"
                      : "已选这台为目标服务器：\(selectedServer?.displayName ?? "")（新聊天会继承这台，可在下方切换），可以直接让我巡检或执行。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     .multilineTextAlignment(.center)
                 if selectedServer == nil {
                     Button { showServerPicker = true } label: {
@@ -962,7 +962,7 @@ struct AIChatView: View {
             }
             if selectedServer == nil {
                 Text("快捷提问会执行服务器巡检，先选服务器后可用。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
             }
         }
     }
@@ -1001,7 +1001,7 @@ struct AIChatView: View {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {
                             if message.content.isEmpty {
-                                Text("…").foregroundStyle(.secondary)
+                                Text("…").foregroundStyle(GlassTheme.readableSecondary)
                             } else {
                                 AIMarkdownView(text: message.content)
                             }
@@ -1050,7 +1050,7 @@ struct AIChatView: View {
                         .foregroundStyle(.red)
                         .symbolEffect(.variableColor.iterative, isActive: true)
                     Text("中文听写中…说完再点麦克风停止，文字可编辑，不会自动发送")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()
                 }
             }
@@ -1274,7 +1274,7 @@ struct AIHistoryView: View {
                     if filtered.isEmpty {
                         GlassCard {
                             Text(ai.conversations.isEmpty ? "还没有聊天历史。" : "没有匹配的聊天。")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(GlassTheme.readableSecondary)
                         }
                     }
                     if !today.isEmpty {
@@ -1313,10 +1313,10 @@ struct AIHistoryView: View {
                     Text(conversation.title).font(.headline).lineLimit(1)
                     if !conversation.summary.isEmpty {
                         Text(conversation.summary)
-                            .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                     }
                     Text("\(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)) · \(conversation.messages.count) 条 · \(TokenUsage.format(conversation.usage.totalTokens)) tokens")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                 }
                 Spacer()
                 Button(role: .destructive) {
@@ -1357,7 +1357,7 @@ struct AIServerPickerView: View {
                               ? "Nothing selected — the assistant can only chat."
                               : "已选目标服务器，AI 可经 SSH 巡检/执行命令。",
                               systemImage: "bubble.left.and.bubble.right")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     }
                     Text("服务器").font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1369,14 +1369,14 @@ struct AIServerPickerView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(server.displayName).font(.headline)
                                     Text(verbatim: "\(server.username)@\(server.host):\(server.port)")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                         .lineLimit(1).minimumScaleFactor(0.5)
                                 }
                                 Spacer()
                                 Image(systemName: selectedServerID == server.id
                                       ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(selectedServerID == server.id
-                                                     ? GlassTheme.accent : Color.secondary)
+                                                     ? GlassTheme.accent : GlassTheme.readableSecondary)
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -1423,7 +1423,7 @@ struct AIConfirmSheetView: View {
                 .font(.headline)
                 .foregroundStyle(isDestructive ? .red : Color.primary)
             Text("工具：\(pending.toolName) · 确认前看清完整命令，拒绝不会执行。")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
             if isDestructive {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(pending.destructiveWarnings, id: \.self) { warning in

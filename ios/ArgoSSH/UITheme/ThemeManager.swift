@@ -926,6 +926,25 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
+    // 强度映射（拉杆 0→1 肉眼明显）：背景实色罩反向消退，高光/边框正向放大。
+    // 0=实色卡面无高光无透感；0.5=半透+轻高光；1=明显透感+强高光+亮边框。
+    // 罩与高光都只在背景层，内容文字任何强度都清晰。
+    var glassVeilOpacity: Double {
+        let i = min(max(glassIntensity, 0), 1)
+        // 下限 0.35：强度拉满也保留实色罩，保证文字对比度（WCAG）不被光晕吃掉。
+        return 0.35 + 0.65 * pow(1 - i, 1.35)
+    }
+
+    var glassGlossScale: Double {
+        let i = min(max(glassIntensity, 0), 1)
+        return pow(i, 1.15) * 1.5
+    }
+
+    var glassRimScale: Double {
+        let i = min(max(glassIntensity, 0), 1)
+        return 0.55 + 1.05 * i
+    }
+
     var glassStyle: GlassStyle? = {
         guard let raw = UserDefaults.standard.string(forKey: "APP.glassStyle") else { return nil }
         return GlassStyle(rawValue: raw)
@@ -1615,7 +1634,7 @@ class ThemeManager: @unchecked Sendable {
         if let declared = activePreset?.palette(isDark: isDarkMode).textSecondary { return Color(hex: declared) }
         if useCustomText { return blended(customTextColor, with: backgroundPrimary, 0.32) }
         if useCustomBackground { return blended(textPrimary, with: backgroundPrimary, 0.34) }
-        return adaptiveColor(light: Color(.secondaryLabel), dark: ModernDarkColors.textSecondary)
+        return adaptiveColor(light: Color(hex: "#55565C"), dark: Color(hex: "#C7CBD1"))
     }
 
     var textTertiary: Color {
@@ -1682,7 +1701,7 @@ enum AppPalette {
     static let lightBackground = Color(hex: "#E4EEF5")
     static let darkBackground = Color(hex: "#06101A")
 
-    static let lightCard = Color.white
+    static let lightCard = Color(hex: "#F7F9FB") // 非纯白，防大面积眩光
     static let darkCard = Color(hex: "#0F1C2B")
 
     static let lightBackgroundSecondary = Color(hex: "#EEF4F9")

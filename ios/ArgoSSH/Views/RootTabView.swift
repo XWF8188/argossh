@@ -4,18 +4,31 @@ import SwiftUI
 struct RootTabView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
+    @State private var selectedTab = 0
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             ServerListView()
                 .tabItem { Label("服务器", systemImage: "server.rack") }
+                .tag(0)
             NavigationStack {
                 AIChatView()
             }
             .tabItem { Label("AI 聊天", systemImage: "bubble.left.and.bubble.right") }
+            .tag(1)
             AppSettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(2)
         }
+        // 只在 AI 聊天页生效：消息列表向下滚动时标签栏自动缩成小条
+        // （像 Safari），回滚或触碰底部恢复；服务器/设置页不缩。
+        // tabBarMinimizeBehavior 是 TabView 级修饰符，靠选中标签动态
+        // 切换行为来限定范围。输入框在聊天页底部 VStack 内，键盘弹起
+        // 时系统把整页上推，缩起的标签栏在键盘下方，不挡输入。
+        .tabBarMinimizeBehavior(selectedTab == 1 ? .onScrollDown : .never)
+        // 选中气泡跟随强调紫（日间 #5B3DF0 / 夜间 #9D8CFF），气泡呈浅紫半透，
+        // 与标签栏玻璃协调；不设 tint 时系统默认灰气泡，与栏体色差突兀。
+        .tint(GlassTheme.accent)
         // 主题系统的日夜必须跟随 App 实际外观（日间/夜间/跟随系统），
         // 否则卡面按夜间色、文字按日间色，会黑卡黑字。
         .onAppear { syncTheme() }
@@ -85,7 +98,7 @@ struct AppSettingsView: View {
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(GlassTheme.readableSecondary)
             }
             .contentShape(Rectangle())
         }

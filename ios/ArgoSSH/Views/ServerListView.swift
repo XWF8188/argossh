@@ -17,17 +17,15 @@ struct ServerListView: View {
                         emptyState
                             .padding(.top, 60)
                     } else {
-                        GlassEffectContainer(spacing: GlassTheme.cardSpacing) {
-                            VStack(spacing: GlassTheme.cardSpacing) {
-                                ForEach(store.servers) { server in
-                                    serverRow(server)
-                                }
+                        VStack(spacing: GlassTheme.cardSpacing) {
+                            ForEach(store.servers) { server in
+                                serverRow(server)
                             }
                         }
                     }
                     Text(versionText)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 4)
                 }
@@ -109,7 +107,7 @@ struct ServerListView: View {
                     .font(.headline)
                 Text("点右上角 + 添加你的 VPS，\n之后选协议一键部署就行。")
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(GlassTheme.readableSecondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
@@ -132,7 +130,7 @@ struct ServerListView: View {
                                 .foregroundStyle(.primary)
                             Text(verbatim: "\(server.username)@\(server.host):\(server.port)")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(GlassTheme.readableSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.5)
                                 .allowsTightening(true)

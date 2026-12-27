@@ -22,7 +22,7 @@ struct AIOpenChatsView: View {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
                     if ai.openConversations.isEmpty {
-                        GlassCard { Text("没有打开的聊天。").foregroundStyle(.secondary) }
+                        GlassCard { Text("没有打开的聊天。").foregroundStyle(GlassTheme.readableSecondary) }
                     }
                     ForEach(ai.openConversations, id: \.id) { (conversation: AIConversation) in
                         GlassCard {
@@ -33,7 +33,7 @@ struct AIOpenChatsView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(conversation.title).font(.headline).lineLimit(1)
                                     Text("\(conversation.messages.count) 条 · \(TokenUsage.format(conversation.usage.totalTokens)) tokens · \(conversation.updatedAt.formatted(date: .omitted, time: .shortened))")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                 }
                                 Spacer()
                                 if let badgeText = badge(conversation.id) {
@@ -103,7 +103,7 @@ struct AISentMessagesView: View {
                     if filtered.isEmpty {
                         GlassCard {
                             Text(ai.sentMessages.isEmpty ? "还没有已发送消息。" : "没有匹配的消息。")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(GlassTheme.readableSecondary)
                         }
                     }
                     ForEach(filtered) { message in
@@ -112,7 +112,7 @@ struct AISentMessagesView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(message.text).lineLimit(3)
                                     Text(message.date.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                 }
                                 Spacer()
                                 Button(role: .destructive) {
@@ -175,7 +175,7 @@ struct AIUsageDetailView: View {
                             }
                             if conversation.usage.requestCount == 0 {
                                 Text("服务商未返回 usage（或还没发过消息），这里的 0 不代表没消耗。")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
@@ -227,11 +227,11 @@ struct AISkillPanelView: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: icon)
-                    .font(.title3).foregroundStyle(.secondary)
+                    .font(.title3).foregroundStyle(GlassTheme.readableSecondary)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline).foregroundStyle(.primary)
-                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                    Text(detail).font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .multilineTextAlignment(.leading)
                 }
                 Spacer()
@@ -254,12 +254,12 @@ struct AISkillPanelView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(skill.name).font(.headline)
                                     Text(skill.description)
-                                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                                        .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                                 }
                                 Spacer()
                                 Text(skill.isEnabled ? "已启用" : "已禁用，不能调用")
                                     .font(.caption)
-                                    .foregroundStyle(skill.isEnabled ? Color.secondary : Color.orange)
+                                    .foregroundStyle(skill.isEnabled ? GlassTheme.readableSecondary : Color.orange)
                             }
                             .opacity(skill.isEnabled ? 1 : 0.55)
                             .contentShape(Rectangle())
@@ -294,13 +294,13 @@ struct AISkillPanelView: View {
                                 HStack(alignment: .top, spacing: 12) {
                                     Image(systemName: "lightbulb.max")
                                         .font(.title3)
-                                        .foregroundStyle(thinking == .off ? Color.secondary : GlassTheme.accent)
+                                        .foregroundStyle(thinking == .off ? GlassTheme.readableSecondary : GlassTheme.accent)
                                         .frame(width: 28)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text("/thinking").font(.headline)
                                             .foregroundStyle(thinking == .off ? Color.primary : GlassTheme.accent)
                                         Text("开关深度思考，思考越深越准，也越耗 Token")
-                                            .font(.footnote).foregroundStyle(.secondary)
+                                            .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     }
                                     Spacer()
                                     if thinking != .off {
@@ -371,10 +371,10 @@ struct AIMemoryLibraryView: View {
                         GlassCard {
                             VStack(spacing: 8) {
                                 Image(systemName: "brain.head.profile")
-                                    .font(.largeTitle).foregroundStyle(.secondary)
+                                    .font(.largeTitle).foregroundStyle(GlassTheme.readableSecondary)
                                 Text("记忆库是空的").font(.headline)
                                 Text("在对话里用 /memory 开启记忆，AI 会把值得长期记住的事写到这里。")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
@@ -387,7 +387,7 @@ struct AIMemoryLibraryView: View {
                                         Text(entry.content)
                                             .textSelection(.enabled)
                                         Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                            .font(.caption).foregroundStyle(.secondary)
+                                            .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                     }
                                     Spacer()
                                     Button(role: .destructive) {
@@ -490,7 +490,7 @@ struct AIBrowserView: View {
                         .padding(.top, 6)
                 }
                 Text("AI 用 browser_open 时会打开网页并读取渲染后文本（不能点击/填表）。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, GlassTheme.pagePadding)
                     .padding(.vertical, 8)
@@ -544,7 +544,7 @@ struct AIBrowserView: View {
                                     startPoint: .topLeading, endPoint: .bottomTrailing)))
                         Text("暂无浏览器标签页").font(.title3.bold())
                         Text("在此打开网址，或让 AI 调用 browser_open。")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             .multilineTextAlignment(.center)
                     }
                     .padding()

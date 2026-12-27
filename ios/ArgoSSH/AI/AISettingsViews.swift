@@ -14,7 +14,7 @@ struct AIModelSettingsView: View {
                 if ai.providers.isEmpty {
                     GlassCard {
                         Text("还没有服务商，点右上角 + 添加。API Key 只存手机 Keychain。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(GlassTheme.readableSecondary)
                     }
                 }
                 ForEach(ai.providers) { provider in
@@ -30,7 +30,7 @@ struct AIModelSettingsView: View {
                                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                                     }
                                     Text(provider.baseURL)
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                         .lineLimit(1).minimumScaleFactor(0.6)
                                 }
                                 Spacer()
@@ -49,7 +49,7 @@ struct AIModelSettingsView: View {
                                         Image(systemName: isActive(provider, model)
                                               ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(isActive(provider, model)
-                                                             ? GlassTheme.accent : .secondary)
+                                                             ? GlassTheme.accent : GlassTheme.readableSecondary)
                                         Text(model).foregroundStyle(.primary).lineLimit(1)
                                         Spacer()
                                         if isActive(provider, model) {
@@ -64,7 +64,7 @@ struct AIModelSettingsView: View {
                             }
                             if provider.models.isEmpty {
                                 Text("还没有模型，编辑服务商后同步模型列表或手动添加。")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             }
                         }
                     }
@@ -157,11 +157,11 @@ struct AIProviderEditView: View {
                                 .autocorrectionDisabled()
                                 .glassField()
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("接口地址预览").font(.caption).foregroundStyle(.secondary)
+                                Text("接口地址预览").font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                 Text(verbatim: provider.chatEndpointPreview)
                                     .font(.caption.monospaced()).lineLimit(2)
                                 Text(verbatim: provider.endpoint("models")?.absoluteString ?? "")
-                                    .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                                    .font(.caption.monospaced()).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -217,7 +217,7 @@ struct AIProviderEditView: View {
                             }
                             if busy { ProgressView() }
                             if let status {
-                                Text(status).font(.footnote).foregroundStyle(.secondary)
+                                Text(status).font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
@@ -393,7 +393,7 @@ struct AIChatSettingsView: View {
                                 ai.settings.confirmCommands = mode != .destructiveOnly
                             }
                             Text(ai.settings.confirmMode.detail)
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -430,9 +430,9 @@ struct AIChatSettingsView: View {
                                 Text("用户技能")
                                 Spacer()
                                 Text("已启用 \(ai.enabledSkills.count)/\(ai.skills.count)")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(GlassTheme.readableSecondary)
                                 Image(systemName: "chevron.right")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                             }
                         }
                         .foregroundStyle(.primary)
@@ -537,11 +537,11 @@ struct AIChatSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.headline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(GlassTheme.readableSecondary)
             content()
             Text(explanation)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(GlassTheme.readableSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -569,10 +569,10 @@ struct AISkillsView: View {
                 GlassCard {
                     Label("已启用的技能会自动提供给助手，聊天里 /skill 名称 也可调用；已禁用的技能不能调用。skill-creator 启用时助手能用 create_skill 直接创建/更新技能落库。",
                           systemImage: "sparkles")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                 }
                 Text("已启用 \(ai.enabledSkills.count)/\(ai.skills.count)")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(filteredSkills) { skill in
                     GlassCard {
@@ -589,7 +589,7 @@ struct AISkillsView: View {
                                     }
                                 }
                                 Text(skill.description)
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .lineLimit(2)
                             }
                             Spacer()

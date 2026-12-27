@@ -24,13 +24,13 @@ struct AIReasoningView: View {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.caption.bold())
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(GlassTheme.readableSecondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if expanded {
                 AISelectableText(text: text, font: AIFont.footnoteItalic(),
-                                 color: .secondaryLabel)
+                                 color: UIColor(GlassTheme.readableSecondary))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -96,13 +96,13 @@ struct AIScriptCard: View {
                     if !duration.isEmpty {
                         Text(duration)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(GlassTheme.readableSecondary)
                             .monospacedDigit()
                     }
                     Spacer()
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                 }
                 .contentShape(Rectangle())
             }
@@ -112,7 +112,7 @@ struct AIScriptCard: View {
                 HStack {
                     Text(toolName == "browser_open" ? "网址" : "脚本")
                         .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()
                     AICopyButton(text: command)
                 }
@@ -124,7 +124,7 @@ struct AIScriptCard: View {
                         .fill(Color(red: 0.07, green: 0.07, blue: 0.12)))
             } else {
                 AISelectableText(text: AIToolCardLogic.preview(command),
-                                 font: AIFont.monoCaption(), color: .secondaryLabel,
+                                 font: AIFont.monoCaption(), color: UIColor(GlassTheme.readableSecondary),
                                  maxLines: AIToolCardLogic.previewLineLimit)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -158,7 +158,7 @@ struct AIToolOutputCard: View {
                                 .font(.subheadline.bold())
                             Text("· \(AIToolCardLogic.lineCount(output))")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(GlassTheme.readableSecondary)
                                 .monospacedDigit()
                         }
                         .foregroundStyle(.primary)
@@ -174,7 +174,7 @@ struct AIToolOutputCard: View {
                     } label: {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                             .font(.caption.bold())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(GlassTheme.readableSecondary)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(expanded ? "折叠工具输出" : "展开工具输出")

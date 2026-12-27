@@ -18,40 +18,40 @@ struct ServerStatusSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if let status {
                 HStack(spacing: 14) {
-                    StatusRing(label: "CPU", percent: status.cpuPercent, colors: [.blue, .cyan])
-                    StatusRing(label: "内存", percent: status.memPercent, colors: [.purple, .pink])
-                    StatusRing(label: "硬盘", percent: status.diskPercent, colors: [.pink, .orange])
+                    StatusRing(label: "CPU", percent: status.cpuPercent, colors: [GlassTheme.statusBlue, GlassTheme.statusCyan])
+                    StatusRing(label: "内存", percent: status.memPercent, colors: [GlassTheme.statusPurple, GlassTheme.statusPink])
+                    StatusRing(label: "硬盘", percent: status.diskPercent, colors: [GlassTheme.statusPink, GlassTheme.statusOrange])
                     Spacer()
                     VStack(alignment: .leading, spacing: 3) {
                         Text("↑ \(ServerStatus.formatBytes(status.netTxBytesPerSec))/s")
                             .font(.subheadline.bold())
-                            .foregroundStyle(.pink)
+                            .foregroundStyle(GlassTheme.statusPink)
                         Text("↓ \(ServerStatus.formatBytes(status.netRxBytesPerSec))/s")
                             .font(.subheadline.bold())
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(GlassTheme.statusCyan)
                         Text("网络")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(GlassTheme.readableSecondary)
                     }
                     Spacer()
                     refreshButton
                 }
                 Text(detailLine(status))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(GlassTheme.readableSecondary)
                     .lineLimit(detailed ? nil : 2)
                 if detailed {
                     Text("内存 \(ServerStatus.formatKB(status.memUsedKB)) / \(ServerStatus.formatKB(status.memTotalKB)) · 硬盘 \(ServerStatus.formatKB(status.diskUsedKB)) / \(ServerStatus.formatKB(status.diskTotalKB)) · 累计 ↑\(ServerStatus.formatBytes(Double(status.netTxTotalBytes))) ↓\(ServerStatus.formatBytes(Double(status.netRxTotalBytes)))")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                 }
             } else if let errorMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(GlassTheme.statusOrange)
                     Text(errorMessage)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                         .lineLimit(3)
                     Spacer()
                     refreshButton
@@ -61,7 +61,7 @@ struct ServerStatusSection: View {
                     ProgressView()
                     Text("正在读取服务器状态…")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()
                 }
             }
@@ -129,7 +129,7 @@ struct StatusRing: View {
     let colors: [Color]
 
     private var gradient: AngularGradient {
-        let stops = percent >= 90 ? [Color.red, Color.orange] : colors
+        let stops = percent >= 90 ? [GlassTheme.statusRed, GlassTheme.statusOrange] : colors
         return AngularGradient(colors: stops + [stops[0]], center: .center)
     }
 
@@ -142,7 +142,7 @@ struct StatusRing: View {
                     .trim(from: 0, to: min(max(percent / 100, 0), 1))
                     .stroke(gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: (percent >= 90 ? Color.red : colors[0]).opacity(0.45), radius: 4)
+                    .shadow(color: (percent >= 90 ? GlassTheme.statusRed : colors[0]).opacity(0.45), radius: 4)
                 Text("\(Int(percent.rounded()))%")
                     .font(.caption.bold())
             }
@@ -150,7 +150,7 @@ struct StatusRing: View {
             .animation(.easeInOut(duration: 0.4), value: percent)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(GlassTheme.readableSecondary)
         }
     }
 }

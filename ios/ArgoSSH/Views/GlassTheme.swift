@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Liquid Glass 主题层（iOS 26+ 原生 API）。
 /// 统一尺度：页面边距 16、卡片间距 14、卡片圆角 24、卡内边距 16。
@@ -39,7 +40,22 @@ enum GlassTheme {
     static let cardSpacing: CGFloat = 14
     static let cardRadius: CGFloat = 24
     static let cardPadding: CGFloat = 16
-    static let accent = Color(red: 0.45, green: 0.35, blue: 0.95)
+    /// 人体工程学色彩（WCAG 对比度审计后）：日间加深、夜间柔化降饱和，
+    /// 卡面各强度下正文 ≥4.5:1；主文字不用纯黑/纯白防眩光。
+    static func adaptive(light: String, dark: String) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(Color(hex: traits.userInterfaceStyle == .dark ? dark : light))
+        })
+    }
+    static let accent = adaptive(light: "#5B3DF0", dark: "#9D8CFF")
+    static let readablePrimary = adaptive(light: "#1C1E24", dark: "#E8EAEE")
+    static let readableSecondary = adaptive(light: "#55565C", dark: "#C7CBD1")
+    static let statusBlue = adaptive(light: "#0B63CE", dark: "#5EA8FF")
+    static let statusCyan = adaptive(light: "#0B6E8C", dark: "#6FD3E7")
+    static let statusPurple = adaptive(light: "#8E44AD", dark: "#C792EA")
+    static let statusPink = adaptive(light: "#C2185B", dark: "#FF7A9C")
+    static let statusOrange = adaptive(light: "#9A5400", dark: "#FFB25E")
+    static let statusRed = adaptive(light: "#C62828", dark: "#FF7A70")
 }
 
 /// 全局固定背景：蓝/紫/粉光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
@@ -68,7 +84,7 @@ struct GlassCard<Content: View>: View {
             if let footer {
                 Text(footer)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -109,6 +125,7 @@ extension View {
             self
         }
         .toolbarBackground(.hidden, for: .navigationBar)
+        .foregroundStyle(GlassTheme.readablePrimary)
     }
 }
 

@@ -169,7 +169,7 @@ struct DeployView: View {
                         .fixedSize()
                     Spacer(minLength: 8)
                     Text("\(server.username)@\(server.host):" + String(server.port))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
@@ -227,7 +227,7 @@ struct DeployView: View {
                     Text(option.title)
                     Text(lockedByAlns ? "\(option.variable) · 需先开域名 IP 证书 TLS（alns）" : option.variable)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(GlassTheme.readableSecondary)
                 }
             }
             .tint(GlassTheme.accent)
@@ -603,28 +603,26 @@ struct DeployView: View {
                     .tint(.cyan)
 
                 if commandDraft != effectiveCommand {
-                    GlassEffectContainer(spacing: 10) {
-                        HStack(spacing: 10) {
-                            Button {
-                                applyPastedCommand()
-                            } label: {
-                                Label("解析并应用", systemImage: "wand.and.stars")
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                            }
-                            .buttonStyle(.glassProminent)
-                            .tint(GlassTheme.accent)
-
-                            Button {
-                                commandDraft = effectiveCommand
-                                parseMessage = nil
-                            } label: {
-                                Label("恢复生成命令", systemImage: "arrow.uturn.backward")
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                            }
-                            .buttonStyle(.glass)
+                    HStack(spacing: 10) {
+                        Button {
+                            applyPastedCommand()
+                        } label: {
+                            Label("解析并应用", systemImage: "wand.and.stars")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
                         }
+                        .buttonStyle(.glassProminent)
+                        .tint(GlassTheme.accent)
+
+                        Button {
+                            commandDraft = effectiveCommand
+                            parseMessage = nil
+                        } label: {
+                            Label("恢复生成命令", systemImage: "arrow.uturn.backward")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.glass)
                     }
                 }
 
@@ -646,30 +644,28 @@ struct DeployView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            UIPasteboard.general.string = effectiveCommand
-                            copiedPreview = true
-                        } label: {
-                            Label(copiedPreview ? "已复制" : "复制命令", systemImage: "doc.on.doc")
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.glass)
-
-                        Button {
-                            confirmDeploy = true
-                        } label: {
-                            Label("一键部署", systemImage: "bolt.fill")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .tint(GlassTheme.accent)
-                        .disabled(!problems.isEmpty)
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = effectiveCommand
+                        copiedPreview = true
+                    } label: {
+                        Label(copiedPreview ? "已复制" : "复制命令", systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
                     }
+                    .buttonStyle(.glass)
+
+                    Button {
+                        confirmDeploy = true
+                    } label: {
+                        Label("一键部署", systemImage: "bolt.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(GlassTheme.accent)
+                    .disabled(!problems.isEmpty)
                 }
             }
         }
@@ -680,33 +676,31 @@ struct DeployView: View {
     private var maintenanceSection: some View {
         GlassCard(title: "维护（已装过 argosbx 的服务器）") {
             VStack(spacing: 10) {
-                GlassEffectContainer(spacing: 10) {
-                    LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                        spacing: 10
-                    ) {
-                        maintenanceButton("查看节点", "list", icon: "list.bullet")
-                        maintenanceButton("重启服务", "res", icon: "arrow.clockwise",
-                                          confirm: "会重启服务器上的 argosbx 服务，节点会短暂中断几秒。")
-                        maintenanceButton("更新 Xray 内核", "upx", icon: "arrow.up.circle",
-                                          confirm: "会把服务器上的 Xray 内核更新到最新版，更新时节点会短暂中断。")
-                        maintenanceButton("更新 Sing-box 内核", "ups", icon: "arrow.up.circle",
-                                          confirm: "会把服务器上的 Sing-box 内核更新到最新版，更新时节点会短暂中断。")
-                        maintenanceButton("更新 Argo 内核", "upa", icon: "arrow.up.circle",
-                                          confirm: "会把服务器上的 Argo（cloudflared）更新到最新版，临时隧道域名可能会变。")
-                        Button {
-                            repMode.toggle()
-                        } label: {
-                            Label(repMode ? "已加 rep（再点取消）" : "调整并更新（rep）", systemImage: "arrow.triangle.2.circlepath")
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4)
-                        }
-                        .buttonStyle(.glass)
-                        .tint(.orange)
-                        .disabled(!problems.isEmpty)
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 10
+                ) {
+                    maintenanceButton("查看节点", "list", icon: "list.bullet")
+                    maintenanceButton("重启服务", "res", icon: "arrow.clockwise",
+                                      confirm: "会重启服务器上的 argosbx 服务，节点会短暂中断几秒。")
+                    maintenanceButton("更新 Xray 内核", "upx", icon: "arrow.up.circle",
+                                      confirm: "会把服务器上的 Xray 内核更新到最新版，更新时节点会短暂中断。")
+                    maintenanceButton("更新 Sing-box 内核", "ups", icon: "arrow.up.circle",
+                                      confirm: "会把服务器上的 Sing-box 内核更新到最新版，更新时节点会短暂中断。")
+                    maintenanceButton("更新 Argo 内核", "upa", icon: "arrow.up.circle",
+                                      confirm: "会把服务器上的 Argo（cloudflared）更新到最新版，临时隧道域名可能会变。")
+                    Button {
+                        repMode.toggle()
+                    } label: {
+                        Label(repMode ? "已加 rep（再点取消）" : "调整并更新（rep）", systemImage: "arrow.triangle.2.circlepath")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
                     }
+                    .buttonStyle(.glass)
+                    .tint(.orange)
+                    .disabled(!problems.isEmpty)
                 }
 
                 Button(role: .destructive) {

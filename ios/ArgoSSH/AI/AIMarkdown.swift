@@ -260,7 +260,7 @@ struct AIMarkdownView: View {
                     .fill(GlassTheme.accent.opacity(0.7))
                     .frame(width: 3)
                 AISelectableText(markdownInline: text, baseFont: AIFont.footnoteItalic(),
-                                 baseColor: .secondaryLabel)
+                                 baseColor: UIColor(GlassTheme.readableSecondary))
             }
         case .code(let language, let code):
             AICodeBlockView(language: language, code: code)
@@ -383,7 +383,7 @@ struct AIMermaidView: View {
                     .frame(maxHeight: 220)
                 }
                 Text("图由内置浏览器联网加载 mermaid 渲染；没网时点「源码」看原文。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                     .padding(.vertical, 8)
             }
             .navigationTitle("流程图")

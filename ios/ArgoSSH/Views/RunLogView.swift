@@ -110,36 +110,34 @@ struct RunLogView: View {
             Text("节点 / 订阅链接（\(links.count) 条，点一条复制）")
                 .font(.subheadline.bold())
             ScrollView {
-                GlassEffectContainer(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(links, id: \.self) { link in
-                            Button {
-                                UIPasteboard.general.string = link
-                            } label: {
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.caption)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(links, id: \.self) { link in
+                        Button {
+                            UIPasteboard.general.string = link
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.caption)
+                                    .foregroundStyle(GlassTheme.accent)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(LinkExtractor.annotate(link))
+                                        .font(.caption.bold())
                                         .foregroundStyle(GlassTheme.accent)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(LinkExtractor.annotate(link))
-                                            .font(.caption.bold())
-                                            .foregroundStyle(GlassTheme.accent)
-                                            .multilineTextAlignment(.leading)
-                                        Text(link)
-                                            .font(.system(.caption, design: .monospaced))
-                                            .multilineTextAlignment(.leading)
-                                            .foregroundStyle(.primary)
-                                    }
-                                    Spacer(minLength: 0)
+                                        .multilineTextAlignment(.leading)
+                                    Text(link)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .multilineTextAlignment(.leading)
+                                        .foregroundStyle(.primary)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
+                                Spacer(minLength: 0)
                             }
-                            .buttonStyle(.plain)
-                            .themedGlassCard(cornerRadius: 16)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .themedGlassCard(cornerRadius: 16)
                     }
                 }
             }

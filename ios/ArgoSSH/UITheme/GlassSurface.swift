@@ -63,7 +63,7 @@ struct GlassSurface<Content: View>: View {
         return base.tint(nativeTint)
     }
 
-    private var glossIntensity: Double { themeManager.glassIntensity }
+    private var glossIntensity: Double { themeManager.glassGlossScale }
 
     var body: some View {
         Group {
@@ -72,61 +72,79 @@ struct GlassSurface<Content: View>: View {
                     .background(themeManager.surfacePrimary, in: shape)
             } else if reduceTransparency {
                 content
-                    .background(themeManager.surfacePrimary, in: shape)
+                    .background {
+                        ZStack {
+                            shape.fill(themeManager.surfacePrimary)
+                            if showsHighlight {
+                                GlassGlossOverlay(
+                                    shape: shape,
+                                    intensity: glossIntensity,
+                                    showsRim: false,
+                                    style: nil,
+                                    hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                                )
+                            }
+                        }
+                    }
                     .overlay {
                         if showsHighlight {
-                            GlassGlossOverlay(
-                                shape: shape,
-                                intensity: glossIntensity,
-                                showsRim: true,
-                                style: nil,
-                                hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
-                            )
+                            GlassGlossOverlay(shape: shape, intensity: glossIntensity, showsRim: true, style: nil, rimOnly: true, rimScale: themeManager.glassRimScale)
                         }
                     }
             } else if #available(iOS 26.0, *), style?.usesSystemGlass != false {
+                // 玻璃只做背景层，内容在上层，避免 glassEffect 作用在含文字的整个视图上把内容冲白。
                 content
-                    .glassEffect(nativeGlass, in: shape)
+                    .background {
+                        ZStack {
+                            shape.fill(Color.clear)
+                                .glassEffect(nativeGlass, in: shape)
+                            shape.fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            if showsHighlight {
+                                GlassGlossOverlay(
+                                    shape: shape,
+                                    intensity: glossIntensity,
+                                    showsRim: false,
+                                    style: style,
+                                    hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                                )
+                            }
+                        }
+                    }
                     .overlay {
                         if showsHighlight {
-                            GlassGlossOverlay(
-                                shape: shape,
-                                intensity: glossIntensity,
-                                showsRim: true,
-                                style: style,
-                                hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
-                            )
+                            GlassGlossOverlay(shape: shape, intensity: glossIntensity, showsRim: true, style: style, rimOnly: true, rimScale: themeManager.glassRimScale)
                         }
                     }
             } else {
                 content
-
                     .background {
                         ZStack {
+                            GlassBackdropViewRepresentable(
+                                blur: skin.blur,
+                                saturation: skin.saturation,
+                                style: skin.material,
+                                reduced: false
+                            )
+                            .clipShape(shape)
                             shape.fill(fillGradient)
                             if let tint = themeManager.presetCardTint ?? themeManager.defaultSurfaceTint {
                                 shape.fill(tint)
                             }
+                            shape.fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                            if showsHighlight {
+                                GlassGlossOverlay(
+                                    shape: shape,
+                                    intensity: glossIntensity,
+                                    showsRim: false,
+                                    style: style,
+                                    hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                                )
+                            }
                         }
-                    }
-                    .background {
-                        GlassBackdropViewRepresentable(
-                            blur: skin.blur,
-                            saturation: skin.saturation,
-                            style: skin.material,
-                            reduced: false
-                        )
-                        .clipShape(shape)
                     }
                     .overlay {
                         if showsHighlight {
-                            GlassGlossOverlay(
-                                shape: shape,
-                                intensity: glossIntensity,
-                                showsRim: true,
-                                style: style,
-                                hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
-                            )
+                            GlassGlossOverlay(shape: shape, intensity: glossIntensity, showsRim: true, style: style, rimOnly: true, rimScale: themeManager.glassRimScale)
                         }
                     }
             }
@@ -141,6 +159,7 @@ struct GlassGlossOverlay<Shape: InsettableShape>: View {
     var style: GlassStyle? = nil
     var rimOnly: Bool = false
     var hdrHeadroom: Double? = nil
+    var rimScale: Double = 1
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -320,7 +339,7 @@ struct GlassGlossOverlay<Shape: InsettableShape>: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
-            lineWidth: 1.2
+            lineWidth: 1.2 * rimScale
         )
     }
 
@@ -357,7 +376,7 @@ struct GlassGlossOverlay<Shape: InsettableShape>: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
-            lineWidth: max(skin.rimWidth, 0.9)
+            lineWidth: max(skin.rimWidth, 0.9) * rimScale
         )
     }
 }
@@ -547,22 +566,36 @@ struct ThemedGlassCardModifier: ViewModifier {
                     }
                 }
         } else {
+            // 玻璃与高光都在背景层，内容在上层；overlay 只留细边框，绝不盖内容。
             content
-                .background(cardBackground)
+                .background {
+                    ZStack {
+                        cardBackground
+                        shape.fill(themeManager.surfacePrimary.opacity(themeManager.glassVeilOpacity))
+                        GlassGlossOverlay(
+                            shape: shape,
+                            intensity: themeManager.glassGlossScale,
+                            showsRim: false,
+                            style: style,
+                            hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                        )
+                    }
+                }
                 .overlay {
                     GlassGlossOverlay(
                         shape: shape,
-                        intensity: min(1.3, themeManager.glassIntensity * 1.2),
+                        intensity: themeManager.glassGlossScale,
                         showsRim: true,
                         style: style,
-                        hdrHeadroom: themeManager.hdrColorEnabled ? HDRColor.glowHeadroom : nil
+                        rimOnly: true,
+                        rimScale: themeManager.glassRimScale
                     )
                 }
                 .overlay {
                     if themeManager.useCustomBorder, presetBackdrop != nil || style == nil {
                         shape.strokeBorder(
-                            themeManager.borderPrimary.opacity(presetBackdrop != nil ? 0.55 : 0.55 * themeManager.glassIntensity),
-                            lineWidth: presetBackdrop != nil ? 0.8 : 0.6
+                            themeManager.borderPrimary.opacity(presetBackdrop != nil ? 0.55 : 0.12 + 0.78 * themeManager.glassIntensity),
+                            lineWidth: presetBackdrop != nil ? 0.8 : 0.6 + 0.9 * themeManager.glassIntensity
                         )
                     }
                 }
