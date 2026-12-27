@@ -84,4 +84,44 @@ enum KeychainStore {
         ]
         SecItemDelete(query as CFDictionary)
     }
+
+    // MARK: - MCP 服务器令牌（独立 service，与 SSH 密码/AI 凭据分开）
+
+    private static let mcpService = "com.weibreeze.argossh.mcp-token"
+
+    static func saveMCPToken(_ token: String, for serverID: UUID) {
+        deleteMCPToken(for: serverID)
+        guard !token.isEmpty, let data = token.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: mcpService,
+            kSecAttrAccount as String: serverID.uuidString,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func mcpToken(for serverID: UUID) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: mcpService,
+            kSecAttrAccount as String: serverID.uuidString,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func deleteMCPToken(for serverID: UUID) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: mcpService,
+            kSecAttrAccount as String: serverID.uuidString,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }

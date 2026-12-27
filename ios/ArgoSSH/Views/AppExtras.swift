@@ -62,6 +62,7 @@ enum L10n {
         "settings.chat": ["聊天设置", "聊天設定", "Chat settings", "チャット設定", "채팅 설정", "Chat-Einstellungen", "Réglages du chat", "Ajustes del chat"],
         "settings.skills": ["技能", "技能", "Skills", "スキル", "스킬", "Fähigkeiten", "Compétences", "Habilidades"],
         "settings.memory": ["记忆库", "記憶庫", "Memory", "メモリ", "메모리", "Gedächtnis", "Mémoire", "Memoria"],
+        "settings.mcp": ["MCP 服务器", "MCP 伺服器", "MCP servers", "MCP サーバー", "MCP 서버", "MCP-Server", "Serveurs MCP", "Servidores MCP"],
 
         "settings.statusThresholds": ["状态阈值", "狀態閾值", "Status thresholds", "状態のしきい値", "상태 임계값", "Status-Schwellen", "Seuils d’état", "Umbrales de estado"],
         "thresholds.enable": ["按占用变色", "依用量變色", "Color by usage", "使用率で色分け", "사용량에 따라 색상 변경", "Farbe nach Auslastung", "Colorer selon l’usage", "Colorear según el uso"],

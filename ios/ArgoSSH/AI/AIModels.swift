@@ -275,6 +275,8 @@ struct AIMessage: Identifiable, Codable, Equatable {
     var toolSucceeded: Bool? = nil
     /// 本地命令消息（/help、/usage 等 App 自己生成的提示）：只展示，不进模型历史
     var isLocalOnly: Bool = false
+    /// 工具消息：来源标注（MCP 工具为「MCP · 服务器名 / 工具名」），工具卡标题用
+    var toolSource: String? = nil
 }
 
 extension AIMessage {
@@ -306,6 +308,7 @@ extension AIMessage {
         toolDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .toolDurationSeconds)
         toolSucceeded = try c.decodeIfPresent(Bool.self, forKey: .toolSucceeded)
         isLocalOnly = try c.decodeIfPresent(Bool.self, forKey: .isLocalOnly) ?? false
+        toolSource = try c.decodeIfPresent(String.self, forKey: .toolSource)
     }
 }
 
@@ -971,7 +974,8 @@ enum AIToolCardLogic {
         let prefixes = ["已拦截", "用户拒绝", "inspect_server 只允许", "没找到这台服务器",
                         "没有选目标服务器", "工具参数里没有命令", "执行超时",
                         "浏览器技能未启用", "URL 不合法", "打开网页失败",
-                        "计划模式下不执行"]
+                        "计划模式下不执行", "MCP 工具调用失败", "MCP 服务器已停用",
+                        "未知工具"]
         if prefixes.contains(where: { result.hasPrefix($0) }) { return true }
         return result.contains("\n[失败]") || result.hasPrefix("[失败]")
     }

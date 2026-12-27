@@ -1,0 +1,520 @@
+import Foundation
+
+// MARK: - MCP 服务器配置（令牌只进 Keychain 独立 service，不进本结构/JSON/日志）
+
+/// 一台 MCP 服务器（Streamable HTTP）。只存名称/地址/启用开关；
+/// 令牌存 Keychain（KeychainStore 的 mcp-token service），永不进模型上下文/历史/日志。
+struct AIMCPServerConfig: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var url: String
+    var isEnabled: Bool = true
+
+    var endpointURL: URL? { URL(string: url.trimmingCharacters(in: .whitespaces)) }
+}
+
+enum AIMCPValidation {
+    /// 保存前校验，返回错误文案（nil=可保存）。不校验令牌是否有效（那是测试连接的事）。
+    static func error(name: String, url: String,
+                      existing: [AIMCPServerConfig], excludingID: UUID? = nil) -> String? {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if n.isEmpty { return "名称不能为空。" }
+        if existing.contains(where: { $0.id != excludingID
+            && $0.name.lowercased() == n.lowercased() }) {
+            return "已有名为「\(n)」的 MCP 服务器，换个名称（同名会让工具来源分不清）。"
+        }
+        let urlText = url.trimmingCharacters(in: .whitespaces)
+        guard let parsed = URL(string: urlText),
+              let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parsed.host, !host.isEmpty else {
+            return "地址不合法：要以 http:// 或 https:// 开头并带主机名，如 https://example.com/mcp。"
+        }
+        return nil
+    }
+}
+
+// MARK: - MCP 工具（tools/list 拉回的原始定义）
+
+struct AIMCPTool: Equatable {
+    var name: String
+    var description: String
+    /// inputSchema 原文 JSON（透传给模型；解析失败时用空对象 schema 兜底）
+    var inputSchemaJSON: String
+}
+
+/// 已解析的 MCP 工具：发给模型的暴露名 + 来源服务器 + 原始工具。
+/// 模型回调用暴露名，执行时按这张表映射回服务器与原始工具名。
+struct AIMCPResolvedTool: Equatable {
+    var exposedName: String
+    var server: AIMCPServerConfig
+    var tool: AIMCPTool
+    /// 卡片/确认弹窗显示的来源，如「MCP · 我的服务器 / search」
+    var sourceLabel: String { "MCP · \(server.name) / \(tool.name)" }
+}
+
+// MARK: - 工具名映射（防冲突 + 各协议命名限制）
+
+/// 三协议工具名共同限制取最严：^[a-zA-Z0-9_-]{1,64}$
+/// （OpenAI Chat/Responses 上限 64，Anthropic 上限 128，统一按 64 截）。
+enum AIMCPToolNaming {
+    static let maxLength = 64
+
+    static func sanitize(_ raw: String) -> String {
+        var out = ""
+        for ch in raw {
+            if ch.isASCII, ch.isLetter || ch.isNumber || ch == "_" || ch == "-" {
+                out.append(ch)
+            } else {
+                out.append("_")
+            }
+        }
+        // 连续下划线压成一个，首尾下划线去掉，避免 mcp__x__ 这类难看名
+        while out.contains("__") { out = out.replacingOccurrences(of: "__", with: "_") }
+        return out.trimmingCharacters(in: CharacterSet(charactersIn: "_-"))
+    }
+
+    /// mcp_<服务器>_<工具>；超长时截断并加确定性哈希后缀保唯一。
+    static func exposedName(serverName: String, toolName: String) -> String {
+        let server = sanitize(serverName)
+        let tool = sanitize(toolName)
+        var base = "mcp_\(server.isEmpty ? "server" : server)_\(tool.isEmpty ? "tool" : tool)"
+        if base.count > maxLength {
+            let suffix = "_" + hashSuffix(base)
+            base = String(base.prefix(maxLength - suffix.count)) + suffix
+        }
+        return base
+    }
+
+    /// 一批工具统一分配暴露名：同名冲突（清洗后撞名/同服务器同名工具）
+    /// 后来者加 _2、_3…，仍守 64 上限。保序。
+    static func resolve(_ entries: [(server: AIMCPServerConfig, tool: AIMCPTool)])
+        -> [AIMCPResolvedTool] {
+        var used: Set<String> = []
+        return entries.map { entry in
+            var name = exposedName(serverName: entry.server.name, toolName: entry.tool.name)
+            if used.contains(name) {
+                var n = 2
+                while true {
+                    let suffix = "_\(n)"
+                    let candidate = String(name.prefix(maxLength - suffix.count)) + suffix
+                    if !used.contains(candidate) { name = candidate; break }
+                    n += 1
+                }
+            }
+            used.insert(name)
+            return AIMCPResolvedTool(exposedName: name, server: entry.server, tool: entry.tool)
+        }
+    }
+
+    /// FNV-1a 32 位，取 6 位十六进制。只为截断后保唯一，不做安全用途。
+    static func hashSuffix(_ text: String) -> String {
+        var hash: UInt32 = 0x811c9dc5
+        for byte in text.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 0x01000193
+        }
+        return String(format: "%06x", hash & 0xffffff)
+    }
+}
+
+// MARK: - Plan 模式边界
+
+enum AIMCPLogic {
+    /// Plan 模式不发送 MCP 工具（模型看不到就不会调用；执行层另有硬拒绝）。
+    static func toolsForTurn(planMode: Bool,
+                             resolved: [AIMCPResolvedTool]) -> [AIMCPResolvedTool] {
+        planMode ? [] : resolved
+    }
+}
+
+// MARK: - JSON-RPC 2.0 编解码（纯逻辑，可单测）
+
+struct AIMCPError: Error, LocalizedError, Equatable {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+enum AIMCPJSONRPC {
+    static let protocolVersion = "2025-03-26"
+
+    static func requestData(id: Int, method: String, params: [String: Any]?) throws -> Data {
+        var obj: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method]
+        if let params { obj["params"] = params }
+        return try JSONSerialization.data(withJSONObject: obj)
+    }
+
+    static func notificationData(method: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": method])
+    }
+
+    static func initializeParams(clientVersion: String) -> [String: Any] {
+        ["protocolVersion": protocolVersion,
+         "capabilities": [String: Any](),
+         "clientInfo": ["name": "ArgoSSH", "version": clientVersion]]
+    }
+
+    /// 解析一次响应（application/json 或 text/event-stream 都认）：
+    /// 返回 id 匹配的 result 对象；JSON-RPC error 抛带 code 的错误；
+    /// SSE 里混着的通知/其他 id 响应跳过。expectedID 为 nil 时取第一个带 result/error 的。
+    static func parseResult(data: Data, contentType: String?,
+                            expectedID: Int?) throws -> [String: Any] {
+        let objects: [[String: Any]]
+        if let contentType, contentType.lowercased().contains("text/event-stream") {
+            objects = parseSSE(data: data)
+        } else if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            objects = [obj]
+        } else if let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            objects = arr
+        } else {
+            // Content-Type 没标对也兜底按 SSE 试一次，再不行明说
+            objects = parseSSE(data: data)
+            if objects.isEmpty {
+                let preview = String(decoding: data.prefix(200), as: UTF8.self)
+                throw AIMCPError(message: "服务器返回的不是 JSON-RPC 响应：\(preview)")
+            }
+        }
+        for obj in objects {
+            if let expectedID, let id = obj["id"] as? Int, id != expectedID { continue }
+            if let error = obj["error"] as? [String: Any] {
+                let code = error["code"] as? Int
+                let msg = error["message"] as? String ?? "未知错误"
+                throw AIMCPError(message: "MCP 服务器报错\(code.map { "（code \($0)）" } ?? "")：\(msg)")
+            }
+            if let result = obj["result"] as? [String: Any] { return result }
+            if obj["result"] != nil {
+                throw AIMCPError(message: "MCP 响应 result 格式不对（不是对象）。")
+            }
+        }
+        throw AIMCPError(message: "MCP 响应里没有找到对应的 result（可能服务器只回了通知）。")
+    }
+
+    /// SSE 解析：按空行分事件，data: 多行拼接，event:/id:/retry: 与注释行忽略，
+    /// 只收能解成 JSON 对象的事件。
+    static func parseSSE(data: Data) -> [[String: Any]] {
+        let text = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+        var objects: [[String: Any]] = []
+        for event in text.components(separatedBy: "\n\n") {
+            var dataLines: [String] = []
+            for line in event.components(separatedBy: "\n") {
+                if line.hasPrefix("data:") {
+                    var value = String(line.dropFirst(5))
+                    if value.hasPrefix(" ") { value.removeFirst() }
+                    dataLines.append(value)
+                }
+            }
+            guard !dataLines.isEmpty,
+                  let jsonData = dataLines.joined(separator: "\n").data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any]
+            else { continue }
+            objects.append(obj)
+        }
+        return objects
+    }
+
+    /// tools/list 一页：工具数组 + nextCursor（nil=最后一页）。
+    static func parseToolsPage(result: [String: Any])
+        -> (tools: [AIMCPTool], nextCursor: String?) {
+        let rawTools = result["tools"] as? [[String: Any]] ?? []
+        let tools: [AIMCPTool] = rawTools.compactMap { raw in
+            guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
+            var schemaJSON = #"{"type":"object","properties":{}}"#
+            if let schema = raw["inputSchema"] as? [String: Any],
+               let data = try? JSONSerialization.data(withJSONObject: schema),
+               let text = String(data: data, encoding: .utf8) {
+                schemaJSON = text
+            }
+            return AIMCPTool(name: name,
+                             description: raw["description"] as? String ?? "",
+                             inputSchemaJSON: schemaJSON)
+        }
+        let cursor = (result["nextCursor"] as? String)
+            .flatMap { $0.isEmpty ? nil : $0 }
+        return (tools, cursor)
+    }
+
+    /// tools/call 结果转文本：text 块拼接，图片/资源块明说未显示，
+    /// structuredContent 附 JSON；isError 时带 [失败] 前缀（工具卡标红）。
+    static func callResultText(result: [String: Any]) -> String {
+        var parts: [String] = []
+        if let content = result["content"] as? [[String: Any]] {
+            for block in content {
+                switch block["type"] as? String {
+                case "text":
+                    if let text = block["text"] as? String, !text.isEmpty { parts.append(text) }
+                case "image":
+                    parts.append("[MCP 返回了图片内容，当前版本不显示图片，只保留这条说明]")
+                case "audio":
+                    parts.append("[MCP 返回了音频内容，当前版本不播放音频，只保留这条说明]")
+                case "resource", "resource_link":
+                    let uri = (block["resource"] as? [String: Any])?["uri"] as? String
+                        ?? block["uri"] as? String ?? ""
+                    parts.append("[MCP 返回了资源\(uri.isEmpty ? "" : "：\(uri)")，当前版本不展开资源内容]")
+                default:
+                    parts.append("[MCP 返回了暂不支持的内容块：\(block["type"] as? String ?? "未知类型")]")
+                }
+            }
+        }
+        if let structured = result["structuredContent"],
+           JSONSerialization.isValidJSONObject(structured),
+           let data = try? JSONSerialization.data(
+               withJSONObject: structured, options: [.prettyPrinted, .sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            parts.append(text)
+        }
+        var text = parts.joined(separator: "\n")
+        if text.isEmpty { text = "（MCP 工具无输出）" }
+        if result["isError"] as? Bool == true {
+            text = "[失败] MCP 工具返回错误：\n" + text
+        }
+        return text
+    }
+
+    /// 模型给的参数 JSON → 对象；空串当 {}，解不出/不是对象明说。
+    static func parseArguments(_ argumentsJSON: String) throws -> [String: Any] {
+        let trimmed = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [:] }
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AIMCPError(message: "工具参数不是合法的 JSON 对象，没有发送给 MCP 服务器：\(trimmed)")
+        }
+        return obj
+    }
+
+    /// 参数全文美化（确认弹窗/工具卡展示）：合法 JSON 排序缩进，非法原样。
+    static func prettyArguments(_ argumentsJSON: String) -> String {
+        let trimmed = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "{}" }
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              JSONSerialization.isValidJSONObject(obj),
+              let pretty = try? JSONSerialization.data(
+                  withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: pretty, encoding: .utf8) else {
+            return trimmed
+        }
+        return text
+    }
+}
+
+// MARK: - 三协议工具定义（inputSchema 透传）
+
+enum AIMCPToolDefinitions {
+    /// schema 透传；缺失/非法/不是 object 类型时兜底空对象 schema
+    /// （Anthropic 要求 input_schema.type 必须是 object）。
+    static func schemaObject(_ tool: AIMCPTool) -> [String: Any] {
+        if let data = tool.inputSchemaJSON.data(using: .utf8),
+           var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if obj["type"] == nil { obj["type"] = "object" }
+            if obj["type"] as? String == "object", obj["properties"] == nil {
+                obj["properties"] = [String: Any]()
+            }
+            return obj
+        }
+        return ["type": "object", "properties": [String: Any]()]
+    }
+
+    private static func description(_ resolved: AIMCPResolvedTool) -> String {
+        let desc = resolved.tool.description
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return "[MCP · \(resolved.server.name)] " + (desc.isEmpty ? resolved.tool.name : desc)
+    }
+
+    static func openAI(_ resolved: [AIMCPResolvedTool]) -> [[String: Any]] {
+        resolved.map { item in
+            ["type": "function", "function": [
+                "name": item.exposedName,
+                "description": description(item),
+                "parameters": schemaObject(item.tool),
+            ]]
+        }
+    }
+
+    static func anthropic(_ resolved: [AIMCPResolvedTool]) -> [[String: Any]] {
+        resolved.map { item in
+            ["name": item.exposedName,
+             "description": description(item),
+             "input_schema": schemaObject(item.tool)]
+        }
+    }
+
+    static func responses(_ resolved: [AIMCPResolvedTool]) -> [[String: Any]] {
+        resolved.map { item in
+            ["type": "function", "name": item.exposedName,
+             "description": description(item),
+             "parameters": schemaObject(item.tool)]
+        }
+    }
+}
+
+// MARK: - MCP 客户端（Streamable HTTP，兼容 SSE 响应）
+
+/// 一次会话一个实例：initialize 后记下 Mcp-Session-Id，后续请求带上；
+/// 会话过期（HTTP 404）自动重新 initialize 重试一次。
+/// 令牌只放 Authorization 头，不进日志/错误文案（错误文案里的服务器回显由调用方脱敏）。
+final class AIMCPClient {
+    let server: AIMCPServerConfig
+    private let token: String
+    private let timeoutSeconds: Int
+    private var sessionID: String?
+    private var negotiatedProtocolVersion: String?
+    private var nextID = 1
+    private var initialized = false
+
+    init(server: AIMCPServerConfig, token: String, timeoutSeconds: Int = 30) {
+        self.server = server
+        self.token = token
+        self.timeoutSeconds = max(timeoutSeconds, 5)
+    }
+
+    private func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = TimeInterval(timeoutSeconds)
+        config.timeoutIntervalForResource = TimeInterval(timeoutSeconds)
+        return URLSession(configuration: config)
+    }
+
+    private func makeRequest(body: Data) throws -> URLRequest {
+        guard let url = server.endpointURL else {
+            throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合法：\(server.url)")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = TimeInterval(timeoutSeconds)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let sessionID {
+            req.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id")
+        }
+        if let negotiatedProtocolVersion {
+            req.setValue(negotiatedProtocolVersion, forHTTPHeaderField: "MCP-Protocol-Version")
+        }
+        req.httpBody = body
+        return req
+    }
+
+    /// 发一个 JSON-RPC 请求并等 result。会话过期 404 时重连重试一次。
+    private func perform(method: String, params: [String: Any]?,
+                         allowSessionRetry: Bool = true) async throws -> [String: Any] {
+        let id = nextID
+        nextID += 1
+        let body = try AIMCPJSONRPC.requestData(id: id, method: method, params: params)
+        let (data, response) = try await send(body: body)
+        if let http = response as? HTTPURLResponse, http.statusCode == 404,
+           sessionID != nil, allowSessionRetry, method != "initialize" {
+            // 会话被服务器回收：清掉旧会话，重新握手后重试这一次
+            sessionID = nil
+            initialized = false
+            try await initialize()
+            return try await perform(method: method, params: params,
+                                     allowSessionRetry: false)
+        }
+        try checkHTTP(response, data: data, method: method)
+        return try AIMCPJSONRPC.parseResult(
+            data: data,
+            contentType: (response as? HTTPURLResponse)?
+                .value(forHTTPHeaderField: "Content-Type"),
+            expectedID: id)
+    }
+
+    private func send(body: Data) async throws -> (Data, URLResponse) {
+        do {
+            return try await makeSession().data(for: makeRequest(body: body))
+        } catch let error as URLError {
+            throw AIMCPError(message: Self.friendlyNetworkError(error, serverName: server.name,
+                                                                 timeoutSeconds: timeoutSeconds))
+        }
+    }
+
+    static func friendlyNetworkError(_ error: URLError, serverName: String,
+                                     timeoutSeconds: Int) -> String {
+        switch error.code {
+        case .timedOut:
+            return "连接 MCP 服务器「\(serverName)」超时（\(timeoutSeconds) 秒没响应），检查地址与服务器是否在运行。"
+        case .cannotFindHost, .dnsLookupFailed:
+            return "找不到 MCP 服务器「\(serverName)」的主机名，检查地址拼写与网络。"
+        case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
+            return "连不上 MCP 服务器「\(serverName)」（\(error.localizedDescription)），检查地址、端口与服务器是否在运行。"
+        case .secureConnectionFailed, .serverCertificateUntrusted,
+             .serverCertificateHasBadDate, .serverCertificateNotYetValid:
+            return "MCP 服务器「\(serverName)」的 HTTPS 证书校验失败，自签证书当前版本不支持，换正式证书或改用 http（仅限可信局域网）。"
+        default:
+            return "请求 MCP 服务器「\(serverName)」失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func checkHTTP(_ response: URLResponse, data: Data, method: String) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        guard (200..<300).contains(http.statusCode) else {
+            let body = String(decoding: data.prefix(300), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let hint: String
+            switch http.statusCode {
+            case 401, 403: hint = "（多半是令牌不对或没权限，检查令牌）"
+            case 404: hint = "（地址路径不对，或服务器不支持 Streamable HTTP 的这个端点）"
+            case 405: hint = "（服务器不接受 POST，多半不是 Streamable HTTP 端点；旧版 SSE 长连接端点当前版本不支持）"
+            default: hint = ""
+            }
+            throw AIMCPError(message: "MCP 服务器「\(server.name)」\(method) 返回 HTTP \(http.statusCode)\(hint)\(body.isEmpty ? "" : "：\(body)")")
+        }
+    }
+
+    /// initialize + notifications/initialized。重复调用直接返回。
+    func initialize() async throws {
+        guard !initialized else { return }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let id = nextID
+        nextID += 1
+        let body = try AIMCPJSONRPC.requestData(
+            id: id, method: "initialize",
+            params: AIMCPJSONRPC.initializeParams(clientVersion: version))
+        let (data, response) = try await send(body: body)
+        try checkHTTP(response, data: data, method: "initialize")
+        if let http = response as? HTTPURLResponse,
+           let sid = http.value(forHTTPHeaderField: "Mcp-Session-Id"), !sid.isEmpty {
+            sessionID = sid
+        }
+        let result = try AIMCPJSONRPC.parseResult(
+            data: data,
+            contentType: (response as? HTTPURLResponse)?
+                .value(forHTTPHeaderField: "Content-Type"),
+            expectedID: id)
+        negotiatedProtocolVersion = result["protocolVersion"] as? String
+            ?? AIMCPJSONRPC.protocolVersion
+        // 通知服务器握手完成；202/空响应都算成功，HTTP 错误明说
+        let note = try AIMCPJSONRPC.notificationData(method: "notifications/initialized")
+        let (noteData, noteResponse) = try await send(body: note)
+        try checkHTTP(noteResponse, data: noteData, method: "notifications/initialized")
+        initialized = true
+    }
+
+    /// tools/list 全量（跟 cursor 分页，上限 20 页防服务器死循环给 cursor）。
+    func listTools() async throws -> [AIMCPTool] {
+        try await initialize()
+        var all: [AIMCPTool] = []
+        var cursor: String?
+        for _ in 0..<20 {
+            var params: [String: Any] = [:]
+            if let cursor { params["cursor"] = cursor }
+            let result = try await perform(method: "tools/list", params: params)
+            let page = AIMCPJSONRPC.parseToolsPage(result: result)
+            all += page.tools
+            guard let next = page.nextCursor else { return all }
+            cursor = next
+        }
+        throw AIMCPError(message: "MCP 服务器「\(server.name)」tools/list 分页超过 20 页，已停止（服务器可能一直返回 cursor）。")
+    }
+
+    /// tools/call，返回文本结果（isError 带 [失败] 前缀）。脱敏由调用方统一做。
+    func callTool(name: String, argumentsJSON: String) async throws -> String {
+        try await initialize()
+        let arguments = try AIMCPJSONRPC.parseArguments(argumentsJSON)
+        let result = try await perform(
+            method: "tools/call",
+            params: ["name": name, "arguments": arguments])
+        return AIMCPJSONRPC.callResultText(result: result)
+    }
+}

@@ -50,6 +50,7 @@ struct AIToolCardsView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let command = message.toolCommand, !command.isEmpty {
                 AIScriptCard(toolName: message.toolName,
+                             sourceLabel: message.toolSource,
                              command: command,
                              durationSeconds: message.toolDurationSeconds,
                              succeeded: message.toolSucceeded ?? true)
@@ -64,6 +65,8 @@ struct AIToolCardsView: View {
 /// 展开显示「脚本」区 + 复制 + 等宽代码块。默认折叠。
 struct AIScriptCard: View {
     var toolName: String?
+    /// MCP 工具来源（「MCP · 服务器名 / 工具名」），非 MCP 为 nil
+    var sourceLabel: String? = nil
     var command: String
     var durationSeconds: Double?
     var succeeded: Bool
@@ -76,7 +79,8 @@ struct AIScriptCard: View {
             } label: {
                 HStack(spacing: 8) {
                     ZStack(alignment: .bottomTrailing) {
-                        Image(systemName: "terminal.fill")
+                        Image(systemName: sourceLabel == nil
+                              ? "terminal.fill" : "puzzlepiece.extension.fill")
                             .font(.body)
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
@@ -89,7 +93,8 @@ struct AIScriptCard: View {
                             .background(Circle().fill(Color(.systemBackground)))
                             .offset(x: 4, y: 4)
                     }
-                    Text(AIToolCardLogic.scriptTitle(toolName: toolName))
+                    Text(sourceLabel ?? AIToolCardLogic.scriptTitle(toolName: toolName))
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
                     let duration = AIToolCardLogic.durationText(durationSeconds)
@@ -110,7 +115,8 @@ struct AIScriptCard: View {
 
             if expanded {
                 HStack {
-                    Text(toolName == "browser_open" ? "网址" : "脚本")
+                    Text(sourceLabel != nil ? "参数"
+                         : (toolName == "browser_open" ? "网址" : "脚本"))
                         .font(.caption.bold())
                         .foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()

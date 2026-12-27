@@ -206,6 +206,8 @@ struct AppSettingsView: View {
                         settingsLink(L10n.t("settings.skills", language), icon: "wand.and.stars") { AISkillsView() }
                         GlassDivider()
                         settingsLink(L10n.t("settings.memory", language), icon: "brain") { AIMemoryLibraryView() }
+                        GlassDivider()
+                        settingsLink(L10n.t("settings.mcp", language), icon: "puzzlepiece.extension") { AIMCPServersView() }
                     }
                     Text(versionText)
                         .font(.caption)

@@ -27,6 +27,10 @@ final class AIChatEngine: ObservableObject {
         let serverName: String
         /// 破坏性命令标红原因；非空时确认弹窗红色警告 + 二次确认
         var destructiveWarnings: [String] = []
+        /// MCP 工具确认：标题/说明/复制按钮文案与服务器命令不同，command 存参数全文
+        var isMCP: Bool = false
+        var heading: String? = nil
+        var detail: String? = nil
     }
 
     private var confirmContinuation: CheckedContinuation<Bool, Never>?
@@ -40,6 +44,8 @@ final class AIChatEngine: ObservableObject {
     private var executedToolCountThisTurn = 0
     /// 本轮对话已确认过普通命令（每轮确认一次策略用；发新消息重置）
     private var confirmedThisTurn = false
+    /// 本轮已确认过 MCP 工具（与服务器命令分开记：确认过命令不等于确认过 MCP）
+    private var mcpConfirmedThisTurn = false
     /// 递增令牌：用户停止/新发消息后，旧的延迟自动重试作废
     private var retryGeneration = 0
 
@@ -149,6 +155,7 @@ final class AIChatEngine: ObservableObject {
     private func knownSecrets(ai: AIStore, server: ServerProfile?) -> [String] {
         var secrets = ai.providers.map { ai.apiKey(for: $0) }
         secrets.append(ai.socks5Password)
+        secrets += ai.mcpServers.map { ai.mcpToken(for: $0) }
         if let server, let password = KeychainStore.password(for: server.id) {
             secrets.append(password)
         }
@@ -159,6 +166,7 @@ final class AIChatEngine: ObservableObject {
         guard !isStreaming, let context = lastContext, let ai = context.ai else { return }
         // 重试是新的一轮确认：普通命令重新确认，不沿用上一轮的「已确认」
         confirmedThisTurn = false
+        mcpConfirmedThisTurn = false
         canRetry = false
         errorMessage = nil
         runTurn(ai: ai, server: context.server, extraSystem: context.extraSystem)
@@ -173,6 +181,18 @@ final class AIChatEngine: ObservableObject {
     private func askConfirm(tool: String, command: String, server: ServerProfile) async -> Bool {
         pendingCommand = PendingCommand(toolName: tool, command: command, serverName: server.displayName,
                                         destructiveWarnings: AIDestructiveGuard.warnings(for: command))
+        return await withCheckedContinuation { confirmContinuation = $0 }
+    }
+
+    /// MCP 工具确认：弹窗显示服务器 + 工具 + 参数全文（同普通命令确认档位）。
+    private func askConfirmMCP(resolved: AIMCPResolvedTool, argumentsJSON: String) async -> Bool {
+        pendingCommand = PendingCommand(
+            toolName: resolved.exposedName,
+            command: AIMCPJSONRPC.prettyArguments(argumentsJSON),
+            serverName: resolved.server.name,
+            isMCP: true,
+            heading: "调用 MCP 工具？",
+            detail: "服务器：「\(resolved.server.name)」 · 工具：\(resolved.tool.name) · 确认前看清完整参数，拒绝不会调用。")
         return await withCheckedContinuation { confirmContinuation = $0 }
     }
 
@@ -193,6 +213,7 @@ final class AIChatEngine: ObservableObject {
         pendingAutoRetry = false
         executedToolCountThisTurn = 0
         confirmedThisTurn = false
+        mcpConfirmedThisTurn = false
         lastUsageMissing = false
         runTurn(ai: ai, server: server, extraSystem: extraSystem)
     }
@@ -230,7 +251,25 @@ final class AIChatEngine: ObservableObject {
             }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
-            let system = buildSystemPrompt(ai: ai, server: server, extra: extraSystem)
+            // Plan 模式不拉、不发送 MCP 工具；拉不到的服务器明说并跳过
+            var mcpResolved: [AIMCPResolvedTool] = []
+            if !planMode, !ai.enabledMCPServers.isEmpty {
+                let fetched = await ai.fetchMCPTools()
+                mcpResolved = fetched.resolved
+                if !fetched.failures.isEmpty {
+                    conversation.messages.append(AIMessage(
+                        role: .assistant,
+                        content: "⚠️ MCP 工具没拉全，本轮先不用这些服务器的工具：\n"
+                            + fetched.failures.joined(separator: "\n"),
+                        isLocalOnly: true))
+                    ai.upsertConversation(conversation)
+                }
+            }
+            if Task.isCancelled { return }
+            let mcpForTurn = AIMCPLogic.toolsForTurn(planMode: planMode, resolved: mcpResolved)
+            let system = buildSystemPrompt(
+                ai: ai, server: server, extra: extraSystem,
+                mcpServerNames: Array(Set(mcpForTurn.map(\.server.name))).sorted())
             var rounds = 0
             while rounds < ai.settings.maxToolRounds {
                 rounds += 1
@@ -285,7 +324,8 @@ final class AIChatEngine: ObservableObject {
                                                              toolsEnabled: toolsEnabled,
                                                              browserEnabled: ai.settings.browserSkillEnabled && !planMode,
                                                              memoryEnabled: conversation.memoryEnabled && !planMode,
-                                                             skillCreatorEnabled: !planMode && ai.enabledSkills.contains { $0.name == AISkill.skillCreator.name }) {
+                                                             skillCreatorEnabled: !planMode && ai.enabledSkills.contains { $0.name == AISkill.skillCreator.name },
+                                                             mcpTools: mcpForTurn) {
                         switch event {
                         case .textDelta(let delta):
                             assistantText += delta
@@ -373,22 +413,27 @@ final class AIChatEngine: ObservableObject {
                 guard !toolCalls.isEmpty, !planMode,
                       server != nil || ai.settings.browserSkillEnabled
                         || conversation.memoryEnabled
+                        || !mcpForTurn.isEmpty
                         || ai.enabledSkills.contains(where: { $0.name == AISkill.skillCreator.name })
                 else { return }
                 for call in toolCalls {
                     let started = Date()
-                    let result = await runTool(call, ai: ai, server: server)
+                    let result = await runTool(call, ai: ai, server: server, mcpTools: mcpForTurn)
                     executedToolCountThisTurn += 1
-                    let command = call.name == "browser_open" ? call.url
-                        : (call.name == "save_memory" ? call.argument("content")
-                           : (call.name == "create_skill"
-                              ? "\(call.argument("name"))：\(call.argument("description"))"
-                              : call.command))
+                    let mcpResolvedTool = mcpForTurn.first { $0.exposedName == call.name }
+                    let command = mcpResolvedTool != nil
+                        ? AIMCPJSONRPC.prettyArguments(call.argumentsJSON)
+                        : (call.name == "browser_open" ? call.url
+                           : (call.name == "save_memory" ? call.argument("content")
+                              : (call.name == "create_skill"
+                                 ? "\(call.argument("name"))：\(call.argument("description"))"
+                                 : call.command)))
                     conversation.messages.append(AIMessage(
                         role: .tool, content: result, toolName: call.name,
                         toolCommand: command.isEmpty ? nil : AISecretRedactor.redacted(command, knownSecrets: knownSecrets(ai: ai, server: server)),
                         toolDurationSeconds: Date().timeIntervalSince(started),
-                        toolSucceeded: !AIToolCardLogic.isFailureResult(result)))
+                        toolSucceeded: !AIToolCardLogic.isFailureResult(result),
+                        toolSource: mcpResolvedTool?.sourceLabel))
                     ai.upsertConversation(conversation)
                 }
                 if rounds >= ai.settings.maxToolRounds {
@@ -402,7 +447,8 @@ final class AIChatEngine: ObservableObject {
         }
     }
 
-    private func buildSystemPrompt(ai: AIStore, server: ServerProfile?, extra: String?) -> String {
+    private func buildSystemPrompt(ai: AIStore, server: ServerProfile?, extra: String?,
+                                   mcpServerNames: [String] = []) -> String {
         AISystemPromptBuilder.build(
             userPrompt: ai.settings.systemPrompt,
             replyLanguage: ai.settings.replyLanguage,
@@ -412,12 +458,14 @@ final class AIChatEngine: ObservableObject {
             skills: ai.enabledSkills,
             memories: ai.memories,
             memoryEnabled: conversation.memoryEnabled,
+            mcpServerNames: mcpServerNames,
             extra: extra)
     }
 
     /// 工具结果回喂模型前统一脱敏；存进历史/UI 展示的也是脱敏版。
-    private func runTool(_ call: AIToolCall, ai: AIStore, server: ServerProfile?) async -> String {
-        let raw = await runToolRaw(call, ai: ai, server: server)
+    private func runTool(_ call: AIToolCall, ai: AIStore, server: ServerProfile?,
+                         mcpTools: [AIMCPResolvedTool] = []) async -> String {
+        let raw = await runToolRaw(call, ai: ai, server: server, mcpTools: mcpTools)
         let secrets = knownSecrets(ai: ai, server: server)
         let result = AISecretRedactor.redact(raw, knownSecrets: secrets)
         // 先脱敏后截断并标注，免得凭据被切一半漏残片、也免得模型以为输出就这么多
@@ -428,14 +476,19 @@ final class AIChatEngine: ObservableObject {
         return text
     }
 
-    private func runToolRaw(_ call: AIToolCall, ai: AIStore, server: ServerProfile?) async -> String {
-        // Plan 模式硬边界：即使模型硬发工具调用也直接拒绝，绝不执行
+    private func runToolRaw(_ call: AIToolCall, ai: AIStore, server: ServerProfile?,
+                            mcpTools: [AIMCPResolvedTool] = []) async -> String {
+        // Plan 模式硬边界：即使模型硬发工具调用也直接拒绝，绝不执行（MCP 同样）
         guard !planMode else { return AIPlanGuard.blockedMessage }
+        // MCP 工具：按暴露名映射回服务器+原始工具；不在本轮清单里的 mcp_ 名不执行
+        if let resolved = mcpTools.first(where: { $0.exposedName == call.name }) {
+            return await runMCPTool(call, resolved: resolved, ai: ai)
+        }
         // 未知工具名直接拒绝（模型编的工具不许落到服务器命令分支）
         let knownTools: Set<String> = ["inspect_server", "execute_script",
                                        "browser_open", "save_memory", "create_skill"]
         guard knownTools.contains(call.name) else {
-            return "未知工具「\(call.name)」，已拒绝。可用工具：inspect_server / execute_script / browser_open / save_memory / create_skill（按启用情况）。"
+            return "未知工具「\(call.name)」，已拒绝。可用工具：inspect_server / execute_script / browser_open / save_memory / create_skill / mcp_ 开头的 MCP 工具（按启用情况）。"
         }
         if call.name == "create_skill" {
             guard ai.enabledSkills.contains(where: { $0.name == AISkill.skillCreator.name }) else {
@@ -484,6 +537,38 @@ final class AIChatEngine: ObservableObject {
         }
         return await executeSSH(command: command, server: server, password: password,
                                 timeout: ai.settings.commandTimeoutSeconds)
+    }
+
+    /// MCP 工具执行：确认档位同普通命令（只读/破坏性概念不适用于 MCP，
+    /// 一律按普通命令档确认）；服务器中途被停用/删除则拒绝。
+    /// 输出回模型前由 runTool 统一经 AISecretRedactor 脱敏（含本机 MCP 令牌精确打码）。
+    private func runMCPTool(_ call: AIToolCall, resolved: AIMCPResolvedTool,
+                            ai: AIStore) async -> String {
+        guard let current = ai.mcpServers.first(where: { $0.id == resolved.server.id }),
+              current.isEnabled else {
+            return "MCP 服务器已停用或已删除，没有调用「\(resolved.server.name)」的 \(resolved.tool.name)。"
+        }
+        let decision = AIConfirmPolicy.decide(
+            mode: ai.settings.confirmMode,
+            isReadOnly: false,
+            isDestructive: false,
+            alreadyConfirmedThisTurn: mcpConfirmedThisTurn)
+        if decision != .execute {
+            let approved = await askConfirmMCP(resolved: resolved,
+                                               argumentsJSON: call.argumentsJSON)
+            guard approved else {
+                return "用户拒绝调用 MCP 工具：\(resolved.sourceLabel)"
+            }
+            if decision == .confirm { mcpConfirmedThisTurn = true }
+        }
+        let client = AIMCPClient(server: current, token: ai.mcpToken(for: current),
+                                 timeoutSeconds: ai.settings.commandTimeoutSeconds)
+        do {
+            return try await client.callTool(name: resolved.tool.name,
+                                             argumentsJSON: call.argumentsJSON)
+        } catch {
+            return "[失败] MCP 工具调用失败（\(resolved.sourceLabel)）：\(error.localizedDescription)"
+        }
     }
 
     private func executeSSH(command: String, server: ServerProfile, password: String, timeout: Int) async -> String {
@@ -1485,12 +1570,14 @@ struct AIConfirmSheetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(isDestructive ? "破坏性命令，确认在 \(pending.serverName) 上执行？"
-                                : "在 \(pending.serverName) 上执行命令？",
-                  systemImage: isDestructive ? "exclamationmark.triangle.fill" : "terminal")
+            Label(pending.heading ?? (isDestructive
+                                ? "破坏性命令，确认在 \(pending.serverName) 上执行？"
+                                : "在 \(pending.serverName) 上执行命令？"),
+                  systemImage: isDestructive ? "exclamationmark.triangle.fill"
+                                : (pending.isMCP ? "puzzlepiece.extension" : "terminal"))
                 .font(.headline)
                 .foregroundStyle(isDestructive ? GlassTheme.statusRed : Color.primary)
-            Text("工具：\(pending.toolName) · 确认前看清完整命令，拒绝不会执行。")
+            Text(pending.detail ?? "工具：\(pending.toolName) · 确认前看清完整命令，拒绝不会执行。")
                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
             if isDestructive {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1522,7 +1609,7 @@ struct AIConfirmSheetView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(isDestructive ? GlassTheme.statusRed.opacity(0.7) : Color.clear, lineWidth: 1.5))
             HStack(spacing: 8) {
-                AICopyButton(text: pending.command, label: "复制命令")
+                AICopyButton(text: pending.command, label: pending.isMCP ? "复制参数" : "复制命令")
                 Spacer()
             }
             HStack(spacing: 12) {
@@ -1545,7 +1632,8 @@ struct AIConfirmSheetView: View {
                     Button(role: isDestructive ? .destructive : nil) {
                         onResolve(true)
                     } label: {
-                        Text(isDestructive ? "再次确认，执行破坏性命令" : "执行")
+                        Text(isDestructive ? "再次确认，执行破坏性命令"
+                                           : (pending.isMCP ? "调用" : "执行"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(

@@ -11,6 +11,7 @@ final class AIStore: ObservableObject {
     @Published var sentMessages: [AISentMessage] = []
     @Published var openChatIDs: [UUID] = []   // Open Chats：后台打开的会话
     @Published var memories: [AIMemoryEntry] = []   // 长期记忆库（/memory）
+    @Published var mcpServers: [AIMCPServerConfig] = []   // MCP 服务器（令牌只进 Keychain）
 
     private let defaults = UserDefaults.standard
 
@@ -177,6 +178,96 @@ final class AIStore: ObservableObject {
 
     func saveSettings() { save() }
 
+    // MARK: - MCP 服务器
+
+    var enabledMCPServers: [AIMCPServerConfig] { mcpServers.filter(\.isEnabled) }
+
+    func mcpToken(for server: AIMCPServerConfig) -> String {
+        KeychainStore.mcpToken(for: server.id) ?? ""
+    }
+    func setMCPToken(_ token: String, for server: AIMCPServerConfig) {
+        KeychainStore.saveMCPToken(token, for: server.id)
+    }
+
+    /// 保存 MCP 服务器：名称重名/地址不合法拒绝落库，返回错误文案（nil=已保存）。
+    @discardableResult
+    func upsertMCPServer(_ server: AIMCPServerConfig) -> String? {
+        var cleaned = server
+        cleaned.name = server.name.trimmingCharacters(in: .whitespaces)
+        cleaned.url = server.url.trimmingCharacters(in: .whitespaces)
+        if let error = AIMCPValidation.error(name: cleaned.name, url: cleaned.url,
+                                             existing: mcpServers, excludingID: cleaned.id) {
+            return error
+        }
+        if let i = mcpServers.firstIndex(where: { $0.id == cleaned.id }) {
+            mcpServers[i] = cleaned
+        } else {
+            mcpServers.append(cleaned)
+        }
+        save()
+        return nil
+    }
+
+    func deleteMCPServer(_ server: AIMCPServerConfig) {
+        mcpServers.removeAll { $0.id == server.id }
+        KeychainStore.deleteMCPToken(for: server.id)
+        save()
+    }
+
+    func setMCPServerEnabled(_ server: AIMCPServerConfig, enabled: Bool) {
+        guard let i = mcpServers.firstIndex(where: { $0.id == server.id }) else { return }
+        mcpServers[i].isEnabled = enabled
+        save()
+    }
+
+    /// 测试连接：真 initialize + tools/list，返回工具列表；失败抛明说原因的错误。
+    /// 用传入的配置与令牌（编辑页未保存的值也能测），不落库。
+    func testMCPServer(_ server: AIMCPServerConfig, token: String) async throws -> [AIMCPTool] {
+        let client = AIMCPClient(server: server, token: token, timeoutSeconds: 20)
+        do {
+            return try await client.listTools()
+        } catch {
+            throw AIMCPError(message: AISecretRedactor.redacted(
+                error.localizedDescription, knownSecrets: [token]))
+        }
+    }
+
+    /// 一轮对话开始前拉全部启用 MCP 服务器的工具（并行，单台超时 20 秒）。
+    /// 拉不到的服务器明说失败原因并跳过，不静默装作没有工具。
+    func fetchMCPTools() async -> (resolved: [AIMCPResolvedTool], failures: [String]) {
+        let servers = enabledMCPServers
+        guard !servers.isEmpty else { return ([], []) }
+        let results = await withTaskGroup(
+            of: (Int, [AIMCPTool]?, String?).self
+        ) { group in
+            for (index, server) in servers.enumerated() {
+                let token = mcpToken(for: server)
+                group.addTask {
+                    let client = AIMCPClient(server: server, token: token, timeoutSeconds: 20)
+                    do {
+                        return (index, try await client.listTools(), nil)
+                    } catch {
+                        let reason = AISecretRedactor.redacted(
+                            error.localizedDescription, knownSecrets: [token])
+                        return (index, nil, "「\(server.name)」：\(reason)")
+                    }
+                }
+            }
+            var collected: [(Int, [AIMCPTool]?, String?)] = []
+            for await item in group { collected.append(item) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        var entries: [(server: AIMCPServerConfig, tool: AIMCPTool)] = []
+        var failures: [String] = []
+        for (index, tools, failure) in results {
+            if let tools {
+                entries += tools.map { (server: servers[index], tool: $0) }
+            }
+            if let failure { failures.append(failure) }
+        }
+        return (AIMCPToolNaming.resolve(entries), failures)
+    }
+
     // MARK: - 长期记忆库
 
     /// AI 通过 save_memory 写入：先脱敏再存，凭据不进记忆库；去重、上限 200 条。
@@ -242,6 +333,10 @@ final class AIStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([AIMemoryEntry].self, from: data) {
             memories = decoded
         }
+        if let data = defaults.data(forKey: "ai.mcpServers.v1"),
+           let decoded = try? JSONDecoder().decode([AIMCPServerConfig].self, from: data) {
+            mcpServers = decoded
+        }
         if let data = defaults.data(forKey: "ai.openChatIDs.v1"),
            let decoded = try? JSONDecoder().decode([UUID].self, from: data) {
             openChatIDs = decoded
@@ -267,6 +362,9 @@ final class AIStore: ObservableObject {
         }
         if let data = try? JSONEncoder().encode(memories) {
             defaults.set(data, forKey: "ai.memories.v1")
+        }
+        if let data = try? JSONEncoder().encode(mcpServers) {
+            defaults.set(data, forKey: "ai.mcpServers.v1")
         }
         if let data = try? JSONEncoder().encode(openChatIDs) {
             defaults.set(data, forKey: "ai.openChatIDs.v1")

@@ -153,7 +153,7 @@ struct AIClient {
     // MARK: - 流式聊天
 
     /// history 为完整消息（含 tool 结果）；toolsEnabled 时带上服务器工具定义。
-    func streamChat(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool = false, memoryEnabled: Bool = false, skillCreatorEnabled: Bool = false)
+    func streamChat(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool = false, memoryEnabled: Bool = false, skillCreatorEnabled: Bool = false, mcpTools: [AIMCPResolvedTool] = [])
         -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -165,15 +165,15 @@ struct AIClient {
                     switch provider.protocolKind {
                     case .anthropicMessages:
                         try await streamAnthropic(system: system, history: history,
-                                                  toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                                  toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled, mcpTools: mcpTools,
                                                   into: continuation)
                     case .openAIResponses:
                         try await streamResponses(system: system, history: history,
-                                                  toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                                  toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled, mcpTools: mcpTools,
                                                   into: continuation)
                     case .openAIChat:
                         try await streamOpenAI(system: system, history: history,
-                                               toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                               toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled, mcpTools: mcpTools,
                                                into: continuation)
                     }
                     continuation.yield(.finished)
@@ -188,7 +188,8 @@ struct AIClient {
 
     // 工具定义只在一处拼（每种协议一个 builder），同名工具绝不重复 append。
     static func openAITools(toolsEnabled: Bool, browserEnabled: Bool,
-                            memoryEnabled: Bool, skillCreatorEnabled: Bool) -> [[String: Any]] {
+                            memoryEnabled: Bool, skillCreatorEnabled: Bool,
+                            mcpTools: [AIMCPResolvedTool] = []) -> [[String: Any]] {
         var tools: [[String: Any]] = []
         if toolsEnabled {
             tools.append(["type": "function", "function": [
@@ -236,11 +237,13 @@ struct AIClient {
                                "required": ["name", "description", "instructions"]],
             ]])
         }
+        tools += AIMCPToolDefinitions.openAI(mcpTools)
         return tools
     }
 
     static func anthropicTools(toolsEnabled: Bool, browserEnabled: Bool,
-                               memoryEnabled: Bool, skillCreatorEnabled: Bool) -> [[String: Any]] {
+                               memoryEnabled: Bool, skillCreatorEnabled: Bool,
+                               mcpTools: [AIMCPResolvedTool] = []) -> [[String: Any]] {
         var tools: [[String: Any]] = []
         if toolsEnabled {
             tools.append(["name": "inspect_server",
@@ -277,11 +280,13 @@ struct AIClient {
                                                           "instructions": ["type": "string"]],
                                            "required": ["name", "description", "instructions"]]])
         }
+        tools += AIMCPToolDefinitions.anthropic(mcpTools)
         return tools
     }
 
     static func responsesTools(toolsEnabled: Bool, browserEnabled: Bool,
-                               memoryEnabled: Bool, skillCreatorEnabled: Bool) -> [[String: Any]] {
+                               memoryEnabled: Bool, skillCreatorEnabled: Bool,
+                               mcpTools: [AIMCPResolvedTool] = []) -> [[String: Any]] {
         var tools: [[String: Any]] = []
         if toolsEnabled {
             tools.append(["type": "function", "name": "inspect_server",
@@ -318,26 +323,31 @@ struct AIClient {
                                                         "instructions": ["type": "string"]],
                                          "required": ["name", "description", "instructions"]]])
         }
+        tools += AIMCPToolDefinitions.responses(mcpTools)
         return tools
     }
 
     /// 当前组合下会发给模型的工具名（单测查重复用）。
     static func toolNames(protocolKind: AIProtocolKind, toolsEnabled: Bool,
                           browserEnabled: Bool, memoryEnabled: Bool,
-                          skillCreatorEnabled: Bool) -> [String] {
+                          skillCreatorEnabled: Bool,
+                          mcpTools: [AIMCPResolvedTool] = []) -> [String] {
         let tools: [[String: Any]]
         switch protocolKind {
         case .openAIChat:
             tools = openAITools(toolsEnabled: toolsEnabled, browserEnabled: browserEnabled,
-                                memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled)
+                                memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                mcpTools: mcpTools)
             return tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
         case .anthropicMessages:
             tools = anthropicTools(toolsEnabled: toolsEnabled, browserEnabled: browserEnabled,
-                                   memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled)
+                                   memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                mcpTools: mcpTools)
             return tools.compactMap { $0["name"] as? String }
         case .openAIResponses:
             tools = responsesTools(toolsEnabled: toolsEnabled, browserEnabled: browserEnabled,
-                                   memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled)
+                                   memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                mcpTools: mcpTools)
             return tools.compactMap { $0["name"] as? String }
         }
     }
@@ -366,7 +376,7 @@ struct AIClient {
         return parts
     }
 
-    private func streamOpenAI(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool,
+    private func streamOpenAI(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool, mcpTools: [AIMCPResolvedTool],
                               into continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation) async throws {
         guard let url = provider.endpoint("chat/completions") else {
             throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
@@ -392,7 +402,8 @@ struct AIClient {
             body["reasoning_effort"] = effort
         }
         let tools = Self.openAITools(toolsEnabled: toolsEnabled, browserEnabled: browserEnabled,
-                                     memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled)
+                                     memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                mcpTools: mcpTools)
         if !tools.isEmpty { body["tools"] = tools }
 
         var req = makeRequest(url: url)
@@ -462,7 +473,7 @@ struct AIClient {
         return u
     }
 
-    private func streamAnthropic(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool,
+    private func streamAnthropic(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool, mcpTools: [AIMCPResolvedTool],
                                  into continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation) async throws {
         guard let url = provider.endpoint("messages") else {
             throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
@@ -506,7 +517,8 @@ struct AIClient {
             body["temperature"] = settings.temperature
         }
         let tools = Self.anthropicTools(toolsEnabled: toolsEnabled, browserEnabled: browserEnabled,
-                                        memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled)
+                                        memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                mcpTools: mcpTools)
         if !tools.isEmpty { body["tools"] = tools }
 
         var req = makeRequest(url: url)
@@ -579,7 +591,7 @@ struct AIClient {
 
     // MARK: - OpenAI Responses 协议（真流式）
 
-    private func streamResponses(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool,
+    private func streamResponses(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool, mcpTools: [AIMCPResolvedTool],
                                  into continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation) async throws {
         guard let url = provider.endpoint("responses") else {
             throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
@@ -619,7 +631,8 @@ struct AIClient {
             body["reasoning"] = ["effort": effort]
         }
         let tools = Self.responsesTools(toolsEnabled: toolsEnabled, browserEnabled: browserEnabled,
-                                        memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled)
+                                        memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled,
+                                mcpTools: mcpTools)
         if !tools.isEmpty { body["tools"] = tools }
 
         var req = makeRequest(url: url)
