@@ -640,10 +640,18 @@ private struct BlowfishState {
         guard let data = Data(base64Encoded: constantsBase64), data.count == 1042 * 4 else {
             return [UInt32](repeating: 0, count: 1042)
         }
-        return stride(from: 0, to: data.count, by: 4).map { index in
-            (UInt32(data[index]) << 24) | (UInt32(data[index + 1]) << 16)
-                | (UInt32(data[index + 2]) << 8) | UInt32(data[index + 3])
+        var words: [UInt32] = []
+        words.reserveCapacity(1042)
+        var index = 0
+        while index < data.count {
+            let b0: UInt32 = UInt32(data[index]) << 24
+            let b1: UInt32 = UInt32(data[index + 1]) << 16
+            let b2: UInt32 = UInt32(data[index + 2]) << 8
+            let b3: UInt32 = UInt32(data[index + 3])
+            words.append(b0 | b1 | b2 | b3)
+            index += 4
         }
+        return words
     }()
 
     private func f(_ x: UInt32) -> UInt32 {

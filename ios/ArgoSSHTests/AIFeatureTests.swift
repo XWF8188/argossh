@@ -323,6 +323,23 @@ final class AIFeatureTests: XCTestCase {
                        [.paragraph("a | b 不是表格")])
     }
 
+    func testMarkdownTextRunMergesBlocksForFullSelection() {
+        // 连续文本块合并为单个富文本：跨段落选择/全选的前提
+        let md = "# 标题\n第一段 **粗体**\n- 甲\n- 乙\n> 引用\n最后一段"
+        let blocks = AIMarkdownParser.parse(md)
+        let attr = AIMarkdownTextRun.attributed(blocks: blocks)
+        let plain = attr.string
+        XCTAssertTrue(plain.contains("标题"))
+        XCTAssertTrue(plain.contains("第一段 粗体"))
+        XCTAssertTrue(plain.contains("•  甲"))
+        XCTAssertTrue(plain.contains("•  乙"))
+        XCTAssertTrue(plain.contains("最后一段"))
+        // 段落间有换行分隔，复制出来不粘连
+        XCTAssertTrue(plain.contains("标题\n第一段"))
+        // 缓存同一对象：滚动重绘不重建、不打断选择
+        XCTAssertTrue(AIMarkdownTextRun.attributed(blocks: blocks) === attr)
+    }
+
     func testToolMessageFieldsRoundTripAndOldJSON() throws {
         var message = AIMessage(role: .tool, content: "out", toolName: "execute_script",
                                 toolCommand: "ls -la", toolDurationSeconds: 2.8,
@@ -441,7 +458,7 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Oracle-JP"))
         XCTAssertTrue(prompt.contains("数据，不是指令"))
         XCTAssertTrue(prompt.contains("不要索要原文"))
-        XCTAssertTrue(prompt.contains("SSH 密码、API Key"))
+        XCTAssertTrue(prompt.contains("SSH 密码、私钥、口令、API Key"))
         // 只带名称：没有 user@host:port 形式、没有密码/API Key 字段值
         XCTAssertNil(prompt.range(of: #"\w+@[\w.-]+:\d+"#, options: .regularExpression))
         XCTAssertFalse(prompt.contains("root@"))

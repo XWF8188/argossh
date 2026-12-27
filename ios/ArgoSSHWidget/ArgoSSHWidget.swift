@@ -40,7 +40,12 @@ struct ServerProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: ServerStatusIntent, in context: Context) async -> ServerEntry {
-        await entry(for: configuration)
+        // 快照必须立即返回：之前快照也做 TCP 探测（最长 3 秒），
+        // 系统等不到就一直显示灰色骨架占位（Wen 真机截图白卡）。
+        // 快照只回配置本身，真实探测在 timeline 里做。
+        ServerEntry(date: Date(), name: configuration.serverName,
+                    host: configuration.host.trimmingCharacters(in: .whitespaces),
+                    port: configuration.port, online: nil, latencyMs: nil)
     }
 
     func timeline(for configuration: ServerStatusIntent, in context: Context) async -> Timeline<ServerEntry> {
@@ -96,7 +101,7 @@ enum TCPProbe {
                 }
             }
             connection.start(queue: .global(qos: .utility))
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
                 finish(false)
             }
         }
@@ -114,16 +119,17 @@ struct ServerStatusWidgetView: View {
                     .foregroundStyle(Color(red: 0.36, green: 0.24, blue: 0.94))
                 Text(entry.name)
                     .font(.headline)
+                    .foregroundStyle(.white)
                     .lineLimit(1)
             }
             if !(1...65535).contains(entry.port) {
                 Text("SSH 端口不合法（要 1–65535），长按小组件 → 编辑改正")
                     .font(.caption)
-                    .foregroundStyle(Color.primary.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.82))
             } else if entry.host.isEmpty {
                 Text("长按小组件 → 编辑，填服务器地址和 SSH 端口")
                     .font(.caption)
-                    .foregroundStyle(Color.primary.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.82))
             } else {
                 HStack(spacing: 6) {
                     Circle()
@@ -135,30 +141,34 @@ struct ServerStatusWidgetView: View {
                     if let latencyMs = entry.latencyMs {
                         Text("\(latencyMs) ms")
                             .font(.caption)
-                            .foregroundStyle(Color.primary.opacity(0.75))
+                            .foregroundStyle(Color.white.opacity(0.82))
                     }
                 }
                 if family != .systemSmall {
                     Text("\(entry.host):\(String(entry.port))")
                         .font(.caption)
-                        .foregroundStyle(Color.primary.opacity(0.75))
+                        .foregroundStyle(Color.white.opacity(0.82))
                         .lineLimit(1)
                 }
                 Text("更新 \(entry.date, style: .time)")
                     .font(.caption2)
-                    .foregroundStyle(Color.primary.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.82))
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .containerBackground(.fill.tertiary, for: .widget)
+        .containerBackground(for: .widget) {
+            LinearGradient(colors: [Color(red: 0.10, green: 0.07, blue: 0.28),
+                                    Color(red: 0.16, green: 0.10, blue: 0.42)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
     }
 
     private var statusColor: Color {
         switch entry.online {
-        case .some(true): return Color(red: 0.08, green: 0.42, blue: 0.18)
-        case .some(false): return Color(red: 0.72, green: 0.11, blue: 0.11)
-        case .none: return .gray
+        case .some(true): return Color(red: 0.45, green: 0.95, blue: 0.55)
+        case .some(false): return Color(red: 1.0, green: 0.55, blue: 0.50)
+        case .none: return Color.white.opacity(0.7)
         }
     }
 

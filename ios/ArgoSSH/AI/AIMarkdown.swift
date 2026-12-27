@@ -239,49 +239,135 @@ struct AICopyButton: View {
 }
 
 // MARK: - Markdown 渲染（最终回复）
+//
+// 连续文本块（标题/段落/列表/引用）合并成单个 UITextView 富文本：
+// 每块一个视图时选择被锁在单段内，只能小段复制（Wen 真机反馈）。
+// 合并后可跨段落拖选，长按菜单「全选」选整段文本；代码块/表格
+// 仍是独立卡片（自带复制/全屏），选择不跨卡片，整篇复制按钮保留。
+
+enum AIMarkdownTextRun {
+    private static let cache = NSCache<NSString, NSAttributedString>()
+
+    static func attributed(blocks: [AIMarkdownBlock]) -> NSAttributedString {
+        let key = "\(AIFont.body().pointSize)|\(blocks)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let result = build(blocks)
+        cache.setObject(result, forKey: key)
+        return result
+    }
+
+    private static func build(_ blocks: [AIMarkdownBlock]) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        var first = true
+        func appendParagraph(_ content: NSAttributedString,
+                             spacingAfter: CGFloat,
+                             spacingBefore: CGFloat = 0,
+                             headIndent: CGFloat = 0) {
+            if !first { result.append(NSAttributedString(string: "\n")) }
+            first = false
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacing = spacingAfter
+            style.paragraphSpacingBefore = spacingBefore
+            style.headIndent = headIndent
+            style.lineSpacing = 2
+            let piece = NSMutableAttributedString(attributedString: content)
+            piece.addAttribute(.paragraphStyle, value: style,
+                               range: NSRange(location: 0, length: piece.length))
+            result.append(piece)
+        }
+        for (blockIndex, block) in blocks.enumerated() {
+            let isLastBlock = blockIndex == blocks.count - 1
+            switch block {
+            case .heading(let level, let text):
+                appendParagraph(
+                    AIInlineMarkdown.nsAttributed(
+                        text,
+                        baseFont: level <= 1 ? AIFont.title3Bold()
+                            : (level == 2 ? AIFont.headline() : AIFont.subheadlineBold()),
+                        baseColor: .label),
+                    spacingAfter: isLastBlock ? 0 : 8, spacingBefore: first ? 0 : 6)
+            case .paragraph(let text):
+                appendParagraph(
+                    AIInlineMarkdown.nsAttributed(text, baseFont: AIFont.body(),
+                                                  baseColor: .label),
+                    spacingAfter: isLastBlock ? 0 : 10)
+            case .list(let items, let ordered):
+                for (index, item) in items.enumerated() {
+                    let line = NSMutableAttributedString(
+                        string: ordered ? "\(index + 1).  " : "•  ",
+                        attributes: [.font: UIFont.boldSystemFont(
+                                        ofSize: AIFont.body().pointSize),
+                                     .foregroundColor: GlassTheme.accentUIColor])
+                    line.append(AIInlineMarkdown.nsAttributed(
+                        item, baseFont: AIFont.body(), baseColor: .label))
+                    appendParagraph(line,
+                                    spacingAfter: index == items.count - 1 ? (isLastBlock ? 0 : 10) : 5,
+                                    headIndent: 18)
+                }
+            case .quote(let text):
+                let line = NSMutableAttributedString(
+                    string: "▎ ",
+                    attributes: [.font: AIFont.body(),
+                                 .foregroundColor: GlassTheme.accentUIColor])
+                line.append(AIInlineMarkdown.nsAttributed(
+                    text, baseFont: AIFont.footnoteItalic(),
+                    baseColor: UIColor(GlassTheme.readableSecondary)))
+                appendParagraph(line, spacingAfter: isLastBlock ? 0 : 10, headIndent: 14)
+            case .code, .table, .rule:
+                break   // 非文本块不进合并视图，调用方已分段
+            }
+        }
+        return result
+    }
+}
 
 struct AIMarkdownView: View, Equatable {
     var text: String
 
+    private enum Segment {
+        case textRun([AIMarkdownBlock])
+        case code(language: String, code: String)
+        case table(headers: [String], rows: [[String]])
+        case rule
+    }
+
+    private var segments: [Segment] {
+        var result: [Segment] = []
+        var run: [AIMarkdownBlock] = []
+        func flush() {
+            if !run.isEmpty { result.append(.textRun(run)); run = [] }
+        }
+        for block in AIMarkdownParser.parse(text) {
+            switch block {
+            case .heading, .paragraph, .list, .quote:
+                run.append(block)
+            case .code(let language, let code):
+                flush(); result.append(.code(language: language, code: code))
+            case .table(let headers, let rows):
+                flush(); result.append(.table(headers: headers, rows: rows))
+            case .rule:
+                flush(); result.append(.rule)
+            }
+        }
+        flush()
+        return result
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(AIMarkdownParser.parse(text).enumerated()), id: \.offset) { _, block in
-                blockView(block)
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                segmentView(segment)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private func blockView(_ block: AIMarkdownBlock) -> some View {
-        switch block {
-        case .heading(let level, let text):
-            AISelectableText(markdownInline: text,
-                             baseFont: level <= 1 ? AIFont.title3Bold()
-                                 : (level == 2 ? AIFont.headline() : AIFont.subheadlineBold()),
-                             baseColor: .label)
-        case .paragraph(let text):
-            AISelectableText(markdownInline: text, baseFont: AIFont.body(), baseColor: .label)
-        case .list(let items, let ordered):
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    HStack(alignment: .top, spacing: 7) {
-                        Text(ordered ? "\(index + 1)." : "•")
-                            .foregroundStyle(GlassTheme.accent)
-                            .font(.body.bold())
-                        AISelectableText(markdownInline: item, baseFont: AIFont.body(),
-                                         baseColor: .label)
-                    }
-                }
-            }
-        case .quote(let text):
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(GlassTheme.accent.opacity(0.7))
-                    .frame(width: 3)
-                AISelectableText(markdownInline: text, baseFont: AIFont.footnoteItalic(),
-                                 baseColor: UIColor(GlassTheme.readableSecondary))
-            }
+    private func segmentView(_ segment: Segment) -> some View {
+        switch segment {
+        case .textRun(let blocks):
+            AISelectableText(attributed: AIMarkdownTextRun.attributed(blocks: blocks))
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .code(let language, let code):
             AICodeBlockView(language: language, code: code)
         case .table(let headers, let rows):

@@ -45,15 +45,41 @@ struct AISelectableText: UIViewRepresentable {
         ]
         // 不抢外层滚动：拖动选择靠长按，普通滑动交给聊天 ScrollView
         textView.panGestureRecognizer.isEnabled = false
+        textView.delegate = context.coordinator
         return textView
     }
 
     /// 缓存上次富文本与测量结果：滚动重绘时不做富文本深比较、不反复排版测量
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
         var lastAttributed: NSAttributedString?
         var lastMaxLines: Int = -1
         var cachedWidth: CGFloat = -1
         var cachedSize: CGSize = .zero
+
+        /// 选择菜单加「全选」：非编辑 UITextView 系统菜单通常只有复制，
+        /// 长文只能拖手柄小段选。点了直接选中本视图全文（整条消息
+        /// 的文本块已合并为单个视图，见 AIMarkdownView），再点复制。
+        func textView(_ textView: UITextView,
+                      editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            let total = (textView.text as NSString).length
+            guard total > 0, range.length < total else {
+                return UIMenu(children: suggestedActions)
+            }
+            let selectAll = UIAction(
+                title: "全选",
+                image: UIImage(systemName: "textformat.abc.dottedunderline")) { _ in
+                textView.becomeFirstResponder()
+                textView.selectAll(nil)
+            }
+            let rest = suggestedActions.filter { element in
+                if let action = element as? UIAction {
+                    return !action.identifier.rawValue.lowercased().contains("selectall")
+                }
+                return true
+            }
+            return UIMenu(children: [selectAll] + rest)
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

@@ -183,6 +183,16 @@ struct DeployView: View {
                 }
                 .buttonStyle(.glass)
                 .tint(GlassTheme.accent)
+                NavigationLink {
+                    TerminalView(fixedServer: server)
+                } label: {
+                    Label("终端（手动敲命令）", systemImage: "terminal")
+                        .foregroundStyle(GlassTheme.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.glass)
+                .tint(GlassTheme.accent)
             }
         }
     }

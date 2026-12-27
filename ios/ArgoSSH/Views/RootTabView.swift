@@ -33,9 +33,14 @@ struct RootTabView: View {
             .toolbar(.hidden, for: .tabBar)
             .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
             .tag(1)
+            NavigationStack {
+                TerminalView()
+            }
+            .tabItem { Label("终端", systemImage: "terminal") }
+            .tag(2)
             AppSettingsView()
                 .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
-                .tag(2)
+                .tag(3)
         }
         .overlay(alignment: .bottom) {
             if selectedTab == 1 {
@@ -104,7 +109,8 @@ struct RootTabView: View {
         HStack(spacing: 4) {
             tabBarItem(0, title: L10n.t("tab.servers", language), icon: "server.rack")
             tabBarItem(1, title: L10n.t("tab.ai", language), icon: "bubble.left.and.bubble.right")
-            tabBarItem(2, title: L10n.t("tab.settings", language), icon: "gearshape")
+            tabBarItem(2, title: "终端", icon: "terminal")
+            tabBarItem(3, title: L10n.t("tab.settings", language), icon: "gearshape")
         }
         .padding(6)
         .background(GlassTheme.barSurface.opacity(0.94), in: Capsule())
@@ -133,7 +139,7 @@ struct RootTabView: View {
                     .font(.caption2)
             }
             .foregroundStyle(selected ? GlassTheme.accent : GlassTheme.readableSecondary)
-            .frame(width: 88, height: 52)
+            .frame(width: 72, height: 52)
             .background {
                 if selected {
                     Capsule().fill(GlassTheme.accent.opacity(0.16))
@@ -202,6 +208,7 @@ struct AppSettingsView: View {
                     }
                     StatusThresholdSettingsSection()
                     AppExtrasSettingsSections()
+                    BackupSettingsSection()
                     GlassCard(title: L10n.t("settings.ai", language),
                               collapseKey: "ai") {
                         settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }
@@ -214,6 +221,7 @@ struct AppSettingsView: View {
                         GlassDivider()
                         settingsLink(L10n.t("settings.mcp", language), icon: "puzzlepiece.extension") { AIMCPServersView() }
                     }
+                    AboutSettingsSection()
                     Text(versionText)
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
