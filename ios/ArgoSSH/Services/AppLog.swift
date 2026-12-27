@@ -131,6 +131,19 @@ final class AppLogStore: ObservableObject {
         return entry
     }
 
+    /// 备份恢复后热刷新：重读 defaults 里的日志条目。
+    func reloadFromDefaults() {
+        var loaded: [AppLogEntry] = []
+        if let data = defaults.data(forKey: Self.storageKey),
+           let decoded = try? JSONDecoder().decode([AppLogEntry].self, from: data) {
+            loaded = Array(decoded.suffix(Self.maxEntries))
+        }
+        lock.lock()
+        storedEntries = loaded
+        lock.unlock()
+        publish(loaded)
+    }
+
     func clear() {
         lock.lock()
         storedEntries = []

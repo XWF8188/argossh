@@ -22,6 +22,16 @@ final class CommandSnippetStore: ObservableObject {
         }
     }
 
+    /// 备份恢复后热刷新。
+    func reloadFromDefaults() {
+        if let data = defaults.data(forKey: Self.defaultsKey),
+           let decoded = try? JSONDecoder().decode([CommandSnippet].self, from: data) {
+            snippets = decoded
+        } else {
+            snippets = []
+        }
+    }
+
     func add(title: String, command: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let c = command.trimmingCharacters(in: .whitespacesAndNewlines)

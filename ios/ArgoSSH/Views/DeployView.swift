@@ -19,7 +19,7 @@ struct PendingMaintenance: Identifiable {
 
 struct DeployView: View {
     let server: ServerProfile
-    /// 与服务器列表共用标签栏滚动传感器：部署页上划缩长条、下滑/到底恢复
+    /// 与服务器列表共用标签栏滚动传感器：部署页上滑下滑滚动都缩长条、点长条展开
     var scrollSensor: TabBarScrollSensor
 
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans

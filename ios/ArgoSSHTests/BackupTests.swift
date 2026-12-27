@@ -115,4 +115,52 @@ final class BackupTests: XCTestCase {
             defaults: defaults)
         XCTAssertEqual(defaults.string(forKey: "appearance"), "dark")
     }
+
+    /// 恢复后热刷新：store 重读 defaults 立即生效，键被删时清内存不残留，
+    /// 不用重启 App（v1.1.5 修复）。
+    @MainActor
+    func testStoresReloadFromDefaultsAfterRestore() throws {
+        let suite = "backup-reload-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // AI：先有旧会话，恢复写入新会话后 reload 看到新、再删键 reload 清空
+        let ai = AIStore(defaults: defaults)
+        var old = AIConversation()
+        old.title = "old"
+        old.messages = [AIMessage(role: .user, content: "hi")]
+        ai.upsertConversation(old)
+        XCTAssertEqual(ai.conversations.count, 1)
+        var restored = AIConversation()
+        restored.title = "restored"
+        restored.messages = [AIMessage(role: .user, content: "yo")]
+        defaults.set(try JSONEncoder().encode([restored]),
+                     forKey: "ai.conversations.v1")
+        ai.reloadFromDefaults()
+        XCTAssertEqual(ai.conversations.map(\.title), ["restored"])
+        defaults.removeObject(forKey: "ai.conversations.v1")
+        ai.reloadFromDefaults()
+        XCTAssertTrue(ai.conversations.isEmpty)
+
+        // 命令片段
+        let snippets = CommandSnippetStore(defaults: defaults)
+        snippets.add(title: "a", command: "ls")
+        defaults.set(try JSONEncoder().encode(
+            [CommandSnippet(title: "b", command: "pwd")]),
+            forKey: CommandSnippetStore.defaultsKey)
+        snippets.reloadFromDefaults()
+        XCTAssertEqual(snippets.snippets.map(\.title), ["b"])
+        defaults.removeObject(forKey: CommandSnippetStore.defaultsKey)
+        snippets.reloadFromDefaults()
+        XCTAssertTrue(snippets.snippets.isEmpty)
+
+        // 日志
+        let log = AppLogStore(defaults: defaults)
+        log.record(category: .backup, level: .info,
+                   operation: "backup.export", success: true)
+        XCTAssertEqual(log.snapshot().count, 1)
+        defaults.removeObject(forKey: AppLogStore.storageKey)
+        log.reloadFromDefaults()
+        XCTAssertTrue(log.snapshot().isEmpty)
+    }
 }

@@ -100,9 +100,13 @@ final class ServerStore: ObservableObject {
         save()
     }
 
+    /// 备份恢复后热刷新：重读 defaults，键不存在即清空（不保留旧列表）。
+    func reloadFromDefaults() { load() }
+
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([ServerProfile].self, from: data) else {
+            servers = []
             return
         }
         servers = decoded

@@ -1348,6 +1348,54 @@ class ThemeManager: @unchecked Sendable {
     @ObservationIgnored private var notificationObserver: Any?
     @ObservationIgnored private var lastAppliedAccentHex: String?
 
+
+    /// 备份恢复后热刷新：按 init 时同一批键重读主题设置，立即生效不重启。
+    /// didSet 会把同值写回 defaults，无副作用。
+    func reloadFromDefaults() {
+        let defaults = UserDefaults.standard
+        liquidGlassEnabled = defaults.object(forKey: "APP.liquidGlass") == nil
+            ? true : defaults.bool(forKey: "APP.liquidGlass")
+        if let value = defaults.object(forKey: "APP.glassIntensity") as? Double {
+            glassIntensity = min(max(value, 0), 1)
+        } else {
+            glassIntensity = liquidGlassEnabled ? 1 : 0
+        }
+        glassStyle = defaults.string(forKey: "APP.glassStyle")
+            .flatMap(GlassStyle.init(rawValue:))
+        hdrStrength = defaults.object(forKey: "APP.hdrStrength") == nil
+            ? 0.8 : defaults.double(forKey: "APP.hdrStrength")
+        hdrColorEnabled = defaults.object(forKey: "APP.hdrColorEnabled") == nil
+            ? true : defaults.bool(forKey: "APP.hdrColorEnabled")
+        cornerScale = AppCorner.storedScale()
+        fontFamily = defaults.string(forKey: "APP.fontFamily")
+            .flatMap(AppFontFamily.init(rawValue:)) ?? .yahei
+        let custom = defaults.string(forKey: "APP.customFontFamily")
+        customFontFamily = (custom?.isEmpty == false) ? custom : nil
+        useCustomBackground = defaults.bool(forKey: "APP.customBackgroundOn")
+        customBackgroundColor = Color(hex: defaults.string(forKey: "APP.customBackground") ?? "#121216")
+        useCustomSurface = defaults.bool(forKey: "APP.customSurfaceOn")
+        customSurfaceColor = Color(hex: defaults.string(forKey: "APP.customSurface") ?? "#1E1E22")
+        useCustomBorder = defaults.bool(forKey: "APP.customBorderOn")
+        customBorderColor = Color(hex: defaults.string(forKey: "APP.customBorder") ?? "#3D3D42")
+        useCustomText = defaults.bool(forKey: "APP.customTextOn")
+        customTextColor = Color(hex: defaults.string(forKey: "APP.customText") ?? "#FFFFFF")
+        useCustomFill = defaults.bool(forKey: "APP.customFillOn")
+        customFillColor = Color(hex: defaults.string(forKey: "APP.customFill") ?? "#3A3A3E")
+        let presetRaw = defaults.string(forKey: "APP.activePreset")
+        activePresetID = presetRaw == Self.clearedPresetSentinel
+            ? nil : (presetRaw ?? "catppuccin-macchiato")
+        switch defaults.string(forKey: "appearance") {
+        case "light": selectedTheme = .light
+        case "dark": selectedTheme = .dark
+        default:
+            selectedTheme = Self.currentInterfaceStyle() == .dark ? .dark : .light
+        }
+        lastAppliedAccentHex = nil
+        updateAccentColor()
+        accentForeground = readableAccent()
+        themeChangeSubject.send()
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         // ArgoSSH 分支默认开液态玻璃（APP 式观感）；V3 重置一次，之后尊重用户开关。

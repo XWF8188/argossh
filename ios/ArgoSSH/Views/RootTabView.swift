@@ -8,75 +8,102 @@ extension Notification.Name {
 
 
 /// 服务器/部署/设置页标签栏滚动判定（纯逻辑，可单测）：
-/// 上划（offset 增大）累计超过阈值缩成长条；下滑累计超过较小阈值、
-/// 或划到顶/底恢复完整栏。anchor 记录本方向极值，净位移判定防抖；
+/// 上滑、下滑任一方向滚动累计超过阈值都缩成长条；停止滑动恢复完整栏
+/// （传感器在滚动停稳/静止超时后展开，也可点按长条展开）。
+/// anchorMin/anchorMax 记录展开后滚动到过的
+/// 最低/最高位置，任一方向（含中途反向）的总行程达阈值即缩，防抖；
 /// 非手势滚动（程序/布局变化）只同步 anchor，不翻转。
 enum TabBarScrollLogic {
-    static let collapseThreshold: Double = 56
-    static let expandThreshold: Double = 28
-    static let edgeTolerance: Double = 4
+    static let collapseThreshold: Double = 28
 
     struct Decision: Equatable {
         var expanded: Bool
-        var anchor: Double
+        var anchorMin: Double
+        var anchorMax: Double
     }
 
-    static func decide(expanded: Bool, anchor: Double?, offset: Double,
-                       distanceFromBottom: Double, scrollable: Bool,
+    static func decide(expanded: Bool, anchorMin: Double?, anchorMax: Double?,
+                       offset: Double, scrollable: Bool,
                        userScrolling: Bool) -> Decision {
-        guard userScrolling, scrollable else {
-            return Decision(expanded: expanded, anchor: offset)
+        guard userScrolling, scrollable, expanded else {
+            // 已缩起且仍在滚动时保持长条，停稳由传感器恢复；
+            // 非手势/短内容不翻转。anchor 同步到当前位置。
+            return Decision(expanded: expanded, anchorMin: offset, anchorMax: offset)
         }
-        // 划到顶或底：恢复完整栏
-        if offset <= edgeTolerance || distanceFromBottom <= edgeTolerance {
-            return Decision(expanded: true, anchor: offset)
+        let low = min(anchorMin ?? offset, offset)
+        let high = max(anchorMax ?? offset, offset)
+        if high - low >= collapseThreshold {
+            return Decision(expanded: false, anchorMin: offset, anchorMax: offset)
         }
-        let base = anchor ?? offset
-        if expanded {
-            if offset < base { return Decision(expanded: true, anchor: offset) }
-            if offset - base >= collapseThreshold {
-                return Decision(expanded: false, anchor: offset)
-            }
-            return Decision(expanded: true, anchor: base)
-        } else {
-            if offset > base { return Decision(expanded: false, anchor: offset) }
-            if base - offset >= expandThreshold {
-                return Decision(expanded: true, anchor: offset)
-            }
-            return Decision(expanded: false, anchor: base)
-        }
+        return Decision(expanded: true, anchorMin: low, anchorMax: high)
     }
 }
 
 /// 滚动传感器：引用类型，逐帧采样只改自身字段不触发视图重绘；
 /// 仅状态翻转时回调根视图（一次动画）。服务器/部署/设置页共用一个，
-/// 切标签时根视图 reset 同步展开状态。
+/// 切标签时根视图 reset 同步展开状态。AI 页不挂传感器，逻辑不变。
 final class TabBarScrollSensor {
     private(set) var expanded = true
     var onFlip: ((Bool) -> Void)?
-    private var anchor: Double?
+    /// 手指按住但位置静止时，静止多久判定停止滑动并恢复完整栏
+    var restoreDelay: TimeInterval = 0.35
+    private var anchorMin: Double?
+    private var anchorMax: Double?
     private var userScrolling = false
+    private var restoreWork: DispatchWorkItem?
 
     func reset(expanded: Bool) {
+        restoreWork?.cancel()
+        restoreWork = nil
         self.expanded = expanded
-        anchor = nil
+        anchorMin = nil
+        anchorMax = nil
         userScrolling = false
     }
 
-    func phaseChanged(userScrolling: Bool) {
+    func phaseChanged(userScrolling: Bool, stopped: Bool = false) {
         self.userScrolling = userScrolling
+        if stopped {
+            // 滚动停稳（惯性结束）立即呈现完整栏
+            restoreWork?.cancel()
+            restoreWork = nil
+            restoreIfCollapsed()
+        }
     }
 
     func sample(offset: Double, distanceFromBottom: Double, scrollable: Bool) {
         let decision = TabBarScrollLogic.decide(
-            expanded: expanded, anchor: anchor, offset: offset,
-            distanceFromBottom: distanceFromBottom, scrollable: scrollable,
+            expanded: expanded, anchorMin: anchorMin, anchorMax: anchorMax,
+            offset: offset, scrollable: scrollable,
             userScrolling: userScrolling)
-        anchor = decision.anchor
+        anchorMin = decision.anchorMin
+        anchorMax = decision.anchorMax
         if decision.expanded != expanded {
             expanded = decision.expanded
             onFlip?(expanded)
         }
+        if userScrolling, scrollable, !expanded {
+            scheduleRestore()
+        }
+    }
+
+    private func scheduleRestore() {
+        restoreWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.restoreWork = nil
+            self?.restoreIfCollapsed()
+        }
+        restoreWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay,
+                                      execute: work)
+    }
+
+    private func restoreIfCollapsed() {
+        guard !expanded else { return }
+        expanded = true
+        anchorMin = nil
+        anchorMax = nil
+        onFlip?(true)
     }
 }
 
@@ -102,7 +129,8 @@ extension View {
         }
         .onScrollPhaseChange { _, phase in
             sensor.phaseChanged(userScrolling: phase == .interacting
-                                || phase == .decelerating)
+                                || phase == .decelerating,
+                                stopped: phase == .idle)
         }
     }
 }
@@ -128,8 +156,8 @@ struct RootTabView: View {
     @State private var selectedTab = 0
     /// 自定义标签栏（系统栏全隐藏，tabBarMinimizeBehavior 只能缩圆图标，
     /// 达不到长条效果）：AI 页进页即缩长条、点按展开、3.5 秒自动再缩；
-    /// 服务器/部署/设置页默认完整栏，上划缩长条，下滑或划到顶/底恢复，
-    /// 点长条展开（无自动计时）。点当前标签立即缩回（三页一致）。
+    /// 服务器/部署/设置页默认完整栏，上滑下滑任一方向滚动都缩长条，
+    /// 停止滑动恢复完整栏（也可点长条展开）。点当前标签立即缩回。
     @State private var tabExpanded = true
     @State private var aiTabCollapseTask: Task<Void, Never>?
     @State private var scrollSensor = TabBarScrollSensor()
@@ -296,7 +324,7 @@ struct RootTabView: View {
         tabExpanded = true
         scrollSensor.reset(expanded: true)
         aiTabCollapseTask?.cancel()
-        // 只有 AI 页展开后自动再缩；服务器/部署/设置页等下一次上划
+        // 只有 AI 页展开后自动再缩；服务器/部署/设置页滚动缩、停稳恢复
         if selectedTab == 1 {
             aiTabCollapseTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 3_500_000_000)

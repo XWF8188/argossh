@@ -314,6 +314,12 @@ struct TerminalView: View {
                 session.connect(server: server, cols: cols, rows: rows)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshBackupRestored)) { _ in
+            // 备份恢复热刷新：本页自有 store 与命令片段重读 defaults
+            store.reloadFromDefaults()
+            snippets.reloadFromDefaults()
+        }
         .onChange(of: selectedID) { _, _ in
             if let server { session.connect(server: server, cols: cols, rows: rows) }
         }

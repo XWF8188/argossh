@@ -435,7 +435,20 @@ final class AIStore: ObservableObject {
 
     // MARK: - 持久化
 
+    /// 备份恢复后热刷新：先清内存再重读，备份里没有的项不残留旧值，
+    /// 免得恢复后还要重启 App、或旧内存下一次 save 把恢复数据盖回去。
+    func reloadFromDefaults() { load() }
+
     private func load() {
+        providers = []
+        activeProviderID = nil
+        settings = AIChatSettings()
+        conversations = []
+        sentMessages = []
+        memories = []
+        mcpServers = []
+        openChatIDs = []
+        modelUsageStats = []
         if let data = defaults.data(forKey: "ai.providers.v1"),
            let decoded = try? JSONDecoder().decode([AIProviderConfig].self, from: data) {
             providers = decoded

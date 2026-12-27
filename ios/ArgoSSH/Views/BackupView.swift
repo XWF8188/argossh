@@ -324,18 +324,18 @@ enum BackupService {
 
 struct BackupSettingsSection: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @EnvironmentObject private var serverStore: ServerStore
+    @EnvironmentObject private var aiStore: AIStore
+    @StateObject private var pickerPresenter = BackupPickerPresenter()
     @State private var exportPassword = ""
     @State private var exportPasswordConfirm = ""
     @State private var includeCredentials = true
     @State private var exportFile: BackupFile?
-    // 单个 sheet 状态机：同一视图挂多个 sheet/alert 呈现会互相吞掉，
-    // 这正是此前「点了文件没反应」的根源之一。
-    enum BackupSheet: Identifiable {
-        case picker, importPage
-        var id: String { self == .picker ? "picker" : "importPage" }
-    }
-    @State private var activeSheet: BackupSheet?
-    @State private var pendingFromPicker = false
+    // 导入页是本视图唯一的 sheet；文件选择器走 UIKit 直接呈现（见
+    // BackupPickerPresenter），不再嵌进 SwiftUI sheet 与导入页串联——
+    // 此前 sheet 关、sheet 开靠 onDismiss+延时衔接，时序不稳，
+    // 表现为选了文件要多次点击才弹输密码页。
+    @State private var showImportPage = false
     @State private var pendingData: Data?
     @State private var importPassword = ""
     @State private var preview: BackupService.Preview?
@@ -380,7 +380,12 @@ struct BackupSettingsSection: View {
             GlassDivider()
 
             Button {
-                activeSheet = .picker
+                pickerPresenter.present { url in
+                    loadImport(url)
+                    // 选择器已完全关闭（presenter 在关闭完成回调里才交回），
+                    // 此刻弹导入页不会被呈现冲突吞掉，一次点击到位。
+                    if pendingData != nil { showImportPage = true }
+                }
             } label: {
                 Label(L10n.t("backup.import", language), systemImage: "square.and.arrow.down")
             }
@@ -410,21 +415,8 @@ struct BackupSettingsSection: View {
             }
             exportFile = nil
         }
-        // 不用 SwiftUI fileImporter + alert 串联：选择器关闭动画未结束时
-        // alert 呈现会被系统吞掉，表现为「点了文件没反应」。
-        // 改 UIKit 选择器（asCopy 拷贝模式）+ onDismiss 后再弹导入页。
-        .sheet(item: $activeSheet, onDismiss: presentImportSheetIfNeeded) { sheet in
-            switch sheet {
-            case .picker:
-                BackupDocumentPicker(isPresented: Binding(
-                    get: { activeSheet == .picker },
-                    set: { if !$0 { activeSheet = nil } })) { url in
-                    loadImport(url)
-                }
-                .ignoresSafeArea()
-            case .importPage:
-                importSheet
-            }
+        .sheet(isPresented: $showImportPage) {
+            importSheet
         }
         .onAppear { consumeExternalBackup() }
         .onReceive(NotificationCenter.default.publisher(
@@ -461,7 +453,6 @@ struct BackupSettingsSection: View {
         do {
             try FileManager.default.copyItem(at: url, to: temp)
             pendingData = try Data(contentsOf: temp)
-            pendingFromPicker = true
             try? FileManager.default.removeItem(at: temp)
             importPassword = ""
             preview = nil
@@ -472,23 +463,13 @@ struct BackupSettingsSection: View {
         }
     }
 
-    /// 选择器 sheet 完全关闭后再弹导入页，避免呈现冲突被吞。
-    private func presentImportSheetIfNeeded() {
-        // 只在选择器关闭后衔接导入页；导入页下滑关闭不重弹
-        guard pendingFromPicker, pendingData != nil, activeSheet == nil else { return }
-        pendingFromPicker = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            activeSheet = .importPage
-        }
-    }
-
     private func consumeExternalBackup() {
         guard let data = BackupImportInbox.shared.take() else { return }
         pendingData = data
         importPassword = ""
         preview = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            if activeSheet == nil { activeSheet = .importPage }
+            if !showImportPage { showImportPage = true }
         }
     }
 
@@ -528,7 +509,7 @@ struct BackupSettingsSection: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.t("common.cancel", language)) {
-                        activeSheet = nil
+                        showImportPage = false
                         pendingData = nil
                         preview = nil
                         importPassword = ""
@@ -561,11 +542,20 @@ struct BackupSettingsSection: View {
         defer { busy = false; self.preview = nil }
         do {
             try BackupService.apply(preview)
+            // 热刷新：各内存 store 重读恢复后的 defaults，立即生效不重启；
+            // 顺序上先重载日志再记本次导入，免得新条目被旧日志盖掉。
+            serverStore.reloadFromDefaults()
+            aiStore.reloadFromDefaults()
+            AppLogStore.shared.reloadFromDefaults()
+            ThemeManager.shared.reloadFromDefaults()
+            SSHPrivateKeyParser.clearCache()
+            NotificationCenter.default.post(
+                name: .argosshBackupRestored, object: nil)
             AppLog.success(.backup, operation: "backup.import")
             message = L10n.t("backup.importDone", language)
             pendingData = nil
             importPassword = ""
-            activeSheet = nil
+            showImportPage = false
         } catch {
             AppLog.failure(.backup, operation: "backup.import", error: error)
             message = String(format: L10n.t("backup.importFailed", language), error.localizedDescription)
@@ -590,41 +580,78 @@ struct BackupFile: FileDocument {
     }
 }
 
-// MARK: - 文档选择器（UIKit，拷贝模式）
+// MARK: - 文档选择器（UIKit 直接呈现，拷贝模式）
 
 /// UIDocumentPicker asCopy：系统把选中文件拷贝到本机再交回，
 /// 不依赖安全域原地读取；iCloud/转发/改名文件都能选、都能读。
 /// 类型放宽到 .item 兜底，是否备份由 BackupService.parse 校验文件头。
-struct BackupDocumentPicker: UIViewControllerRepresentable {
-    @Binding var isPresented: Bool
-    var onPick: (URL) -> Void
+///
+/// 呈现方式是关键：选择器由 UIKit 直接 present，不嵌 SwiftUI sheet。
+/// 选中后等选择器关闭动画真正完成（transitionCoordinator / dismiss
+/// completion）才回调，调用方随即弹导入页——没有 sheet 关开串联、
+/// 没有延时猜测，一次点击就到位。此前嵌 sheet + onDismiss + 0.15 秒
+/// 延时衔接，时序不稳，要多次点击才弹输密码页。
+final class BackupPickerPresenter: NSObject, ObservableObject,
+    UIDocumentPickerDelegate {
+    /// 呈现期间自持引用，防设置页重绘/分区折叠时被释放导致回调丢失。
+    private static var retained: BackupPickerPresenter?
+    private var onPick: ((URL) -> Void)?
+    private var presenting = false
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+    func present(onPick: @escaping (URL) -> Void) {
+        guard !presenting, let top = Self.topViewController() else { return }
+        presenting = true
+        self.onPick = onPick
+        Self.retained = self
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: [.json, .data, .item], asCopy: true)
         picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        return picker
+        picker.delegate = self
+        top.present(picker, animated: true)
     }
 
-    func updateUIViewController(_ controller: UIDocumentPickerViewController,
-                                context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let parent: BackupDocumentPicker
-        init(_ parent: BackupDocumentPicker) { self.parent = parent }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController,
-                            didPickDocumentsAt urls: [URL]) {
-            if let url = urls.first { parent.onPick(url) }
-            parent.isPresented = false
+    func documentPicker(_ controller: UIDocumentPickerViewController,
+                        didPickDocumentsAt urls: [URL]) {
+        let url = urls.first
+        finish(controller) { [weak self] in
+            if let url { self?.onPick?(url) }
+            self?.onPick = nil
         }
+    }
 
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            parent.isPresented = false
+    func documentPickerWasCancelled(
+        _ controller: UIDocumentPickerViewController) {
+        finish(controller) { [weak self] in self?.onPick = nil }
+    }
+
+    /// 等选择器关闭动画完成再执行回调；系统已自行关闭时走转场协调器，
+    /// 避免对已消失的控制器再 dismiss（可能误关上层）。
+    private func finish(_ controller: UIDocumentPickerViewController,
+                        then: @escaping () -> Void) {
+        let complete = { [weak self] in
+            self?.presenting = false
+            Self.retained = nil
+            then()
         }
+        if let coordinator = controller.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in complete() }
+        } else if controller.presentingViewController != nil {
+            controller.dismiss(animated: true, completion: complete)
+        } else {
+            complete()
+        }
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow }
+            ?? scenes.first?.windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 }
 
@@ -632,6 +659,8 @@ struct BackupDocumentPicker: UIViewControllerRepresentable {
 
 extension Notification.Name {
     static let argosshOpenBackupFile = Notification.Name("argossh.openBackupFile")
+    /// 备份恢复完成且各 store 已热重载；聊天引擎/终端等内存副本据此同步。
+    static let argosshBackupRestored = Notification.Name("argossh.backupRestored")
 }
 
 /// 外部打开的文件先存这里，设置页备份分区挂载后消费；

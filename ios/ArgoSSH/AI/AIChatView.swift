@@ -713,6 +713,23 @@ final class AIChatSessionManager: ObservableObject {
         }
     }
 
+    /// 备份恢复后热刷新：停掉全部旧引擎、丢弃内存会话副本，
+    /// 切到恢复后的会话（无则新建空会话），不重启 App 即生效，
+    /// 也防旧引擎落盘把恢复的聊天历史盖回去。
+    func resetAfterRestore(to conversation: AIConversation?) {
+        for engine in engines.values { engine.stop() }
+        engines = [:]
+        if let conversation {
+            currentID = conversation.id
+            engines[conversation.id] = AIChatEngine(conversation: conversation)
+        } else {
+            let fresh = AIConversation()
+            currentID = fresh.id
+            engines[fresh.id] = AIChatEngine(conversation: fresh)
+        }
+        observeCurrent()
+    }
+
     private func observeCurrent() {
         cancellable = engines[currentID]?.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -953,6 +970,14 @@ struct AIChatView: View {
             inputBar
         }
         .glassPage()
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshBackupRestored)) { _ in
+            sessions.resetAfterRestore(
+                to: ai.openConversations.first ?? ai.conversations.first)
+            selectedServerID = sessions.current.conversation.serverID
+            input = ""
+            attachments = []
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
