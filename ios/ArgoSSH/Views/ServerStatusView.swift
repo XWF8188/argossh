@@ -202,9 +202,21 @@ struct StatusThresholdSettingsSection: View {
     @AppStorage(StatusMetric.memory.redKey) private var memoryRed = StatusMetric.memory.defaultRed
     @AppStorage(StatusMetric.disk.yellowKey) private var diskYellow = StatusMetric.disk.defaultYellow
     @AppStorage(StatusMetric.disk.redKey) private var diskRed = StatusMetric.disk.defaultRed
+    /// 正在手输的阈值（点百分比弹出）；nil 表示没在编辑，取消不改任何值。
+    @State private var editing: ThresholdEditTarget?
+    @State private var editDraft = ""
+
+    /// 一次手输的目标：哪个指标的哪条线。标题在点按时拼好存下。
+    private struct ThresholdEditTarget: Identifiable {
+        let metric: StatusMetric
+        let isYellow: Bool
+        let title: String
+        var id: String { "\(metric.rawValue)-\(isYellow ? "yellow" : "red")" }
+    }
 
     var body: some View {
-        GlassCard(title: L10n.t("settings.statusThresholds", language)) {
+        GlassCard(title: L10n.t("settings.statusThresholds", language),
+                  collapseKey: "statusThresholds", defaultExpanded: false) {
             Toggle(isOn: $enabled) {
                 Label(L10n.t("thresholds.enable", language), systemImage: "gauge.with.dots.needle.67percent")
             }
@@ -223,19 +235,60 @@ struct StatusThresholdSettingsSection: View {
             }
 
             GlassDivider()
-            metricBlock(title: "CPU", descKey: "thresholds.cpuDesc",
+            metricBlock(metric: .cpu, title: "CPU", descKey: "thresholds.cpuDesc",
                         yellow: $cpuYellow, red: $cpuRed)
             GlassDivider()
-            metricBlock(title: L10n.t("thresholds.memory", language), descKey: "thresholds.memoryDesc",
+            metricBlock(metric: .memory, title: L10n.t("thresholds.memory", language),
+                        descKey: "thresholds.memoryDesc",
                         yellow: $memoryYellow, red: $memoryRed)
             GlassDivider()
-            metricBlock(title: L10n.t("thresholds.disk", language), descKey: "thresholds.diskDesc",
+            metricBlock(metric: .disk, title: L10n.t("thresholds.disk", language),
+                        descKey: "thresholds.diskDesc",
                         yellow: $diskYellow, red: $diskRed)
 
             Text(L10n.t("thresholds.pushNote", language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
         }
+        // 点百分比手输：数字键盘，输入不合法（空/非整数/超 100）时「保存」禁用；
+        // 保存走与拖滑杆同一套 settingYellow/settingRed，黄<红自动让开并同步滑杆。
+        .alert(editing?.title ?? "", isPresented: Binding(
+            get: { editing != nil },
+            set: { if !$0 { editing = nil } }
+        )) {
+            TextField("0–100", text: $editDraft)
+                .keyboardType(.numberPad)
+            Button(L10n.t("common.cancel", language), role: .cancel) { editing = nil }
+            Button(L10n.t("common.save", language)) { applyEdit() }
+                .disabled(StatusThresholds.parsePercentInput(editDraft) == nil)
+        } message: {
+            Text(L10n.t("thresholds.editHint", language))
+        }
+    }
+
+    /// 保存手输值：按目标指标/线别写回，另一条线按黄<红规则自动让开。
+    private func applyEdit() {
+        guard let target = editing,
+              let value = StatusThresholds.parsePercentInput(editDraft) else { return }
+        let pair: (yellow: Int, red: Int)
+        switch target.metric {
+        case .cpu:
+            pair = target.isYellow
+                ? StatusThresholds.settingYellow(value, red: cpuRed)
+                : StatusThresholds.settingRed(value, yellow: cpuYellow)
+            cpuYellow = pair.yellow; cpuRed = pair.red
+        case .memory:
+            pair = target.isYellow
+                ? StatusThresholds.settingYellow(value, red: memoryRed)
+                : StatusThresholds.settingRed(value, yellow: memoryYellow)
+            memoryYellow = pair.yellow; memoryRed = pair.red
+        case .disk:
+            pair = target.isYellow
+                ? StatusThresholds.settingYellow(value, red: diskRed)
+                : StatusThresholds.settingRed(value, yellow: diskYellow)
+            diskYellow = pair.yellow; diskRed = pair.red
+        }
+        editing = nil
     }
 
     private func legendDot(color: Color, key: String) -> some View {
@@ -249,17 +302,19 @@ struct StatusThresholdSettingsSection: View {
 
     /// 一个指标：标题 + 灰色说明 + 黄线滑杆 + 红线滑杆。
     /// 总开关关时整块禁用变淡（值保留，重新开启还是原来调好的线）。
-    private func metricBlock(title: String, descKey: String,
+    private func metricBlock(metric: StatusMetric, title: String, descKey: String,
                              yellow: Binding<Int>, red: Binding<Int>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline.bold())
             Text(L10n.t(descKey, language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
-            sliderRow(labelKey: "thresholds.yellow", tint: GlassTheme.statusYellow,
+            sliderRow(metric: metric, metricTitle: title, isYellow: true,
+                      labelKey: "thresholds.yellow", tint: GlassTheme.statusYellow,
                       value: yellow.wrappedValue,
                       binding: yellowBinding(yellow: yellow, red: red))
-            sliderRow(labelKey: "thresholds.red", tint: GlassTheme.statusRed,
+            sliderRow(metric: metric, metricTitle: title, isYellow: false,
+                      labelKey: "thresholds.red", tint: GlassTheme.statusRed,
                       value: red.wrappedValue,
                       binding: redBinding(yellow: yellow, red: red))
         }
@@ -267,7 +322,8 @@ struct StatusThresholdSettingsSection: View {
         .opacity(enabled ? 1 : 0.55)
     }
 
-    private func sliderRow(labelKey: String, tint: Color, value: Int,
+    private func sliderRow(metric: StatusMetric, metricTitle: String, isYellow: Bool,
+                           labelKey: String, tint: Color, value: Int,
                            binding: Binding<Double>) -> some View {
         HStack(spacing: 10) {
             Text(L10n.t(labelKey, language))
@@ -277,10 +333,22 @@ struct StatusThresholdSettingsSection: View {
                 .tint(tint)
                 .accessibilityLabel(L10n.t(labelKey, language))
                 .accessibilityValue("\(value)%")
-            Text("\(value)%")
-                .font(.subheadline)
-                .monospacedDigit()
-                .frame(width: 48, alignment: .trailing)
+            // 百分比可点：弹出数字输入直接改（总开关关时整块 disabled，点不动）。
+            Button {
+                editDraft = "\(value)"
+                editing = ThresholdEditTarget(
+                    metric: metric, isYellow: isYellow,
+                    title: "\(metricTitle) · \(L10n.t(labelKey, language))")
+            } label: {
+                Text("\(value)%")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(GlassTheme.accent)
+                    .frame(width: 48, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(metricTitle) \(L10n.t(labelKey, language)) \(value)%")
         }
     }
 

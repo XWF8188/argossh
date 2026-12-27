@@ -99,25 +99,86 @@ struct GlassBackground: View {
 }
 
 /// 玻璃卡片：一个模块一个框，标题在框内顶部。
+/// 传 collapseKey 时标题行带箭头、点按折叠/展开（带动画），
+/// 展开状态存 UserDefaults，下次进页面保持上次的样子；
+/// 首次（无记录）用 defaultExpanded。不传则与原来完全一致、不可折叠。
 struct GlassCard<Content: View>: View {
     var title: String?
     var footer: String?
     var shadow: Bool = true
-    @ViewBuilder var content: Content
+    var collapseKey: String?
+    var content: Content
+
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @State private var expanded: Bool
+
+    init(title: String? = nil, footer: String? = nil, shadow: Bool = true,
+         collapseKey: String? = nil, defaultExpanded: Bool = true,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.footer = footer
+        self.shadow = shadow
+        self.collapseKey = collapseKey
+        self.content = content()
+        if let collapseKey,
+           let saved = UserDefaults.standard.object(
+               forKey: "settingsSectionExpanded.\(collapseKey)") as? Bool {
+            _expanded = State(initialValue: saved)
+        } else {
+            _expanded = State(initialValue: defaultExpanded)
+        }
+    }
+
+    private var isCollapsible: Bool { collapseKey != nil }
+    private var showsContent: Bool { !isCollapsible || expanded }
+
+    private func collapseLabel(_ title: String) -> String {
+        let key = expanded ? "settings.collapseSection" : "settings.expandSection"
+        return title + "，" + L10n.t(key, language)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let title {
-                Text(title)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isCollapsible {
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                            expanded.toggle()
+                        }
+                        if let collapseKey {
+                            UserDefaults.standard.set(
+                                expanded,
+                                forKey: "settingsSectionExpanded.\(collapseKey)")
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(title)
+                                .font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.footnote.bold())
+                                .foregroundStyle(GlassTheme.readableSecondary)
+                                .rotationEffect(.degrees(expanded ? 0 : -90))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(collapseLabel(title))
+                } else {
+                    Text(title)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            content
-            if let footer {
-                Text(footer)
-                    .font(.footnote)
-                    .foregroundStyle(GlassTheme.readableSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if showsContent {
+                content
+                if let footer {
+                    Text(footer)
+                        .font(.footnote)
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(GlassTheme.cardPadding)

@@ -22,19 +22,24 @@ struct ArgoSSHApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                RootTabView()
-                    .environmentObject(serverStore)
-                    .environmentObject(aiStore)
-                    .environment(ThemeManager.shared)
+                // 首次解锁前不渲染内容页：首帧只有锁定页，面容弹窗不和
+                // 服务器列表/背景图渲染抢主线程（提速）；解锁过一次后保持
+                // 挂载，再锁不丢导航/聊天状态。
+                if lockManager.hasEnteredContent {
+                    RootTabView()
+                        .environmentObject(serverStore)
+                        .environmentObject(aiStore)
+                        .environment(ThemeManager.shared)
+                }
                 // 面容锁定全屏盖住内容；非活跃（切后台/弹窗）时先上隐私遮罩，
-                // 防 App 切换器快照泄露（仅开启面容解锁时）。
+                // 防 App 切换器快照泄露（仅开启面容解锁时）。无动画直显。
                 if lockManager.isLocked {
                     AppLockView(lockManager: lockManager)
-                        .transition(.opacity)
                 } else if faceIDEnabled, scenePhase != .active {
                     AppPrivacyCover()
                 }
             }
+            .onAppear { lockManager.startUnlock() }
             .preferredColorScheme(appearance.colorScheme)
             // 文字大小真缩放全 App（固定档位覆盖系统动态字体，见 AppTextSize 说明）
             .dynamicTypeSize(textSize.dynamicTypeSize)

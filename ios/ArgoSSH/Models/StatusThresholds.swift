@@ -63,4 +63,18 @@ enum StatusThresholds {
         let r = min(max(value, 1), 100)
         return (max(min(yellow, r - 1), 0), r)
     }
+
+    /// 点百分比手输的解析：只收 0...100 的整数（可带尾随 % 与首尾空白）。
+    /// 空、含小数点/字母/负号、超过 100 一律返回 nil，界面据此禁用「保存」，
+    /// 不做钳制——手输错了让用户改，不悄悄改成别的数。
+    static func parsePercentInput(_ text: String) -> Int? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasSuffix("%") {
+            trimmed = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        guard !trimmed.isEmpty,
+              trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(trimmed), (0...100).contains(value) else { return nil }
+        return value
+    }
 }

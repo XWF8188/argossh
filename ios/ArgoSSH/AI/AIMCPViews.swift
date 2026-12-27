@@ -11,13 +11,13 @@ struct AIMCPServersView: View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
-                    Text("MCP 服务器是给 AI 外接工具的服务：填好地址后，启用的服务器提供的工具会出现在 AI 聊天里，AI 调用前按聊天设置的确认档位弹窗（显示服务器、工具和参数全文），返回内容先脱敏再交给 AI。计划模式下不发送、不调用 MCP 工具。")
+                    Text("为 AI 提供外部工具。启用后可在 AI 聊天中调用，调用前弹窗确认，结果脱敏后返回。计划模式不调用。")
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if ai.mcpServers.isEmpty {
                     GlassCard {
-                        Text("还没有 MCP 服务器，点右上角 + 添加。令牌只存手机 Keychain，不进聊天记录。")
+                        Text("尚未添加 MCP 服务器。点右上角 + 添加。")
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
                 }
@@ -34,7 +34,7 @@ struct AIMCPServersView: View {
                                     .font(.caption)
                                     .foregroundStyle(GlassTheme.readableSecondary)
                                     .lineLimit(1).minimumScaleFactor(0.6)
-                                Text(server.isEnabled ? "已启用，工具会提供给 AI" : "已停用，AI 看不到它的工具")
+                                Text(server.isEnabled ? "已启用，工具可供 AI 调用" : "已停用，工具不可用")
                                     .font(.caption2)
                                     .foregroundStyle(GlassTheme.readableSecondary)
                             }
@@ -53,7 +53,7 @@ struct AIMCPServersView: View {
                         }
                     }
                 }
-                Text("只支持 Streamable HTTP 传输（响应可以是 JSON 或 SSE）。不支持在本机跑进程的 stdio 方式、不支持旧版 SSE 长连接端点、也不支持 OAuth 登录授权——这类服务器当前版本连不上，测试连接时会明说失败原因。MCP 请求直连服务器地址，不走聊天设置的 SOCKS5 代理；工具调用超时跟「聊天设置」的执行超时走，测试连接和拉工具列表固定 20 秒超时。")
+                Text("仅支持 Streamable HTTP。不支持 stdio、旧版 SSE、OAuth。直连，不走 SOCKS5 代理。")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,7 +105,7 @@ struct AIMCPServerEditView: View {
                         VStack(spacing: 10) {
                             TextField("名称，如 我的工具箱", text: $server.name)
                                 .glassField()
-                            Text("名称会出现在工具来源和确认弹窗里，方便你分清是哪个服务器的工具；同名不允许。")
+                            Text("名称用于标识工具来源，不可重名。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             TextField("地址（Streamable HTTP），如 https://example.com/mcp",
@@ -114,7 +114,7 @@ struct AIMCPServerEditView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
-                            Text("填 MCP 服务的完整端点地址。http 只建议在可信局域网用，公网请用 https，免得令牌和参数在路上被看。")
+                            Text("填写完整端点地址。公网请使用 https；http 仅限可信局域网。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             HStack(spacing: 8) {
@@ -133,12 +133,12 @@ struct AIMCPServerEditView: View {
                                 .buttonStyle(.glass)
                                 .accessibilityLabel(showToken ? "隐藏令牌" : "显示令牌")
                             }
-                            Text("服务器要求鉴权时填令牌，会以 Authorization: Bearer 方式发送；不需要鉴权就留空。令牌只存手机 Keychain，不会发给 AI 模型、不进聊天记录和日志。")
+                            Text("需鉴权时填写。仅存 Keychain，不发给 AI。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Toggle("启用（工具提供给 AI）", isOn: $server.isEnabled)
                                 .tint(GlassTheme.accent)
-                            Text("停用后 AI 看不到这台服务器的工具，也不会连接它；配置和令牌保留，随时可再启用。")
+                            Text("停用后不连接该服务器，工具不可用；配置与令牌保留。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -148,12 +148,12 @@ struct AIMCPServerEditView: View {
                             Button {
                                 Task { await test() }
                             } label: {
-                                Label("测试连接（真拉工具列表）",
+                                Label("测试连接",
                                       systemImage: "bolt.horizontal.circle")
                             }
                             .buttonStyle(.glass)
                             .disabled(busy || validationError != nil)
-                            Text("用上面填的地址和令牌（还没保存也行）真连一次：握手后拉工具列表，显示工具数量和名称。连不上会明说原因，不会假装成功。")
+                            Text("使用当前地址与令牌连接并获取工具列表，失败时注明原因。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             if busy { ProgressView() }
                             if let status {

@@ -100,6 +100,24 @@ final class StatusThresholdTests: XCTestCase {
         XCTAssertEqual(StatusThresholds.level(percent: 90, yellow: 95, red: 90), .critical)
     }
 
+    func testParsePercentInput() {
+        // 合法：0...100 整数，可带空白与尾随 %
+        XCTAssertEqual(StatusThresholds.parsePercentInput("70"), 70)
+        XCTAssertEqual(StatusThresholds.parsePercentInput(" 0 "), 0)
+        XCTAssertEqual(StatusThresholds.parsePercentInput("100"), 100)
+        XCTAssertEqual(StatusThresholds.parsePercentInput("85%"), 85)
+        XCTAssertEqual(StatusThresholds.parsePercentInput(" 85 % "), 85)
+        // 不合法：一律 nil（界面禁用保存，不钳制）
+        XCTAssertNil(StatusThresholds.parsePercentInput(""))
+        XCTAssertNil(StatusThresholds.parsePercentInput(" "))
+        XCTAssertNil(StatusThresholds.parsePercentInput("101"))
+        XCTAssertNil(StatusThresholds.parsePercentInput("-5"))
+        XCTAssertNil(StatusThresholds.parsePercentInput("7.5"))
+        XCTAssertNil(StatusThresholds.parsePercentInput("abc"))
+        XCTAssertNil(StatusThresholds.parsePercentInput("7a"))
+        XCTAssertNil(StatusThresholds.parsePercentInput("%"))
+    }
+
     func testStorageKeysAreDistinctPerMetric() {
         let keys = StatusMetric.allCases.flatMap { [$0.yellowKey, $0.redKey] }
         XCTAssertEqual(Set(keys).count, keys.count)

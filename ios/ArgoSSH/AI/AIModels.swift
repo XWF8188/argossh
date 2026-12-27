@@ -128,9 +128,9 @@ enum AICommandConfirmMode: String, Codable, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .everyTime: return "每条普通命令和每次 MCP 工具调用前都弹窗确认。"
-        case .oncePerTurn: return "同一轮对话第一条普通命令确认后，本轮后续普通命令自动执行；MCP 工具单独记，第一回确认后本轮后续 MCP 调用自动执行。发新消息的下一轮重新确认。"
-        case .destructiveOnly: return "普通命令和 MCP 工具调用直接执行，只有破坏性命令才弹窗。"
+        case .everyTime: return "每条普通命令与每次 MCP 调用前均弹窗确认。"
+        case .oncePerTurn: return "本轮首次确认后，后续自动执行（MCP 单独计数）。新消息重新确认。"
+        case .destructiveOnly: return "普通命令与 MCP 调用直接执行，仅破坏性命令弹窗确认。"
         }
     }
 }

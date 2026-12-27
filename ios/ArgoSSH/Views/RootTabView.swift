@@ -176,7 +176,8 @@ struct AppSettingsView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: L10n.t("settings.appearance", language)) {
+                    GlassCard(title: L10n.t("settings.appearance", language),
+                              collapseKey: "appearance") {
                         Picker(L10n.t("settings.displayMode", language), selection: $appearance) {
                             ForEach(AppearanceMode.allCases, id: \.self) { mode in
                                 Label(L10n.t("appearance.\(mode.rawValue)", language),
@@ -201,7 +202,8 @@ struct AppSettingsView: View {
                     }
                     StatusThresholdSettingsSection()
                     AppExtrasSettingsSections()
-                    GlassCard(title: L10n.t("settings.ai", language)) {
+                    GlassCard(title: L10n.t("settings.ai", language),
+                              collapseKey: "ai") {
                         settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }
                         GlassDivider()
                         settingsLink(L10n.t("settings.chat", language), icon: "bubble.left") { AIChatSettingsView() }

@@ -320,7 +320,7 @@ struct AIChatSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 section("系统提示词",
-                        "每次对话开始时先发给助手的一段话，用来定它的角色和规矩，比如「你是运维助手，回答简洁」。留空就用默认提示词。") {
+                        "设定助手角色与规则，每次对话开始时发送。留空使用默认提示词。") {
                     GlassCard {
                         TextEditor(text: $ai.settings.systemPrompt)
                             .frame(minHeight: 90)
@@ -330,7 +330,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("温度",
-                        "控制回答的随机程度：数值越低越稳重、每次回答越一致；越高越发散、更有创意。关闭后不发送这个参数，用服务商默认值。注意 Anthropic 协议开启深度思考时温度不发送（接口要求固定为 1），这里的温度那时不起作用。") {
+                        "控制回复随机性：越低越稳定，越高越发散。关闭时使用服务商默认值；Anthropic 深度思考时不生效。") {
                     GlassCard {
                         VStack(spacing: 12) {
                             Toggle("启用温度", isOn: $ai.settings.temperatureEnabled)
@@ -347,7 +347,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("最大输出",
-                        "限制助手一次回复最多写多长（按 Token 算，约等于字数）。无限制就是不设上限，由模型自己决定（Anthropic 接口必填上限，按 16384 发送；开启深度思考时上限会自动抬升到思考预算+4096，避免思考把输出挤没）；设小了长回答会被截断。") {
+                        "限制单次回复长度，过小会截断长回复。Anthropic「无限制」按 16384 发送。") {
                     GlassCard {
                         Picker("最大输出", selection: $ai.settings.maxOutputTokens) {
                             Text("无限制").tag(0)
@@ -359,7 +359,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("推理强度",
-                        "让支持深度思考的模型想多久再回答：越高想得越久、通常越准，但更慢、更耗 Token。不支持思考的模型可能直接报错（不是所有服务商都会忽略），报错时把这里关掉再试。") {
+                        "强度越高，思考越久、通常越准，但更慢且更耗 Token。不支持思考的模型可能报错。") {
                     GlassCard {
                         Picker("推理强度", selection: $ai.settings.reasoningEffort) {
                             ForEach(AIReasoningEffort.allCases) { e in
@@ -370,7 +370,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("回复语言",
-                        "要求助手用什么语言回复。选「自动」时跟随你提问的语言。") {
+                        "设定回复语言。「自动」跟随提问语言。") {
                     GlassCard {
                         Picker("回复语言", selection: $ai.settings.replyLanguage) {
                             ForEach(AIChatSettings.languageOptions, id: \.self) { lang in
@@ -381,7 +381,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("服务器技能",
-                        "允许助手在聊天所选的服务器上使用服务器命令工具。命令确认三档：每次确认是每条普通命令都弹窗；每轮对话确认一次是本轮第一条确认后后续自动执行、发新消息重新确认；仅破坏性确认是普通命令直接执行。只读巡检不确认；破坏性命令（删文件、停服务、改防火墙等）永远标红二次确认；危险命令（删根目录、格式化、关机等）始终拦截。切后台保活只有约 30 秒量级（以系统为准），超时流式可能中断，回前台可重试且不会重跑已执行的命令。") {
+                        "允许助手在所选服务器执行命令。只读巡检免确认，破坏性命令二次确认，危险命令拦截。") {
                     GlassCard {
                         VStack(spacing: 12) {
                             Picker("确认服务器命令", selection: $ai.settings.confirmMode) {
@@ -400,7 +400,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("执行超时",
-                        "execute_script 和 inspect_server 每条命令的超时时间。命令跑超过这个时间还没结束，App 就不再等它、把超时结果交回助手；服务器上命令可能还在继续跑。") {
+                        "单条命令的最长等待时间。超时后 App 停止等待，服务器端命令可能仍在运行。") {
                     GlassCard {
                         Picker("超时", selection: $ai.settings.commandTimeoutSeconds) {
                             ForEach(AIChatSettings.timeoutOptions, id: \.self) { seconds in
@@ -411,7 +411,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("浏览器技能",
-                        "允许助手打开网页并读取渲染后文本：内置浏览器加载页面、运行 JavaScript 后取正文，脱敏后交回助手。不能点击、填表或截图。默认关闭。") {
+                        "允许助手打开网页读取正文，结果脱敏返回。默认关闭。") {
                     GlassCard {
                         Toggle("启用浏览器技能", isOn: $ai.settings.browserSkillEnabled)
                             .tint(GlassTheme.accent)
@@ -419,7 +419,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("用户技能",
-                        "创建和管理自定义技能。启用的技能每次对话都会提供给助手，聊天里输入 / 也可直接使用。") {
+                        "管理自定义技能。启用的技能在每次对话中提供给助手，也可输入 / 调用。") {
                     GlassCard {
                         NavigationLink {
                             AISkillsView()
@@ -451,7 +451,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("User Agent",
-                        "自定义 User-Agent 会随每个 AI 请求发送。部分服务商仅向特定客户端应用提供某些模型，遇到模型不可用时可试着改这个。") {
+                        "随每个 AI 请求发送。模型不可用时可尝试修改。") {
                     GlassCard {
                         VStack(spacing: 10) {
                             Picker("User Agent", selection: $ai.settings.userAgentMode) {
@@ -469,7 +469,7 @@ struct AIChatSettingsView: View {
                 }
 
                 section("网络",
-                        "适用于聊天和模型列表请求。内置浏览器不走这个代理。代理密码只存 Keychain，不进聊天记录。开启后主机为空或端口不合法（1–65535）会直接报错阻止请求，不会悄悄改走直连。") {
+                        "用于聊天与模型列表请求，浏览器不使用。密码仅存 Keychain。") {
                     GlassCard {
                         VStack(spacing: 10) {
                             Toggle("使用 SOCKS5 代理", isOn: Binding(
@@ -567,7 +567,7 @@ struct AISkillsView: View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
-                    Label("已启用的技能会自动提供给助手，聊天里 /skill 名称 也可调用；已禁用的技能不能调用。skill-creator 启用时助手能用 create_skill 直接创建/更新技能落库。",
+                    Label("启用的技能在每次对话中提供给助手，也可通过 /skill 名称调用；禁用的技能不可调用。",
                           systemImage: "sparkles")
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                 }

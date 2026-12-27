@@ -6,7 +6,8 @@ final class AppExtrasTests: XCTestCase {
     func testL10nAllLanguagesHaveCoreKeys() {
         let keys = ["tab.servers", "tab.ai", "tab.settings",
                     "settings.language", "settings.textSize", "settings.faceID",
-                    "cache.clear", "lock.title", "servers.empty",
+                    "cache.clear", "cache.clearSelected", "cache.selectHint",
+                    "cache.selectedTotal", "lock.title", "servers.empty",
                     "appearance.system", "appearance.light", "appearance.dark",
                     "textSize.small", "textSize.standard",
                     "textSize.large", "textSize.xlarge"]
@@ -58,6 +59,28 @@ final class AppExtrasTests: XCTestCase {
         XCTAssertEqual(breakdown.total, 1000)
         XCTAssertFalse(CacheManager.format(0).isEmpty)
         XCTAssertFalse(CacheManager.format(1_048_576).isEmpty)
+    }
+
+    /// 选择性清理：所选合计只算勾选项；空选清理不删任何东西、释放 0。
+    func testCacheSelectiveClear() {
+        let breakdown = CacheBreakdown(attachments: 100, backdrop: 200,
+                                       urlCache: 300, temporary: 400)
+        XCTAssertEqual(breakdown.selectedTotal([]), 0)
+        XCTAssertEqual(breakdown.selectedTotal([.attachments]), 100)
+        XCTAssertEqual(breakdown.selectedTotal([.backdrop, .temporary]), 600)
+        XCTAssertEqual(breakdown.selectedTotal(Set(CacheCategory.allCases)),
+                       breakdown.total)
+        for category in CacheCategory.allCases {
+            XCTAssertEqual(category.bytes(in: breakdown),
+                           breakdown.selectedTotal([category]))
+            for language in AppLanguage.allCases {
+                XCTAssertNotEqual(L10n.t(category.titleKey, language),
+                                  category.titleKey)
+            }
+        }
+        let empty = CacheManager.clear([])
+        XCTAssertEqual(empty.freedBytes, 0)
+        XCTAssertEqual(empty.skippedFiles, 0)
     }
 
     @MainActor

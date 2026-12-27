@@ -67,68 +67,78 @@ enum L10n {
         "settings.statusThresholds": ["状态阈值", "狀態閾值", "Status thresholds", "状態のしきい値", "상태 임계값", "Status-Schwellen", "Seuils d’état", "Umbrales de estado"],
         "thresholds.enable": ["按占用变色", "依用量變色", "Color by usage", "使用率で色分け", "사용량에 따라 색상 변경", "Farbe nach Auslastung", "Colorer selon l’usage", "Colorear según el uso"],
         "thresholds.enableDesc": [
-            "开启后，服务器卡和部署页的 CPU、内存、硬盘圆环会按占用变色；关闭后恢复原来的固定颜色。",
-            "開啟後，伺服器卡和部署頁的 CPU、記憶體、硬碟圓環會依用量變色；關閉後恢復原本的固定顏色。",
-            "When on, the CPU, memory and disk rings on server cards and the Deploy page change color with usage. When off, they keep their fixed colors.",
-            "オンにすると、サーバーカードとデプロイ画面の CPU・メモリ・ディスクのリングが使用率で色分けされます。オフでは固定色に戻ります。",
-            "켜면 서버 카드와 배포 화면의 CPU·메모리·디스크 링이 사용량에 따라 색이 바뀝니다. 끄면 고정 색상으로 돌아갑니다.",
-            "Wenn aktiv, ändern die CPU-, Speicher- und Festplattenringe auf Serverkarten und der Bereitstellungsseite ihre Farbe je nach Auslastung. Wenn aus, behalten sie ihre festen Farben.",
-            "Activé, les anneaux CPU, mémoire et disque des cartes serveur et de la page Déploiement changent de couleur selon l’usage. Désactivé, ils gardent leurs couleurs fixes.",
-            "Al activarlo, los anillos de CPU, memoria y disco en las tarjetas de servidor y la página de despliegue cambian de color según el uso. Al desactivarlo, mantienen sus colores fijos."
+            "开启后，CPU、内存、硬盘圆环按占用变色；关闭后恢复固定颜色。",
+            "開啟後，CPU、記憶體、硬碟圓環依用量變色；關閉後恢復固定顏色。",
+            "When on, CPU, memory and disk rings change color with usage; when off, fixed colors apply.",
+            "オンで CPU・メモリ・ディスクのリングが使用率で色分けされ、オフで固定色に戻ります。",
+            "켜면 CPU·메모리·디스크 링이 사용량에 따라 색이 바뀌고, 끄면 고정 색상이 적용됩니다.",
+            "Aktiv: CPU-, Speicher- und Festplattenringe wechseln die Farbe nach Auslastung. Aus: feste Farben.",
+            "Activé, les anneaux CPU, mémoire et disque changent de couleur selon l’usage ; désactivé, couleurs fixes.",
+            "Al activarlo, los anillos de CPU, memoria y disco cambian de color según el uso; al desactivarlo, colores fijos."
         ],
         "thresholds.desc": [
-            "低于黄线是绿色，黄线到红线之间是黄色，达到红线是红色；圆环线条和百分比数字一起变。",
-            "低於黃線是綠色，黃線到紅線之間是黃色，達到紅線是紅色；圓環線條和百分比數字一起變。",
-            "Below the yellow line is green, between yellow and red is yellow, and at or above red is red. The ring and the percentage number change together.",
-            "黄ライン未満は緑、黄から赤の間は黄、赤以上は赤です。リングとパーセント表示が一緒に変わります。",
-            "노란 선 미만은 녹색, 노란 선과 빨간 선 사이는 노란색, 빨간 선 이상은 빨간색입니다. 링과 퍼센트 숫자가 함께 바뀝니다.",
-            "Unter der gelben Linie grün, zwischen Gelb und Rot gelb, ab Rot rot. Ring und Prozentzahl ändern sich gemeinsam.",
-            "Sous le seuil jaune : vert ; entre jaune et rouge : jaune ; au seuil rouge ou au-delà : rouge. L’anneau et le pourcentage changent ensemble.",
-            "Por debajo de la línea amarilla es verde, entre amarilla y roja es amarillo y al llegar a la roja es rojo. El anillo y el porcentaje cambian a la vez."
+            "低于黄线为绿色，黄线至红线为黄色，达到红线为红色。圆环与百分比同步变色。",
+            "低於黃線為綠色，黃線至紅線為黃色，達到紅線為紅色。圓環與百分比同步變色。",
+            "Below yellow: green. Yellow to red: yellow. At red: red. Ring and percentage change together.",
+            "黄ライン未満は緑、黄〜赤は黄、赤以上は赤。リングと表示が同期して変わります。",
+            "노란 선 미만은 녹색, 노란 선~빨간 선은 노란색, 빨간 선 이상은 빨간색. 링과 숫자가 함께 바뀝니다.",
+            "Unter Gelb grün, Gelb bis Rot gelb, ab Rot rot. Ring und Prozentzahl wechseln gemeinsam.",
+            "Sous le jaune : vert ; du jaune au rouge : jaune ; au rouge : rouge. Anneau et pourcentage synchronisés.",
+            "Bajo la amarilla: verde. De amarilla a roja: amarillo. En la roja: rojo. Anillo y porcentaje a la vez."
         ],
         "thresholds.yellow": ["黄线", "黃線", "Yellow line", "黄ライン", "노란 선", "Gelbe Linie", "Seuil jaune", "Línea amarilla"],
         "thresholds.red": ["红线", "紅線", "Red line", "赤ライン", "빨간 선", "Rote Linie", "Seuil rouge", "Línea roja"],
         "thresholds.memory": ["内存", "記憶體", "Memory", "メモリ", "메모리", "Speicher", "Mémoire", "Memoria"],
         "thresholds.disk": ["硬盘", "硬碟", "Disk", "ディスク", "디스크", "Festplatte", "Disque", "Disco"],
         "thresholds.cpuDesc": [
-            "CPU 占用到黄线变黄提醒，到红线变红警告。",
-            "CPU 用量到黃線變黃提醒，到紅線變紅警告。",
-            "CPU turns yellow at the yellow line and red at the red line.",
-            "CPU が黄ラインで黄、赤ラインで赤になります。",
-            "CPU 사용량이 노란 선에 닿으면 노란색, 빨간 선에 닿으면 빨간색으로 바뀝니다.",
-            "CPU wird an der gelben Linie gelb und an der roten Linie rot.",
-            "Le CPU passe au jaune au seuil jaune et au rouge au seuil rouge.",
-            "La CPU se pone amarilla en la línea amarilla y roja en la roja."
+            "达到黄线变黄，达到红线变红。",
+            "達到黃線變黃，達到紅線變紅。",
+            "Yellow at the yellow line, red at the red line.",
+            "黄ラインで黄、赤ラインで赤になります。",
+            "노란 선에서 노란색, 빨간 선에서 빨간색으로 바뀝니다.",
+            "Gelb an der gelben Linie, Rot an der roten Linie.",
+            "Jaune au seuil jaune, rouge au seuil rouge.",
+            "Amarillo en la línea amarilla, rojo en la roja."
         ],
         "thresholds.memoryDesc": [
-            "内存占用到黄线变黄提醒，到红线变红警告。",
-            "記憶體用量到黃線變黃提醒，到紅線變紅警告。",
-            "Memory turns yellow at the yellow line and red at the red line.",
-            "メモリが黄ラインで黄、赤ラインで赤になります。",
-            "메모리 사용량이 노란 선에 닿으면 노란색, 빨간 선에 닿으면 빨간색으로 바뀝니다.",
-            "Speicher wird an der gelben Linie gelb und an der roten Linie rot.",
-            "La mémoire passe au jaune au seuil jaune et au rouge au seuil rouge.",
-            "La memoria se pone amarilla en la línea amarilla y roja en la roja."
+            "达到黄线变黄，达到红线变红。",
+            "達到黃線變黃，達到紅線變紅。",
+            "Yellow at the yellow line, red at the red line.",
+            "黄ラインで黄、赤ラインで赤になります。",
+            "노란 선에서 노란색, 빨간 선에서 빨간색으로 바뀝니다.",
+            "Gelb an der gelben Linie, Rot an der roten Linie.",
+            "Jaune au seuil jaune, rouge au seuil rouge.",
+            "Amarillo en la línea amarilla, rojo en la roja."
         ],
         "thresholds.diskDesc": [
-            "硬盘占用到黄线变黄提醒，到红线变红警告，快满了早点知道。",
-            "硬碟用量到黃線變黃提醒，到紅線變紅警告，快滿了早點知道。",
-            "Disk turns yellow at the yellow line and red at the red line, so a nearly full disk is spotted early.",
-            "ディスクが黄ラインで黄、赤ラインで赤になり、空き不足に早く気づけます。",
-            "디스크 사용량이 노란 선에 닿으면 노란색, 빨간 선에 닿으면 빨간색으로 바뀌어 가득 차기 전에 알 수 있습니다.",
-            "Festplatte wird an der gelben Linie gelb und an der roten Linie rot, damit eine fast volle Platte früh auffällt.",
-            "Le disque passe au jaune au seuil jaune et au rouge au seuil rouge, pour repérer tôt un disque presque plein.",
-            "El disco se pone amarillo en la línea amarilla y rojo en la roja, para detectar pronto un disco casi lleno."
+            "达到黄线变黄，达到红线变红，便于提前发现空间不足。",
+            "達到黃線變黃，達到紅線變紅，便於提前發現空間不足。",
+            "Yellow at the yellow line, red at the red line, so low space is spotted early.",
+            "黄ラインで黄、赤ラインで赤になり、空き不足に早く気づけます。",
+            "노란 선에서 노란색, 빨간 선에서 빨간색으로 바뀌어 공간 부족을 일찍 알 수 있습니다.",
+            "Gelb an der gelben Linie, Rot an der roten Linie, damit knapper Platz früh auffällt.",
+            "Jaune au seuil jaune, rouge au seuil rouge, pour repérer tôt un disque presque plein.",
+            "Amarillo en la línea amarilla, rojo en la roja, para detectar pronto la falta de espacio."
         ],
         "thresholds.pushNote": [
-            "黄线必须比红线低，拖过头时另一条线会自动让开。",
-            "黃線必須比紅線低，拖過頭時另一條線會自動讓開。",
-            "The yellow line must stay below the red line; drag past it and the other line moves out of the way.",
-            "黄ラインは赤ラインより低く保たれます。行き過ぎるともう一方が自動でずれます。",
-            "노란 선은 빨간 선보다 낮아야 하며, 지나치게 끌면 다른 선이 자동으로 비켜납니다.",
-            "Die gelbe Linie muss unter der roten bleiben; ziehst du zu weit, weicht die andere Linie automatisch aus.",
-            "Le seuil jaune doit rester sous le rouge ; si vous allez trop loin, l’autre seuil se décale automatiquement.",
-            "La línea amarilla debe quedar por debajo de la roja; si arrastras de más, la otra línea se aparta sola."
+            "黄线须低于红线，超出时另一条自动调整。也可点百分比直接输入。",
+            "黃線須低於紅線，超出時另一條自動調整。也可點百分比直接輸入。",
+            "Yellow must stay below red; the other line adjusts automatically. Tap a percentage to type it.",
+            "黄ラインは赤ライン未満に保たれ、もう一方が自動調整されます。パーセントをタップして入力も可能です。",
+            "노란 선은 빨간 선보다 낮아야 하며 다른 선이 자동 조정됩니다. 퍼센트를 눌러 입력할 수도 있습니다.",
+            "Gelb muss unter Rot bleiben; die andere Linie passt sich an. Prozentzahl antippen zum Eingeben.",
+            "Le jaune doit rester sous le rouge ; l’autre seuil s’ajuste. Touchez un pourcentage pour le saisir.",
+            "La amarilla debe quedar bajo la roja; la otra línea se ajusta. Toca un porcentaje para escribirlo."
+        ],
+        "thresholds.editHint": [
+            "输入 0–100 的整数。黄线须低于红线，超出时另一条自动调整。",
+            "輸入 0–100 的整數。黃線須低於紅線，超出時另一條自動調整。",
+            "Enter a whole number, 0–100. Yellow must stay below red; the other line adjusts automatically.",
+            "0〜100 の整数を入力。黄ラインは赤ライン未満に保たれ、もう一方が自動調整されます。",
+            "0–100 사이 정수 입력. 노란 선은 빨간 선보다 낮아야 하며 다른 선이 자동 조정됩니다.",
+            "Ganze Zahl von 0 bis 100. Gelb muss unter Rot bleiben; die andere Linie passt sich an.",
+            "Nombre entier de 0 à 100. Le jaune doit rester sous le rouge ; l’autre seuil s’ajuste.",
+            "Número entero de 0 a 100. La amarilla debe quedar bajo la roja; la otra línea se ajusta."
         ],
         "thresholds.normal": ["正常", "正常", "Normal", "正常", "정상", "Normal", "Normal", "Normal"],
         "thresholds.high": ["偏高", "偏高", "High", "高め", "높음", "Hoch", "Élevé", "Alto"],
@@ -137,14 +147,14 @@ enum L10n {
         "settings.general": ["通用", "一般", "General", "一般", "일반", "Allgemein", "Général", "General"],
         "settings.language": ["语言", "語言", "Language", "言語", "언어", "Sprache", "Langue", "Idioma"],
         "settings.languageCoverage": [
-            "已覆盖：三标签、设置页、服务器页主要文案、锁定页。部署页与 AI 聊天页尚未覆盖，未覆盖文案保持简体中文。",
-            "已覆蓋：三標籤、設定頁、伺服器頁主要文案、鎖定頁。部署頁與 AI 聊天頁尚未覆蓋，未覆蓋文案保持簡體中文。",
-            "Covered: tabs, Settings, main Servers text, lock screen. Deploy and AI Chat are not covered yet; uncovered text stays in Simplified Chinese.",
-            "対応済み：タブ、設定、サーバー画面の主要文言、ロック画面。デプロイと AI チャットは未対応で、未対応文言は簡体字中国語のままです。",
-            "지원: 탭, 설정, 서버 화면 주요 문구, 잠금 화면. 배포와 AI 채팅은 아직 지원하지 않으며, 미지원 문구는 간체 중국어로 표시됩니다.",
-            "Abgedeckt: Tabs, Einstellungen, Haupttexte der Server-Seite, Sperrbildschirm. Bereitstellung und AI-Chat sind noch nicht abgedeckt; nicht abgedeckte Texte bleiben auf Chinesisch (vereinfacht).",
-            "Couvert : onglets, Réglages, textes principaux des Serveurs, écran de verrouillage. Déploiement et Chat IA ne sont pas encore couverts ; les textes non couverts restent en chinois simplifié.",
-            "Cubierto: pestañas, Ajustes, textos principales de Servidores, pantalla de bloqueo. Despliegue y Chat IA aún no están cubiertos; el texto no cubierto permanece en chino simplificado."
+            "部署页与 AI 聊天暂为简体中文，其余页面已覆盖。",
+            "部署頁與 AI 聊天暫為簡體中文，其餘頁面已覆蓋。",
+            "Deploy and AI Chat remain in Simplified Chinese; other pages are covered.",
+            "デプロイと AI チャットは当面簡体字中国語、その他は対応済みです。",
+            "배포와 AI 채팅은 당분간 간체 중국어이며, 나머지 페이지는 적용됩니다.",
+            "Bereitstellung und AI-Chat bleiben vorerst vereinfachtes Chinesisch; übrige Seiten sind abgedeckt.",
+            "Déploiement et Chat IA restent en chinois simplifié ; les autres pages sont couvertes.",
+            "Despliegue y Chat IA quedan en chino simplificado; el resto de páginas está cubierto."
         ],
 
         "settings.textSize": ["文字大小", "文字大小", "Text size", "文字サイズ", "글자 크기", "Textgröße", "Taille du texte", "Tamaño del texto"],
@@ -154,26 +164,26 @@ enum L10n {
         "textSize.xlarge": ["特大", "特大", "Extra large", "特大", "아주 크게", "Sehr groß", "Très grand", "Muy grande"],
         "textSize.preview": ["预览：服务器连接正常", "預覽：伺服器連線正常", "Preview: server connected", "プレビュー：サーバー接続正常", "미리보기: 서버 연결 정상", "Vorschau: Server verbunden", "Aperçu : serveur connecté", "Vista previa: servidor conectado"],
         "textSize.note": [
-            "对全 App 生效（覆盖系统动态字体档位）。",
-            "對全 App 生效（覆蓋系統動態字體檔位）。",
-            "Applies app-wide (overrides the system Dynamic Type size).",
-            "アプリ全体に適用されます（システムの Dynamic Type を上書き）。",
-            "앱 전체에 적용됩니다(시스템 Dynamic Type 크기를 덮어씀).",
-            "Gilt für die ganze App (überschreibt die Dynamic-Type-Größe des Systems).",
-            "S’applique à toute l’app (remplace la taille Dynamic Type du système).",
-            "Se aplica a toda la app (sustituye el tamaño Dynamic Type del sistema)."
+            "全 App 生效，覆盖系统动态字体设置。",
+            "全 App 生效，覆蓋系統動態字體設定。",
+            "Applies app-wide, overriding the system Dynamic Type setting.",
+            "アプリ全体に適用され、システムの Dynamic Type 設定を上書きします。",
+            "앱 전체에 적용되며 시스템 Dynamic Type 설정을 덮어씁니다.",
+            "Gilt für die ganze App und überschreibt die Dynamic-Type-Einstellung des Systems.",
+            "S’applique à toute l’app et remplace le réglage Dynamic Type du système.",
+            "Se aplica a toda la app y sustituye el ajuste Dynamic Type del sistema."
         ],
 
         "settings.faceID": ["面容解锁", "面容解鎖", "Face ID unlock", "Face ID ロック", "Face ID 잠금 해제", "Face ID-Entsperrung", "Déverrouillage Face ID", "Desbloqueo con Face ID"],
         "faceID.desc": [
-            "开启后，启动 App 或切到后台超过 30 秒再回来时需验证；验证可用面容或设备密码。",
-            "開啟後，啟動 App 或切到背景超過 30 秒再回來時需驗證；驗證可用面容或裝置密碼。",
-            "When on, launching the app or returning after 30+ seconds in the background requires Face ID or your device passcode.",
-            "オンにすると、アプリ起動時や 30 秒以上バックグラウンドから戻った時に Face ID またはデバイスパスコードが必要です。",
-            "켜면 앱 실행 시 또는 백그라운드에서 30초 이상 지난 뒤 돌아올 때 Face ID 또는 기기 암호가 필요합니다.",
-            "Wenn aktiv, ist beim App-Start oder nach über 30 Sekunden im Hintergrund Face ID oder der Gerätecode erforderlich.",
-            "Activé, le lancement de l’app ou le retour après plus de 30 s en arrière-plan exige Face ID ou le code de l’appareil.",
-            "Al activarlo, abrir la app o volver tras más de 30 s en segundo plano requiere Face ID o el código del dispositivo."
+            "开启后，启动 App 或后台停留超过 30 秒返回时需验证（面容或设备密码）。",
+            "開啟後，啟動 App 或背景停留超過 30 秒返回時需驗證（面容或裝置密碼）。",
+            "When on, launch or return after 30+ seconds in background requires Face ID or passcode.",
+            "オンにすると、起動時や 30 秒以上のバックグラウンド復帰時に Face ID またはパスコードが必要です。",
+            "켜면 앱 실행 시 또는 백그라운드 30초 이상 후 복귀 시 Face ID 또는 기기 암호가 필요합니다.",
+            "Aktiv: Beim Start oder nach über 30 Sekunden im Hintergrund ist Face ID oder Gerätecode erforderlich.",
+            "Activé, le lancement ou le retour après plus de 30 s en arrière-plan exige Face ID ou le code.",
+            "Al activarlo, abrir la app o volver tras más de 30 s en segundo plano requiere Face ID o código."
         ],
         "faceID.unavailable": ["此设备无法使用面容解锁", "此裝置無法使用面容解鎖", "Face ID is unavailable on this device", "このデバイスでは Face ID を使えません", "이 기기에서는 Face ID를 사용할 수 없습니다", "Face ID ist auf diesem Gerät nicht verfügbar", "Face ID n’est pas disponible sur cet appareil", "Face ID no está disponible en este dispositivo"],
         "faceID.notEnrolled": ["尚未设置面容，请先在系统设置里录入面容", "尚未設定面容，請先在系統設定裡錄入面容", "Face ID is not set up yet; enroll it in system Settings first", "Face ID が未設定です。先にシステム設定で登録してください", "Face ID가 설정되지 않았습니다. 먼저 시스템 설정에서 등록하세요", "Face ID ist noch nicht eingerichtet; bitte zuerst in den Systemeinstellungen einrichten", "Face ID n’est pas encore configuré ; configurez-le d’abord dans les Réglages système", "Face ID aún no está configurado; configúralo primero en Ajustes del sistema"],
@@ -189,24 +199,38 @@ enum L10n {
         "auth.lockout": ["面容已锁定，请用设备密码解锁", "面容已鎖定，請用裝置密碼解鎖", "Face ID is locked; unlock with your device passcode", "Face ID がロックされています。デバイスパスコードで解除してください", "Face ID가 잠겼습니다. 기기 암호로 잠금을 해제하세요", "Face ID ist gesperrt; bitte mit Gerätecode entsperren", "Face ID est verrouillé ; déverrouillez avec le code de l’appareil", "Face ID está bloqueado; desbloquea con el código del dispositivo"],
 
         "settings.storage": ["存储", "儲存空間", "Storage", "ストレージ", "저장 공간", "Speicher", "Stockage", "Almacenamiento"],
+        "settings.expandSection": ["点按展开", "點按展開", "Tap to expand", "タップして展開", "탭하여 펼치기", "Tippen zum Ausklappen", "Toucher pour déplier", "Toca para expandir"],
+        "settings.collapseSection": ["点按折叠", "點按折疊", "Tap to collapse", "タップして折りたたむ", "탭하여 접기", "Tippen zum Einklappen", "Toucher pour replier", "Toca para contraer"],
         "cache.total": ["缓存占用", "快取佔用", "Cache size", "キャッシュ使用量", "캐시 사용량", "Cache-Größe", "Taille du cache", "Tamaño de la caché"],
         "cache.attachments": ["AI 附件文件", "AI 附件檔案", "AI attachment files", "AI 添付ファイル", "AI 첨부 파일", "AI-Anhangdateien", "Pièces jointes IA", "Archivos adjuntos de IA"],
         "cache.backdrop": ["背景图内存缓存", "背景圖記憶體快取", "Backdrop image memory cache", "背景画像メモリキャッシュ", "배경 이미지 메모리 캐시", "Hintergrundbild-Speicher-Cache", "Cache mémoire de l’image de fond", "Caché en memoria de la imagen de fondo"],
         "cache.url": ["网络缓存（磁盘+内存）", "網路快取（磁碟+記憶體）", "Network cache (disk + memory)", "ネットワークキャッシュ（ディスク+メモリ）", "네트워크 캐시(디스크+메모리)", "Netzwerk-Cache (Festplatte + Speicher)", "Cache réseau (disque + mémoire)", "Caché de red (disco + memoria)"],
         "cache.temp": ["临时目录", "暫存目錄", "Temporary files", "一時ファイル", "임시 파일", "Temporäre Dateien", "Fichiers temporaires", "Archivos temporales"],
         "cache.clear": ["清理缓存", "清理快取", "Clear cache", "キャッシュを削除", "캐시 지우기", "Cache leeren", "Vider le cache", "Borrar caché"],
+        "cache.clearSelected": ["清理所选", "清理所選", "Clear selected", "選択項目を削除", "선택 항목 지우기", "Auswahl leeren", "Nettoyer la sélection", "Borrar seleccionados"],
+        "cache.selectHint": [
+            "勾选要清理的项目，可多选。",
+            "勾選要清理的項目，可多選。",
+            "Select the items to clear; multiple selection allowed.",
+            "削除する項目を選択してください（複数可）。",
+            "지울 항목을 선택하세요(복수 선택 가능).",
+            "Zu leerende Einträge auswählen (Mehrfachauswahl möglich).",
+            "Sélectionnez les éléments à nettoyer (sélection multiple).",
+            "Selecciona los elementos a borrar (selección múltiple)."
+        ],
+        "cache.selectedTotal": ["所选占用", "所選佔用", "Selected size", "選択項目の使用量", "선택 항목 사용량", "Auswahl-Größe", "Taille de la sélection", "Tamaño seleccionado"],
         "cache.clearing": ["清理中…", "清理中…", "Clearing…", "削除中…", "지우는 중…", "Wird geleert…", "Nettoyage…", "Borrando…"],
         "cache.refresh": ["重新计算", "重新計算", "Recalculate", "再計算", "다시 계산", "Neu berechnen", "Recalculer", "Recalcular"],
         "cache.confirmTitle": ["清理缓存？", "清理快取？", "Clear cache?", "キャッシュを削除しますか？", "캐시를 지울까요?", "Cache leeren?", "Vider le cache ?", "¿Borrar la caché?"],
         "cache.note": [
-            "只删 AI 附件文件、背景图内存缓存、网络缓存和临时文件；不删服务器、聊天记录文字、技能、记忆库和任何凭据。附件删掉后，历史消息里的附件将打不开。",
-            "只刪 AI 附件檔案、背景圖記憶體快取、網路快取和暫存檔案；不刪伺服器、聊天記錄文字、技能、記憶庫和任何憑據。附件刪掉後，歷史訊息裡的附件將打不開。",
-            "Deletes only AI attachment files, the backdrop memory cache, network cache and temporary files. Servers, chat text, skills, memory and credentials are kept. Deleted attachments in old messages will no longer open.",
-            "AI 添付ファイル、背景画像メモリキャッシュ、ネットワークキャッシュ、一時ファイルのみ削除します。サーバー、チャット本文、スキル、メモリ、認証情報は保持されます。削除した添付は過去のメッセージで開けなくなります。",
-            "AI 첨부 파일, 배경 이미지 메모리 캐시, 네트워크 캐시, 임시 파일만 삭제합니다. 서버, 채팅 텍스트, 스킬, 메모리, 자격 증명은 유지됩니다. 삭제된 첨부는 이전 메시지에서 열리지 않습니다.",
-            "Löscht nur AI-Anhangdateien, Hintergrundbild-Speicher-Cache, Netzwerk-Cache und temporäre Dateien. Server, Chattexte, Fähigkeiten, Gedächtnis und Zugangsdaten bleiben. Gelöschte Anhänge lassen sich in alten Nachrichten nicht mehr öffnen.",
-            "Supprime uniquement les pièces jointes IA, le cache mémoire du fond, le cache réseau et les fichiers temporaires. Serveurs, textes de chat, compétences, mémoire et identifiants sont conservés. Les pièces jointes supprimées ne s’ouvriront plus dans les anciens messages.",
-            "Solo borra archivos adjuntos de IA, la caché en memoria del fondo, la caché de red y archivos temporales. Se conservan servidores, textos de chat, habilidades, memoria y credenciales. Los adjuntos borrados ya no se abrirán en mensajes antiguos."
+            "仅删除勾选项目，不影响服务器、聊天、技能、记忆与凭据。删除的附件将无法在历史中打开。",
+            "僅刪除勾選項目，不影響伺服器、聊天、技能、記憶與憑據。刪除的附件將無法在歷史中開啟。",
+            "Deletes only selected items. Servers, chats, skills, memory and credentials are kept; deleted attachments will no longer open.",
+            "選択項目のみ削除。サーバー・チャット・スキル・メモリ・認証情報は保持され、削除した添付は開けなくなります。",
+            "선택 항목만 삭제합니다. 서버·채팅·스킬·메모리·자격 증명은 유지되며, 삭제된 첨부는 열리지 않습니다.",
+            "Löscht nur Ausgewähltes. Server, Chats, Fähigkeiten, Gedächtnis und Zugangsdaten bleiben; gelöschte Anhänge öffnen nicht mehr.",
+            "Supprime uniquement la sélection. Serveurs, chats, compétences, mémoire et identifiants sont conservés ; les pièces jointes supprimées ne s’ouvriront plus.",
+            "Solo borra lo seleccionado. Se conservan servidores, chats, habilidades, memoria y credenciales; los adjuntos borrados ya no se abrirán."
         ],
         "cache.cleared": ["已释放", "已釋放", "Freed", "解放しました", "확보했습니다", "Freigegeben", "Libéré", "Liberado"],
         "cache.skipped": ["个文件正在使用，未能删除", "個檔案正在使用，未能刪除", "file(s) in use could not be deleted", "個のファイルが使用中のため削除できませんでした", "개 파일이 사용 중이라 삭제하지 못했습니다", "Datei(en) in Verwendung konnten nicht gelöscht werden", "fichier(s) en cours d’utilisation non supprimés", "archivo(s) en uso no se pudieron borrar"],
@@ -299,12 +323,44 @@ enum AppTextSize: String, CaseIterable, Identifiable {
 
 // MARK: - 清理缓存
 
+/// 可选择性清理的缓存分项；勾选哪项只删哪项。
+enum CacheCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case attachments
+    case backdrop
+    case urlCache
+    case temporary
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .attachments: return "cache.attachments"
+        case .backdrop: return "cache.backdrop"
+        case .urlCache: return "cache.url"
+        case .temporary: return "cache.temp"
+        }
+    }
+
+    func bytes(in breakdown: CacheBreakdown) -> Int64 {
+        switch self {
+        case .attachments: return breakdown.attachments
+        case .backdrop: return breakdown.backdrop
+        case .urlCache: return breakdown.urlCache
+        case .temporary: return breakdown.temporary
+        }
+    }
+}
+
 struct CacheBreakdown {
     var attachments: Int64 = 0
     var backdrop: Int64 = 0
     var urlCache: Int64 = 0
     var temporary: Int64 = 0
     var total: Int64 { attachments + backdrop + urlCache + temporary }
+
+    func selectedTotal(_ selection: Set<CacheCategory>) -> Int64 {
+        selection.reduce(0) { $0 + $1.bytes(in: self) }
+    }
 }
 
 struct CacheClearResult {
@@ -327,19 +383,32 @@ enum CacheManager {
         )
     }
 
-    /// 真删：AIWorkspace 内容、临时目录内容、URLCache、背景图内存缓存。
+    /// 真删所选项：AIWorkspace 内容 / 临时目录内容 / URLCache / 背景图内存缓存，
+    /// 勾选哪项只删哪项，未勾选的不动。
     /// 不碰服务器/聊天记录文字/技能/记忆库/UserDefaults/Keychain。
-    /// 释放量 = 清理前占用 − 清理后占用（背景图随后重绘会重新生成少量缓存，
+    /// 释放量 = 所选项清理前占用 − 清理后占用（背景图随后重绘会重新生成少量缓存，
     /// 故释放量按清理当刻实测，不承诺长期保持）。
-    static func clear() -> CacheClearResult {
+    static func clear(_ selection: Set<CacheCategory>) -> CacheClearResult {
+        guard !selection.isEmpty else {
+            return CacheClearResult(freedBytes: 0, skippedFiles: 0)
+        }
         let before = measure()
         var skipped = 0
-        skipped += removeContents(of: aiWorkspaceURL)
-        skipped += removeContents(of: FileManager.default.temporaryDirectory)
-        URLCache.shared.removeAllCachedResponses()
-        BackdropImageCache.shared.clear()
+        if selection.contains(.attachments) {
+            skipped += removeContents(of: aiWorkspaceURL)
+        }
+        if selection.contains(.temporary) {
+            skipped += removeContents(of: FileManager.default.temporaryDirectory)
+        }
+        if selection.contains(.urlCache) {
+            URLCache.shared.removeAllCachedResponses()
+        }
+        if selection.contains(.backdrop) {
+            BackdropImageCache.shared.clear()
+        }
         let after = measure()
-        return CacheClearResult(freedBytes: max(0, before.total - after.total),
+        let freed = before.selectedTotal(selection) - after.selectedTotal(selection)
+        return CacheClearResult(freedBytes: max(0, freed),
                                 skippedFiles: skipped)
     }
 
@@ -407,8 +476,7 @@ enum BiometricAuth {
 
     /// deviceOwnerAuthentication：面容失败/锁定后系统自动给设备密码兜底。
     /// 返回 nil 表示成功，否则返回错误文案键。
-    static func authenticate(reason: String) async -> String? {
-        let context = LAContext()
+    static func authenticate(reason: String, context: LAContext = LAContext()) async -> String? {
         context.localizedFallbackTitle = nil // 用系统默认「输入密码」兜底入口
         do {
             let ok = try await context.evaluatePolicy(
@@ -437,13 +505,25 @@ enum BiometricAuth {
 
 /// 锁定状态机：启动即锁（若开启）；切后台超过 30 秒回前台再锁。
 /// 只认 .background 计时——面容/密码弹窗只触发 .inactive，不会误锁死循环。
+///
+/// 提速（Wen 反馈进入后反应慢）：①init 即预热 LAContext（canEvaluate 唤醒
+/// 生物识别守护进程，首次 evaluate 不再冷启动）；②验证由场景变 active /
+/// 根视图 onAppear 立即触发，不等锁定页 .task（那要等首帧渲染完才跑，
+/// 还和服务器列表/背景图渲染抢主线程）；③首次解锁前根视图不渲染内容页，
+/// 首帧只有锁定页，弹窗不排队；④遮罩/解锁无动画，成功立即进。
+/// 安全不降级：不用 allowableReuseDuration 复用旧验证，每次都真验证。
 @MainActor
 final class AppLockManager: ObservableObject {
     @Published private(set) var isLocked: Bool
     @Published private(set) var isAuthenticating = false
+    /// 本次进程是否已成功解锁过（或未开启锁定）：首次解锁前不渲染内容页提速，
+    /// 之后再锁保持内容页挂载，不丢导航/聊天状态。
+    @Published private(set) var hasEnteredContent: Bool
     @Published var errorKey: String?
 
     private var backgroundedAt: Date?
+    /// 预热好的 context，解锁直接用；每次验证后换新，避免状态残留。
+    private var prewarmedContext = LAContext()
     static let relockInterval: TimeInterval = 30
 
     var isEnabled: Bool {
@@ -451,7 +531,22 @@ final class AppLockManager: ObservableObject {
     }
 
     init() {
-        isLocked = UserDefaults.standard.bool(forKey: "faceIDLockEnabled")
+        let enabled = UserDefaults.standard.bool(forKey: "faceIDLockEnabled")
+        isLocked = enabled
+        hasEnteredContent = !enabled
+        if enabled { prewarm() }
+    }
+
+    /// 唤醒生物识别守护进程：canEvaluate 本身不弹窗，只做可用性查询+预热。
+    private func prewarm() {
+        var error: NSError?
+        _ = prewarmedContext.canEvaluatePolicy(
+            .deviceOwnerAuthentication, error: &error)
+    }
+
+    private var storedLanguage: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "appLanguage") ?? "")
+            ?? .zhHans
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
@@ -461,29 +556,49 @@ final class AppLockManager: ObservableObject {
                 backgroundedAt = Date()
             }
         case .active:
-            guard isEnabled, !isLocked, let since = backgroundedAt else { return }
-            backgroundedAt = nil
-            if Date().timeIntervalSince(since) > Self.relockInterval {
-                errorKey = nil
-                isLocked = true
+            if isEnabled, !isLocked, let since = backgroundedAt {
+                backgroundedAt = nil
+                if Date().timeIntervalSince(since) > Self.relockInterval {
+                    errorKey = nil
+                    isLocked = true
+                }
             }
+            // 变 active 的同一拍就发起验证，不等锁定页出现/首帧渲染
+            if isLocked { startUnlock() }
         default:
             break // .inactive（弹窗/下拉通知）不计时、不锁定
         }
+    }
+
+    /// 立即发起解锁（去重：正在验证/未锁定时直接返回）。根视图 onAppear 与
+    /// scenePhase 变 active 都调这里，谁先到谁触发，锁定页 .task 只作兜底。
+    func startUnlock() {
+        // 未 active 时调 evaluate 会被系统取消（appCancel），等变 active 再触发
+        guard isLocked, !isAuthenticating,
+              UIApplication.shared.applicationState == .active else { return }
+        Task { await unlock(language: storedLanguage) }
     }
 
     func unlock(language: AppLanguage) async {
         guard isLocked, !isAuthenticating else { return }
         isAuthenticating = true
         errorKey = nil
+        let context = prewarmedContext
         let failure = await BiometricAuth.authenticate(
-            reason: L10n.t("faceID.reasonUnlock", language))
+            reason: L10n.t("faceID.reasonUnlock", language), context: context)
+        // 用过的 context 换新并预热，下次再锁时同样快
+        prewarmedContext = LAContext()
+        prewarm()
         isAuthenticating = false
         if let failure {
             errorKey = failure
         } else {
             backgroundedAt = nil
-            isLocked = false
+            hasEnteredContent = true
+            // 无动画立即解锁（遮罩 transition 已去掉，这里再关隐式动画）
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { isLocked = false }
         }
     }
 }
@@ -559,9 +674,12 @@ struct AppExtrasSettingsSections: View {
     @State private var cacheBusy = false
     @State private var showClearConfirm = false
     @State private var clearResult: CacheClearResult?
+    /// 选择性清理勾选，默认全选。
+    @State private var selectedCache: Set<CacheCategory> = Set(CacheCategory.allCases)
 
     var body: some View {
-        GlassCard(title: L10n.t("settings.general", language)) {
+        GlassCard(title: L10n.t("settings.general", language),
+                  collapseKey: "general", defaultExpanded: false) {
             HStack {
                 Label(L10n.t("settings.language", language), systemImage: "globe")
                 Spacer()
@@ -580,7 +698,10 @@ struct AppExtrasSettingsSections: View {
             GlassDivider()
 
             VStack(alignment: .leading, spacing: 8) {
-                Label(L10n.t("settings.textSize", language), systemImage: "textformat.size")
+                // 不用 textformat.size：中文系统下该符号本地化成「大小」二字，
+                // 与标题「文字大小」重复。改纯图形的缩放箭头图标。
+                Label(L10n.t("settings.textSize", language),
+                      systemImage: "arrow.up.left.and.arrow.down.right")
                 Picker(L10n.t("settings.textSize", language), selection: $textSize) {
                     ForEach(AppTextSize.allCases) { size in
                         Text(size.title(language)).tag(size)
@@ -611,13 +732,18 @@ struct AppExtrasSettingsSections: View {
             }
         }
 
-        GlassCard(title: L10n.t("settings.storage", language)) {
+        GlassCard(title: L10n.t("settings.storage", language),
+                  collapseKey: "storage", defaultExpanded: false) {
             if let breakdown {
                 cacheRow("cache.total", breakdown.total, bold: true)
-                cacheRow("cache.attachments", breakdown.attachments)
-                cacheRow("cache.backdrop", breakdown.backdrop)
-                cacheRow("cache.url", breakdown.urlCache)
-                cacheRow("cache.temp", breakdown.temporary)
+                Text(L10n.t("cache.selectHint", language))
+                    .font(.footnote)
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                ForEach(CacheCategory.allCases) { category in
+                    cacheSelectRow(category, bytes: category.bytes(in: breakdown))
+                }
+                cacheRow("cache.selectedTotal",
+                         breakdown.selectedTotal(selectedCache), bold: true)
             } else {
                 HStack {
                     Text(L10n.t("cache.total", language))
@@ -646,11 +772,12 @@ struct AppExtrasSettingsSections: View {
                     showClearConfirm = true
                 } label: {
                     Label(cacheBusy ? L10n.t("cache.clearing", language)
-                                    : L10n.t("cache.clear", language),
+                                    : L10n.t("cache.clearSelected", language),
                           systemImage: "trash")
                 }
                 .buttonStyle(.glass)
-                .disabled(cacheBusy || breakdown == nil || breakdown?.total == 0)
+                .disabled(cacheBusy || selectedCache.isEmpty
+                          || (breakdown?.selectedTotal(selectedCache) ?? 0) == 0)
             }
         }
         .confirmationDialog(
@@ -658,12 +785,12 @@ struct AppExtrasSettingsSections: View {
             isPresented: $showClearConfirm,
             titleVisibility: .visible
         ) {
-            Button(L10n.t("cache.clear", language), role: .destructive) {
+            Button(L10n.t("cache.clearSelected", language), role: .destructive) {
                 Task { await clearCache() }
             }
             Button(L10n.t("common.cancel", language), role: .cancel) {}
         } message: {
-            Text(L10n.t("cache.note", language))
+            Text(clearConfirmMessage)
         }
         .task { await refreshBreakdown() }
     }
@@ -703,6 +830,45 @@ struct AppExtrasSettingsSections: View {
 
     // MARK: 缓存
 
+    /// 勾选行：整行点按勾选/取消，右侧显示该项占用。
+    private func cacheSelectRow(_ category: CacheCategory, bytes: Int64) -> some View {
+        let checked = selectedCache.contains(category)
+        return Button {
+            if checked {
+                selectedCache.remove(category)
+            } else {
+                selectedCache.insert(category)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(checked ? GlassTheme.accent
+                                             : GlassTheme.readableSecondary)
+                Text(L10n.t(category.titleKey, language))
+                Spacer()
+                Text(CacheManager.format(bytes))
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                    .monospacedDigit()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(cacheBusy)
+        .accessibilityLabel(L10n.t(category.titleKey, language))
+        .accessibilityValue(checked ? "✓" : "—")
+        .accessibilityAddTraits(checked ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// 确认框文案：列出所选项与所选占用，再接注意事项，只删勾选项名实一致。
+    private var clearConfirmMessage: String {
+        let names = CacheCategory.allCases
+            .filter { selectedCache.contains($0) }
+            .map { L10n.t($0.titleKey, language) }
+            .joined(separator: "、")
+        let size = CacheManager.format(breakdown?.selectedTotal(selectedCache) ?? 0)
+        return "\(names)（\(size)）\n\(L10n.t("cache.note", language))"
+    }
+
     private func cacheRow(_ key: String, _ bytes: Int64, bold: Bool = false) -> some View {
         HStack {
             Text(L10n.t(key, language))
@@ -732,10 +898,12 @@ struct AppExtrasSettingsSections: View {
 
     @MainActor
     private func clearCache() async {
+        let selection = selectedCache
+        guard !selection.isEmpty else { return }
         cacheBusy = true
         clearResult = nil
         let result = await Task.detached(priority: .utility) {
-            CacheManager.clear()
+            CacheManager.clear(selection)
         }.value
         clearResult = result
         cacheBusy = false
