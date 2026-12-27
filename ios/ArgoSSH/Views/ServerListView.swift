@@ -12,22 +12,17 @@ struct ServerListView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     if store.servers.isEmpty {
                         emptyState
                             .padding(.top, 60)
                     } else {
-                        VStack(spacing: GlassTheme.cardSpacing) {
+                        LazyVStack(spacing: GlassTheme.cardSpacing) {
                             ForEach(store.servers) { server in
                                 serverRow(server)
                             }
                         }
                     }
-                    Text(versionText)
-                        .font(.caption)
-                        .foregroundStyle(GlassTheme.readableSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
                 }
             }
             .padding(.horizontal, GlassTheme.pagePadding)
@@ -89,12 +84,6 @@ struct ServerListView: View {
                 Text("只删 App 里保存的这台服务器和它的 SSH 密码，不影响 VPS 本身和上面已部署的节点。")
             }
         }
-    }
-
-    private var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-        return "ArgoSSH v\(version) (\(build))"
     }
 
     private var emptyState: some View {
@@ -210,6 +199,7 @@ struct ServerEditView: View {
     @State private var draft: ServerProfile
     @State private var portText: String
     @State private var password: String
+    @State private var showPassword = false
     @State private var errorMessage: String?
     @State private var showDeleteConfirm = false
 
@@ -256,8 +246,26 @@ struct ServerEditView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
-                            SecureField("SSH 密码", text: $password)
-                                .glassField()
+                            HStack(spacing: 8) {
+                                Group {
+                                    if showPassword {
+                                        TextField("SSH 密码", text: $password)
+                                    } else {
+                                        SecureField("SSH 密码", text: $password)
+                                    }
+                                }
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                Button {
+                                    showPassword.toggle()
+                                } label: {
+                                    Image(systemName: showPassword ? "eye.slash" : "eye")
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(showPassword ? "隐藏密码" : "显示密码")
+                            }
+                            .glassField()
                         }
                     }
 

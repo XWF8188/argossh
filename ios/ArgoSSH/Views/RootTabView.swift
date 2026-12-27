@@ -1,10 +1,21 @@
 import SwiftUI
 
+extension Notification.Name {
+    /// AI 聊天消息列表手势滚动开始（RootTabView 收到即缩回展开的标签栏）
+    static let argosshChatScrollBegan = Notification.Name("argossh.chatScrollBegan")
+}
+
 /// ui-rework 分支：底部三标签（服务器 / AI 聊天 / 设置），主题来自移植的 APP 主题系统。
 struct RootTabView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab = 0
+    /// AI 聊天页标签栏：进页即缩成贴底长条，点长条浮出完整标签栏；
+    /// 展开后约 3.5 秒无操作自动再缩（点当前 AI 标签也可立即缩回）。
+    /// 系统 tabBarMinimizeBehavior 只能下滑缩成圆图标，达不到长条效果，
+    /// 故 AI 页隐藏系统栏 + 自定义长条/完整栏；其他页恢复系统栏。
+    @State private var aiTabExpanded = false
+    @State private var aiTabCollapseTask: Task<Void, Never>?
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -14,18 +25,47 @@ struct RootTabView: View {
             NavigationStack {
                 AIChatView()
             }
+            // 只给缩起长条预留固定高度；展开栏是 overlay 浮层不占布局。
+            // 若预留高度随展开变化，弹簧动画会让消息列表+输入栏逐帧重排
+            // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
+            .padding(.bottom, 30)
+            .toolbar(.hidden, for: .tabBar)
             .tabItem { Label("AI 聊天", systemImage: "bubble.left.and.bubble.right") }
             .tag(1)
             AppSettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(2)
         }
-        // 只在 AI 聊天页生效：消息列表向下滚动时标签栏自动缩成小条
-        // （像 Safari），回滚或触碰底部恢复；服务器/设置页不缩。
-        // tabBarMinimizeBehavior 是 TabView 级修饰符，靠选中标签动态
-        // 切换行为来限定范围。输入框在聊天页底部 VStack 内，键盘弹起
-        // 时系统把整页上推，缩起的标签栏在键盘下方，不挡输入。
-        .tabBarMinimizeBehavior(selectedTab == 1 ? .onScrollDown : .never)
+        .overlay(alignment: .bottom) {
+            if selectedTab == 1 {
+                // 两栏常驻叠放，展开/缩回只动 offset+opacity（transform），
+                // 不触发布局重排；动画只挂在浮层上，不挂整个 TabView。
+                ZStack(alignment: .bottom) {
+                    collapsedTabBar
+                        .opacity(aiTabExpanded ? 0 : 1)
+                        .offset(y: aiTabExpanded ? 16 : 0)
+                        .allowsHitTesting(!aiTabExpanded)
+                    expandedTabBar
+                        .opacity(aiTabExpanded ? 1 : 0)
+                        .offset(y: aiTabExpanded ? 0 : 72)
+                        .allowsHitTesting(aiTabExpanded)
+                }
+                .animation(.spring(response: 0.32, dampingFraction: 0.9),
+                           value: aiTabExpanded)
+            }
+        }
+        // 聊天一开始手势滚动就立即平滑缩回（一次性动画，不逐帧跟手），
+        // 并取消 3.5 秒计时，避免计时在滚动中途触发与手势抢帧。
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshChatScrollBegan)) { _ in
+            if selectedTab == 1, aiTabExpanded { collapseAITabBar() }
+        }
+        .onChange(of: selectedTab) { _, tab in
+            // 进 AI 页默认缩成长条；离开 AI 页复位，系统栏自动恢复
+            aiTabCollapseTask?.cancel()
+            aiTabExpanded = false
+            _ = tab
+        }
         // 选中气泡跟随强调紫（日间 #5B3DF0 / 夜间 #9D8CFF），气泡呈浅紫半透，
         // 与标签栏玻璃协调；不设 tint 时系统默认灰气泡，与栏体色差突兀。
         .tint(GlassTheme.accent)
@@ -33,6 +73,89 @@ struct RootTabView: View {
         // 否则卡面按夜间色、文字按日间色，会黑卡黑字。
         .onAppear { syncTheme() }
         .onChange(of: colorScheme) { _, _ in syncTheme() }
+    }
+
+    /// 缩起状态：贴底长条（玻璃胶囊 + 中央把手线），点按展开
+    private var collapsedTabBar: some View {
+        Button {
+            expandAITabBar()
+        } label: {
+            Capsule()
+                .fill(GlassTheme.barSurface.opacity(0.94))
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                }
+                .overlay {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.35))
+                        .frame(width: 56, height: 5)
+                }
+                .frame(width: 240, height: 22)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 6)
+        .accessibilityLabel("展开标签栏")
+    }
+
+    /// 展开状态：完整三标签，可切换；点当前 AI 标签立即缩回
+    private var expandedTabBar: some View {
+        HStack(spacing: 4) {
+            tabBarItem(0, title: "服务器", icon: "server.rack")
+            tabBarItem(1, title: "AI 聊天", icon: "bubble.left.and.bubble.right")
+            tabBarItem(2, title: "设置", icon: "gearshape")
+        }
+        .padding(6)
+        .background(GlassTheme.barSurface.opacity(0.94), in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .overlay {
+            Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func tabBarItem(_ tab: Int, title: String, icon: String) -> some View {
+        let selected = selectedTab == tab
+        return Button {
+            if tab == selectedTab {
+                collapseAITabBar()
+            } else {
+                aiTabCollapseTask?.cancel()
+                aiTabExpanded = false
+                selectedTab = tab
+            }
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                Text(title)
+                    .font(.caption2)
+            }
+            .foregroundStyle(selected ? GlassTheme.accent : GlassTheme.readableSecondary)
+            .frame(width: 88, height: 52)
+            .background {
+                if selected {
+                    Capsule().fill(GlassTheme.accent.opacity(0.16))
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private func expandAITabBar() {
+        aiTabExpanded = true
+        aiTabCollapseTask?.cancel()
+        aiTabCollapseTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled { aiTabExpanded = false }
+        }
+    }
+
+    private func collapseAITabBar() {
+        aiTabCollapseTask?.cancel()
+        aiTabExpanded = false
     }
 
     private func syncTheme() {
@@ -50,7 +173,7 @@ struct AppSettingsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard(title: "外观") {
                         Picker("显示模式", selection: $appearance) {
                             ForEach(AppearanceMode.allCases, id: \.self) { mode in
@@ -79,12 +202,23 @@ struct AppSettingsView: View {
                         GlassDivider()
                         settingsLink("记忆库", icon: "brain") { AIMemoryLibraryView() }
                     }
+                    Text(versionText)
+                        .font(.caption)
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
                 }
                 .padding(GlassTheme.pagePadding)
             }
             .glassPage()
             .navigationTitle("设置")
         }
+    }
+
+    private var versionText: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return "ArgoSSH v\(version) (\(build))"
     }
 
     private func settingsLink<Destination: View>(

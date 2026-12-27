@@ -48,30 +48,64 @@ struct AISelectableText: UIViewRepresentable {
         return textView
     }
 
+    /// 缓存上次富文本与测量结果：滚动重绘时不做富文本深比较、不反复排版测量
+    final class Coordinator {
+        var lastAttributed: NSAttributedString?
+        var lastMaxLines: Int = -1
+        var cachedWidth: CGFloat = -1
+        var cachedSize: CGSize = .zero
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func updateUIView(_ textView: UITextView, context: Context) {
         if textView.textContainer.maximumNumberOfLines != maxLines {
             textView.textContainer.maximumNumberOfLines = maxLines
             textView.textContainer.lineBreakMode = maxLines > 0 ? .byTruncatingTail : .byWordWrapping
+            context.coordinator.cachedWidth = -1
         }
-        // 内容没变不重设，避免流式渲染打断用户正在进行的选择
-        if textView.attributedText != attributed {
-            textView.attributedText = attributed
+        // 同一对象（缓存命中）直接跳过；内容没变不重设，不打断选择
+        if context.coordinator.lastAttributed !== attributed {
+            if context.coordinator.lastAttributed != attributed {
+                textView.attributedText = attributed
+                context.coordinator.cachedWidth = -1
+            }
+            context.coordinator.lastAttributed = attributed
         }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? uiView.bounds.width
         guard width > 0, width.isFinite else { return nil }
+        let coordinator = context.coordinator
+        if coordinator.cachedWidth == width, coordinator.lastMaxLines == maxLines {
+            return coordinator.cachedSize
+        }
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         // 短文本按实际宽度收缩（用户气泡不被撑满），长文本换行占满
-        return CGSize(width: min(ceil(size.width), width), height: ceil(size.height))
+        let result = CGSize(width: min(ceil(size.width), width), height: ceil(size.height))
+        coordinator.cachedWidth = width
+        coordinator.lastMaxLines = maxLines
+        coordinator.cachedSize = result
+        return result
     }
 }
 
 // MARK: - 行内 Markdown → NSAttributedString
 
 extension AIInlineMarkdown {
+    /// 行内富文本缓存：同一文本+字号+颜色只解析一次，返回同一对象供身份比较
+    private static let nsCache = NSCache<NSString, NSAttributedString>()
+
     static func nsAttributed(_ text: String, baseFont: UIFont, baseColor: UIColor) -> NSAttributedString {
+        let key = "\(baseFont.fontName)|\(baseFont.pointSize)|\(baseColor)|\(text)" as NSString
+        if let hit = nsCache.object(forKey: key) { return hit }
+        let result = nsAttributedUncached(text, baseFont: baseFont, baseColor: baseColor)
+        nsCache.setObject(result, forKey: key)
+        return result
+    }
+
+    private static func nsAttributedUncached(_ text: String, baseFont: UIFont, baseColor: UIColor) -> NSAttributedString {
         guard let attr = try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {

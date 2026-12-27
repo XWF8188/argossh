@@ -271,20 +271,10 @@ struct LiquidGlassSurfaceModifier: ViewModifier {
             if floating, themeManager.liquidGlassEnabled, !reduceTransparency, !flat {
                 let intensity = themeManager.glassIntensity
                 let light = colorScheme != .dark
-                let ambientBlur = (light ? 44 : skin.shadowRadius * 1.8) * intensity
-                let ambientOpacity = (light ? 0.16 : skin.shadowOpacity * 0.85) * intensity
                 let dropBlur = (light ? 30 : skin.shadowRadius * 1.3) * intensity
                 let dropX = (light ? 3 : skin.shadowY * 0.35) * intensity
                 let dropY = (light ? 15 : skin.shadowY * 1.7) * intensity
                 let dropOpacity = (light ? 0.24 : skin.shadowOpacity * 1.3) * intensity
-                CachedShadowBackground(
-                    cornerRadius: cornerRadius,
-                    blur: ambientBlur,
-                    offsetX: 0,
-                    offsetY: 0,
-                    color: shadowColor,
-                    opacity: min(1, ambientOpacity)
-                )
                 CachedShadowBackground(
                     cornerRadius: cornerRadius,
                     blur: dropBlur,

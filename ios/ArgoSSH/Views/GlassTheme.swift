@@ -56,6 +56,9 @@ enum GlassTheme {
     static let statusPink = adaptive(light: "#C2185B", dark: "#FF7A9C")
     static let statusOrange = adaptive(light: "#9A5400", dark: "#FFB25E")
     static let statusRed = adaptive(light: "#C62828", dark: "#FF7A70")
+    /// 浮层栏面（标签长条/展开栏）：近实色填充不用 backdrop 模糊，
+    /// 展开/缩回动画与滚动合成时不逐帧重采样背景，避免卡顿。
+    static let barSurface = adaptive(light: "#F7F9FB", dark: "#16222E")
 }
 
 /// 全局固定背景：蓝/紫/粉光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
@@ -71,6 +74,7 @@ struct GlassBackground: View {
 struct GlassCard<Content: View>: View {
     var title: String?
     var footer: String?
+    var shadow: Bool = true
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -90,7 +94,7 @@ struct GlassCard<Content: View>: View {
         }
         .padding(GlassTheme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius, shadow: shadow)
     }
 }
 

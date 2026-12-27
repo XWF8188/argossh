@@ -15,7 +15,17 @@ enum AIMarkdownBlock: Equatable {
 }
 
 enum AIMarkdownParser {
+    /// 解析缓存：同一消息正文只解析一次，滚动/流式重绘不重解析
+    private static let cache = NSCache<NSString, NSArray>()
     static func parse(_ text: String) -> [AIMarkdownBlock] {
+        let key = text as NSString
+        if let hit = cache.object(forKey: key) as? [AIMarkdownBlock] { return hit }
+        let blocks = parseUncached(text)
+        cache.setObject(blocks as NSArray, forKey: key)
+        return blocks
+    }
+
+    private static func parseUncached(_ text: String) -> [AIMarkdownBlock] {
         var blocks: [AIMarkdownBlock] = []
         let lines = text.components(separatedBy: "\n")
         var i = 0
@@ -176,7 +186,17 @@ enum AIMarkdownParser {
 // MARK: - 行内样式（行内代码紫色高亮底）
 
 enum AIInlineMarkdown {
+    // 只在主线程 UI 调用；存 AttributedString 本体避免转 NS 丢 SwiftUI 样式
+    private static var attrCache: [String: AttributedString] = [:]
     static func attributed(_ text: String, baseFont: Font = .body) -> AttributedString {
+        if let hit = attrCache[text] { return hit }
+        let result = attributedUncached(text, baseFont: baseFont)
+        if attrCache.count > 500 { attrCache.removeAll() }
+        attrCache[text] = result
+        return result
+    }
+
+    private static func attributedUncached(_ text: String, baseFont: Font = .body) -> AttributedString {
         var attr = (try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
@@ -220,7 +240,7 @@ struct AICopyButton: View {
 
 // MARK: - Markdown 渲染（最终回复）
 
-struct AIMarkdownView: View {
+struct AIMarkdownView: View, Equatable {
     var text: String
 
     var body: some View {

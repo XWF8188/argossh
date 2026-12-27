@@ -526,7 +526,7 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: 0, wasNearBottom: true))
         XCTAssertFalse(AIScrollBottomLogic.showsBackToBottomButton(
             distanceFromBottom: 20, wasNearBottom: false))
-        // 明显不在底部：稳定显示（与跟随状态无关）
+        // 明显不在底部：默认参数下显示（实际 UI 另传生成/滚动状态）
         XCTAssertTrue(AIScrollBottomLogic.showsBackToBottomButton(
             distanceFromBottom: 200, wasNearBottom: true))
         XCTAssertTrue(AIScrollBottomLogic.showsBackToBottomButton(
@@ -538,6 +538,18 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(AIScrollBottomLogic.showsBackToBottomButton(
             distanceFromBottom: 60, wasNearBottom: false),
             "已显示时中间距离不消失")
+        // 思考/压缩运行中：不在底部也不显示
+        XCTAssertFalse(AIScrollBottomLogic.showsBackToBottomButton(
+            distanceFromBottom: 200, wasNearBottom: false,
+            isGenerating: true, isScrollActive: true))
+        // 屏幕静止（未滚动/停滚淡出后）：不在底部也不显示
+        XCTAssertFalse(AIScrollBottomLogic.showsBackToBottomButton(
+            distanceFromBottom: 200, wasNearBottom: false,
+            isGenerating: false, isScrollActive: false))
+        // 用户滚动中且不在底部、未生成：显示
+        XCTAssertTrue(AIScrollBottomLogic.showsBackToBottomButton(
+            distanceFromBottom: 200, wasNearBottom: false,
+            isGenerating: false, isScrollActive: true))
         // 滑回底部附近才隐藏
         XCTAssertTrue(AIScrollBottomLogic.isNearBottom(
             distanceFromBottom: AIScrollBottomLogic.hideThreshold, wasNearBottom: false))

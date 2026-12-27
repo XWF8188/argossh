@@ -157,9 +157,10 @@ enum AIConfirmPolicy {
     }
 }
 
-/// 回到底部浮钮可见性（纯逻辑，可单测）：只看距底部距离，不看跟随状态。
-/// 滞回防闪烁：离底超过 90 才显示，回到 30 以内才隐藏，
-/// 流式增长/键盘弹出造成的中间距离不会让按钮反复出现消失。
+/// 回到底部浮钮可见性（纯逻辑，可单测）：不在底部、且用户正在滚动
+/// （含停滚后约 1 秒的淡出窗口）才显示；思考/压缩运行中、屏幕静止
+/// 时一律隐藏。距底部判定带滞回：离底超过 90 才算不在底部，
+/// 回到 30 以内才算到底，中间距离保持原状态防闪烁。
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
@@ -170,8 +171,11 @@ enum AIScrollBottomLogic {
         return wasNearBottom
     }
 
-    static func showsBackToBottomButton(distanceFromBottom: Double, wasNearBottom: Bool) -> Bool {
-        !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
+    static func showsBackToBottomButton(distanceFromBottom: Double, wasNearBottom: Bool,
+                                        isGenerating: Bool = false,
+                                        isScrollActive: Bool = true) -> Bool {
+        if isGenerating || !isScrollActive { return false }
+        return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
     }
 }
 

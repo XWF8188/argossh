@@ -108,11 +108,13 @@ struct ServerStatusSection: View {
             errorMessage = "没存 SSH 密码，编辑这台服务器填上密码后就能看状态。"
             return
         }
-        loading = true
+        // 已有状态时后台静默刷新：不切 spinner、不无条件重绘整卡
+        if status == nil { loading = true }
         defer { loading = false }
         do {
-            status = try await SSHService.fetchStatus(server: server, password: password)
-            errorMessage = nil
+            let fresh = try await SSHService.fetchStatus(server: server, password: password)
+            if fresh != status { status = fresh }
+            if errorMessage != nil { errorMessage = nil }
         } catch let error as SSHService.StatusError {
             if status == nil { errorMessage = error.message }
         } catch {
@@ -142,7 +144,7 @@ struct StatusRing: View {
                     .trim(from: 0, to: min(max(percent / 100, 0), 1))
                     .stroke(gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: (percent >= 90 ? GlassTheme.statusRed : colors[0]).opacity(0.45), radius: 4)
+                    .shadow(color: (percent >= 90 ? GlassTheme.statusRed : colors[0]).opacity(0.35), radius: 2)
                 Text("\(Int(percent.rounded()))%")
                     .font(.caption.bold())
             }

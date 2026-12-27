@@ -66,7 +66,7 @@ struct DeployView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: GlassTheme.cardSpacing) {
+            LazyVStack(spacing: GlassTheme.cardSpacing) {
                 serverSection
                 statusSection
                 protocolSections

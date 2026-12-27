@@ -10,7 +10,7 @@ struct AIModelSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: GlassTheme.cardSpacing) {
+            LazyVStack(spacing: GlassTheme.cardSpacing) {
                 if ai.providers.isEmpty {
                     GlassCard {
                         Text("还没有服务商，点右上角 + 添加。API Key 只存手机 Keychain。")
@@ -126,7 +126,7 @@ struct AIProviderEditView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard(title: "服务商") {
                         VStack(spacing: 10) {
                             TextField("名称", text: $provider.name).glassField()
@@ -565,7 +565,7 @@ struct AISkillsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: GlassTheme.cardSpacing) {
+            LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
                     Label("已启用的技能会自动提供给助手，聊天里 /skill 名称 也可调用；已禁用的技能不能调用。skill-creator 启用时助手能用 create_skill 直接创建/更新技能落库。",
                           systemImage: "sparkles")
@@ -640,7 +640,7 @@ struct AISkillEditView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard(title: "技能") {
                         VStack(spacing: 10) {
                             TextField("名称（小写字母、数字、连字符），如 deploy-check", text: $skill.name)

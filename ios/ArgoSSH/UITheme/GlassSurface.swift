@@ -180,19 +180,17 @@ struct GlassGlossOverlay<Shape: InsettableShape>: View {
     var body: some View {
         ZStack {
             if !rimOnly {
+                // 流畅度：只保留主体高光层，颗粒/角部微光等最淡层去掉（视觉几乎不变）
                 bodyTint
                 veil
                 surfaceSheen
-                cornerHighlight
                 bottomRightShade
-                bottomBounce
                 if style == .glossy || style == nil || style == .clear || style == .shiny || style == .frosted {
                     specular
                 }
                 if style == .water || style == .clear {
                     innerGlow
                 }
-                grain
             }
             if showsRim {
                 innerRim
@@ -603,14 +601,7 @@ struct ThemedGlassCardModifier: ViewModifier {
                     if shadow {
                         let intensity = themeManager.glassIntensity
                         let light = colorScheme != .dark
-                        CachedShadowBackground(
-                            cornerRadius: cornerRadius,
-                            blur: (light ? 46 : skin.shadowRadius * 2.0) * intensity,
-                            offsetX: 0,
-                            offsetY: 0,
-                            color: shadowColor,
-                            opacity: min(1, (light ? 0.16 : skin.shadowOpacity * 0.9) * intensity)
-                        )
+                        // 单层阴影（原环境+投影双层合并，视觉接近、合成减半）
                         CachedShadowBackground(
                             cornerRadius: cornerRadius,
                             blur: (light ? 32 : skin.shadowRadius * 1.4) * intensity,

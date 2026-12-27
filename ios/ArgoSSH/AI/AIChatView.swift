@@ -238,6 +238,21 @@ final class AIChatEngine: ObservableObject {
                 var reasoningText = ""
                 var toolCalls: [AIToolCall] = []
                 let assistantIndex = conversation.messages.count
+                // 流式节流：逐字 delta 合并到约 30fps 再发布，避免整表逐字重绘
+                var lastFlush = ContinuousClock.now - .seconds(1)
+                @MainActor func flushStreaming(force: Bool = false) {
+                    let now = ContinuousClock.now
+                    guard force || now - lastFlush >= .milliseconds(33) else { return }
+                    lastFlush = now
+                    if conversation.messages.indices.contains(assistantIndex) {
+                        if conversation.messages[assistantIndex].content != assistantText {
+                            conversation.messages[assistantIndex].content = assistantText
+                        }
+                        if !reasoningText.isEmpty, conversation.messages[assistantIndex].reasoning != reasoningText {
+                            conversation.messages[assistantIndex].reasoning = reasoningText
+                        }
+                    }
+                }
                 conversation.messages.append(AIMessage(role: .assistant, content: ""))
                 var sawUsageThisRound = false
                 do {
@@ -272,10 +287,10 @@ final class AIChatEngine: ObservableObject {
                         switch event {
                         case .textDelta(let delta):
                             assistantText += delta
-                            conversation.messages[assistantIndex].content = assistantText
+                            flushStreaming()
                         case .reasoningDelta(let delta):
                             reasoningText += delta
-                            conversation.messages[assistantIndex].reasoning = reasoningText
+                            flushStreaming()
                         case .toolCalls(let calls):
                             toolCalls = calls
                         case .usage(let usage):
@@ -283,9 +298,10 @@ final class AIChatEngine: ObservableObject {
                             conversation.usage.add(usage)
                             conversation.contextTokens = usage.inputTokens
                         case .finished:
-                            break
+                            flushStreaming(force: true)
                         }
                     }
+                    flushStreaming(force: true)
                 } catch {
                     // 失败的这一截回复丢弃，重试时模型重新生成，避免重复/半截
                     if conversation.messages.indices.contains(assistantIndex) {
@@ -582,8 +598,12 @@ struct AIChatView: View {
     /// 自动滚动跟随：流式时跟到底；手动上滑后停，滑回底部/点浮钮恢复
     @State private var followBottom = true
     @State private var userDragging = false
-    /// 是否在底部（只由滚动位置决定，浮钮可见性只看它，不看跟随状态）
+    /// 是否在底部（只由滚动位置决定，带滞回防闪烁）
     @State private var isNearBottom = true
+    /// 用户滚动活跃（含停滚后约 1 秒淡出窗口）：回到底部浮钮只在此期间
+    /// 且不在底部、未生成时出现；思考运行中和屏幕静止时隐藏
+    @State private var isScrollActive = false
+    @State private var scrollIdleTask: Task<Void, Never>?
 
     private var engine: AIChatEngine { sessions.current }
 
@@ -607,7 +627,8 @@ struct AIChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: GlassTheme.cardSpacing) {
+                    // 懒加载：长对话只渲染可见区附近消息，滚动不全表布局
+                    LazyVStack(spacing: GlassTheme.cardSpacing) {
                         if engine.conversation.messages.isEmpty {
                             emptyState
                         }
@@ -647,7 +668,7 @@ struct AIChatView: View {
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 8)
-                        .onChanged { _ in userDragging = true }
+                        .onChanged { _ in if !userDragging { userDragging = true } }
                         .onEnded { _ in
                             // 等惯性滑动结束再放开，避免误判跟随状态
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
@@ -658,16 +679,44 @@ struct AIChatView: View {
                     Double(geo.contentSize.height - geo.contentOffset.y
                         - geo.containerSize.height)
                 } action: { _, distance in
-                    // 浮钮只看距底部距离（滞回防闪烁）：不在底部就稳定显示，
-                    // 手动滑动/流式增长/键盘弹出都不会让它忽隐忽现
+                    // 只在跨过滞回阈值时写状态：逐帧写 @State 会让整页
+                    // 每帧重绘（Markdown 重解析+全部 UITextView 重测），是拖影主因
                     let near = AIScrollBottomLogic.isNearBottom(
                         distanceFromBottom: distance, wasNearBottom: isNearBottom)
-                    if near != isNearBottom { isNearBottom = near }
-                    // 只有手动滑动才改变跟随状态；流式长高不算手动上滑
-                    if userDragging { followBottom = near }
+                    if near != isNearBottom {
+                        isNearBottom = near
+                        // 只有手动滑动才改变跟随状态；流式长高不算手动上滑
+                        if userDragging { followBottom = near }
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    // 只认用户手势滚动（拖动+惯性），程序自动跟随滚动不算
+                    if phase == .interacting || phase == .decelerating {
+                        // 通知根视图立即缩回展开的标签栏（与滚动解耦，
+                        // 一次性 transform 动画，不逐帧跟手）
+                        if phase == .interacting {
+                            NotificationCenter.default.post(
+                                name: .argosshChatScrollBegan, object: nil)
+                        }
+                        scrollIdleTask?.cancel()
+                        if !isScrollActive { isScrollActive = true }
+                    } else if isScrollActive {
+                        // 停滚约 1 秒后淡出
+                        scrollIdleTask?.cancel()
+                        scrollIdleTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                            if !Task.isCancelled {
+                                withAnimation(.easeOut(duration: 0.25)) { isScrollActive = false }
+                            }
+                        }
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if !isNearBottom {
+                    if AIScrollBottomLogic.showsBackToBottomButton(
+                        distanceFromBottom: isNearBottom ? 0 : 1000,
+                        wasNearBottom: isNearBottom,
+                        isGenerating: engine.isStreaming || engine.isCompacting,
+                        isScrollActive: isScrollActive) {
                         Button {
                             followBottom = true
                             isNearBottom = true
@@ -681,8 +730,11 @@ struct AIChatView: View {
                         .padding(.trailing, GlassTheme.pagePadding)
                         .padding(.bottom, 10)
                         .accessibilityLabel("回到底部并恢复跟随")
+                        .transition(.opacity)
                     }
                 }
+                .animation(.easeInOut(duration: 0.2), value: isScrollActive)
+                .animation(.easeInOut(duration: 0.2), value: engine.isStreaming)
                 .onChange(of: engine.conversation.messages.count) { _, _ in
                     if followBottom {
                         withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
@@ -998,12 +1050,13 @@ struct AIChatView: View {
                             && engine.conversation.messages.last?.id == message.id)
                 }
                 if !message.content.isEmpty || message.reasoning == nil {
-                    GlassCard {
+                    // 聊天卡关双层大模糊阴影：滚动时逐卡合成是拖影来源之一
+                    GlassCard(shadow: false) {
                         VStack(alignment: .leading, spacing: 8) {
                             if message.content.isEmpty {
                                 Text("…").foregroundStyle(GlassTheme.readableSecondary)
                             } else {
-                                AIMarkdownView(text: message.content)
+                                AIMarkdownView(text: message.content).equatable()
                             }
                             if !message.content.isEmpty {
                                 HStack {

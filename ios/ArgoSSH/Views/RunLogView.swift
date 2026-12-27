@@ -157,6 +157,7 @@ struct RunLogView: View {
         defer { backgroundKeeper.end() }
         let stream = SSHService.run(server: server, password: password, command: command)
         let task = Task { @MainActor in
+            var lastLinkExtract = ContinuousClock.now - .seconds(2)
             for await event in stream {
                 switch event {
                 case .log(let text):
@@ -177,7 +178,11 @@ struct RunLogView: View {
                     statusIsError = true
                     statusMessage = message
                 }
-                links = LinkExtractor.extract(from: logText)
+                // 链接提取扫全文，每块都跑是 O(n²)；节流到约 1 秒一次，结束时再全量提取
+                if ContinuousClock.now - lastLinkExtract >= .seconds(1) {
+                    lastLinkExtract = ContinuousClock.now
+                    links = LinkExtractor.extract(from: logText)
+                }
             }
             if isRunning {
                 isRunning = false
