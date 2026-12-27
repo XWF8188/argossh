@@ -248,9 +248,14 @@ geI40ZGqEcDtMppBrrBythiSBLa+FUWFvL3C4H/PQDSLbqI0T/M7ynTsi2yh6SrzDquecl
         XCTAssertTrue(skill.isBuiltIn)
         XCTAssertTrue(skill.isEnabled)
         XCTAssertTrue(AISkill.isValidName(skill.name))
-        XCTAssertTrue(skill.description.contains("呼叫 Muse"))
+        // 描述随界面语言（8 语），只断言各语言都有的 Muse 字样与工具名
+        XCTAssertTrue(skill.description.contains("Muse"))
+        XCTAssertTrue(skill.description.contains("send_task_to_muse"))
+        XCTAssertTrue(skill.description.contains("check_task_result"))
         XCTAssertTrue(skill.instructions.contains("send_task_to_muse"))
         XCTAssertTrue(skill.instructions.contains("check_task_result"))
-        XCTAssertTrue(AISkill.builtIns.contains(skill))
+        // builtIns/callMuse 是 computed var，每次访问新建实例（id 为新 UUID），
+        // 不能用 Equatable contains 比整值，按名称+内置标记认
+        XCTAssertTrue(AISkill.builtIns.contains { $0.name == skill.name && $0.isBuiltIn })
     }
 }

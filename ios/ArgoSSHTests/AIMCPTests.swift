@@ -56,8 +56,12 @@ final class AIMCPTests: XCTestCase {
         let body = #"{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"bad params"}}"#
         XCTAssertThrowsError(try AIMCPJSONRPC.parseResult(
             data: Data(body.utf8), contentType: "application/json", expectedID: 3)) { error in
-            XCTAssertTrue(error.localizedDescription.contains("-32602"))
-            XCTAssertTrue(error.localizedDescription.contains("bad params"))
+            // 错误文案随界面语言（8 语），断言只认语言无关部分：服务器 message
+            // 原样透传 + code 数字（负号字形/千分位随 locale 可能不同，只比数字串）。
+            // 失败时把实际文案打出来，方便定位是格式问题还是透传问题。
+            let text = error.localizedDescription
+            XCTAssertTrue(text.contains("bad params"), text)
+            XCTAssertTrue(text.filter(\.isNumber).contains("32602"), text)
         }
     }
 
