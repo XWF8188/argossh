@@ -23,6 +23,7 @@
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>
+		<string>iPhoneSimulator</string>
 	</array>
 	<key>NSExtension</key>
 	<dict>
