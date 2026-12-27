@@ -379,7 +379,11 @@ struct AIMemoryLibraryView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                    } else {
+                    }
+                    Text("记忆由 AI 在开启 /memory 的对话里写入，这里只能查看和删除，不能手动添加或编辑。关掉本对话记忆后，AI 不读也不写记忆库。")
+                        .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !ai.memories.isEmpty {
                         ForEach(ai.memories, id: \.id) { (entry: AIMemoryEntry) in
                             GlassCard {
                                 HStack(alignment: .top, spacing: 10) {

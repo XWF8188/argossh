@@ -165,13 +165,16 @@ struct RunLogView: View {
                 case .notice(let text):
                     logText += "[\(text)]\n"
                 case .finished:
+                    links = LinkExtractor.extract(from: logText)
                     isRunning = false
                     statusIsError = false
                     if let recovered = CommandParser.extractRecoveredCommand(from: logText) {
                         onRecoveredCommand?(recovered)
                         statusMessage = "执行完成。已恢复服务器上次的完整命令，关闭本页后命令预览和协议开关会同步为原设置。"
                     } else {
-                        statusMessage = "执行完成。节点链接在上面，点一条复制，或点右上角复制全部。"
+                        statusMessage = links.isEmpty
+                            ? "执行完成。"
+                            : "执行完成。节点链接在上面，点一条复制，或点右上角复制全部。"
                     }
                 case .failed(let message):
                     isRunning = false

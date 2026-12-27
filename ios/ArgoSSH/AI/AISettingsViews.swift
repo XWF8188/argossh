@@ -574,6 +574,12 @@ struct AISkillsView: View {
                 Text("已启用 \(ai.enabledSkills.count)/\(ai.skills.count)")
                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if filteredSkills.isEmpty {
+                    GlassCard {
+                        Text("没有匹配的技能。")
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                    }
+                }
                 ForEach(filteredSkills) { skill in
                     GlassCard {
                         HStack(spacing: 12) {
@@ -583,7 +589,7 @@ struct AISkillsView: View {
                                 HStack(spacing: 6) {
                                     Text(skill.name).font(.headline)
                                     if skill.isBuiltIn {
-                                        Text("内置").font(.caption2)
+                                        Text("内置 · 不可编辑").font(.caption2)
                                             .padding(.horizontal, 6).padding(.vertical, 2)
                                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                                     }
@@ -611,6 +617,7 @@ struct AISkillsView: View {
         .glassPage()
         .navigationTitle("技能")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "搜索技能")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { isAdding = true } label: { Image(systemName: "plus") }

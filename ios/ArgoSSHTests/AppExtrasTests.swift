@@ -30,6 +30,28 @@ final class AppExtrasTests: XCTestCase {
         XCTAssertEqual(AppTextSize.xlarge.dynamicTypeSize, .xxLarge)
     }
 
+    /// 聊天可选文本（UIKit）必须跟 App 文字大小走，不能只跟系统字号。
+    func testAIFontFollowsAppTextSize() {
+        XCTAssertEqual(AIFont.contentSizeCategory(for: .small), .small)
+        XCTAssertEqual(AIFont.contentSizeCategory(for: .standard), .large)
+        XCTAssertEqual(AIFont.contentSizeCategory(for: .large), .extraLarge)
+        XCTAssertEqual(AIFont.contentSizeCategory(for: .xlarge), .extraExtraLarge)
+        let key = "appTextSize"
+        let original = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let original {
+                UserDefaults.standard.set(original, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        UserDefaults.standard.set(AppTextSize.small.rawValue, forKey: key)
+        let small = AIFont.body().pointSize
+        UserDefaults.standard.set(AppTextSize.xlarge.rawValue, forKey: key)
+        let xlarge = AIFont.body().pointSize
+        XCTAssertLessThan(small, xlarge)
+    }
+
     func testCacheBreakdownTotalAndFormat() {
         let breakdown = CacheBreakdown(attachments: 100, backdrop: 200,
                                        urlCache: 300, temporary: 400)

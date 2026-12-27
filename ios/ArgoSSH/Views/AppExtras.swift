@@ -224,14 +224,14 @@ enum L10n {
         "servers.deleteThis": ["删除这台 VPS", "刪除這台 VPS", "Delete this VPS", "この VPS を削除", "이 VPS 삭제", "Diesen VPS löschen", "Supprimer ce VPS", "Eliminar este VPS"],
         "servers.deleteTitle": ["删除这台 VPS？", "刪除這台 VPS？", "Delete this VPS?", "この VPS を削除しますか？", "이 VPS를 삭제할까요?", "Diesen VPS löschen?", "Supprimer ce VPS ?", "¿Eliminar este VPS?"],
         "servers.deleteMsg": [
-            "只删 App 里保存的这台服务器和它的 SSH 密码，不影响 VPS 本身和上面已部署的节点。",
-            "只刪 App 裡儲存的這台伺服器和它的 SSH 密碼，不影響 VPS 本身和上面已部署的節點。",
-            "Only removes this server and its SSH password from the app. The VPS itself and deployed nodes are unaffected.",
-            "アプリに保存されたこのサーバーと SSH パスワードのみ削除します。VPS 本体とデプロイ済みノードには影響しません。",
-            "앱에 저장된 이 서버와 SSH 비밀번호만 삭제합니다. VPS 자체와 배포된 노드에는 영향이 없습니다.",
-            "Entfernt nur diesen Server und sein SSH-Passwort aus der App. Der VPS selbst und bereitgestellte Knoten bleiben unberührt.",
-            "Supprime uniquement ce serveur et son mot de passe SSH dans l’app. Le VPS et les nœuds déployés ne sont pas affectés.",
-            "Solo elimina este servidor y su contraseña SSH de la app. El VPS y los nodos desplegados no se ven afectados."
+            "只删 App 里保存的这台服务器、它的 SSH 密码和部署预设（含固定 Token），不影响 VPS 本身和上面已部署的节点。",
+            "只刪 App 裡儲存的這台伺服器、它的 SSH 密碼和部署預設（含固定 Token），不影響 VPS 本身和上面已部署的節點。",
+            "Only removes this server, its SSH password and its deploy preset (including any fixed token) from the app. The VPS itself and deployed nodes are unaffected.",
+            "アプリに保存されたこのサーバー、SSH パスワード、デプロイプリセット（固定トークンを含む）のみ削除します。VPS 本体とデプロイ済みノードには影響しません。",
+            "앱에 저장된 이 서버, SSH 비밀번호, 배포 프리셋(고정 토큰 포함)만 삭제합니다. VPS 자체와 배포된 노드에는 영향이 없습니다.",
+            "Entfernt nur diesen Server, sein SSH-Passwort und sein Bereitstellungs-Preset (inkl. festem Token) aus der App. Der VPS selbst und bereitgestellte Knoten bleiben unberührt.",
+            "Supprime uniquement ce serveur, son mot de passe SSH et son préréglage de déploiement (jeton fixe inclus) dans l’app. Le VPS et les nœuds déployés ne sont pas affectés.",
+            "Solo elimina este servidor, su contraseña SSH y su ajuste de despliegue (incluido el token fijo) de la app. El VPS y los nodos desplegados no se ven afectados."
         ],
         "servers.sort": ["服务器排序", "伺服器排序", "Reorder servers", "サーバー並び替え", "서버 순서 변경", "Server sortieren", "Réordonner les serveurs", "Reordenar servidores"],
         "servers.sortDone": ["完成排序", "完成排序", "Done reordering", "並び替え完了", "순서 변경 완료", "Sortieren fertig", "Réordonnancement terminé", "Reordenación terminada"],

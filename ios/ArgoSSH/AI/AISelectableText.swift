@@ -146,30 +146,52 @@ extension AIInlineMarkdown {
     }
 }
 
-// MARK: - 常用字体（与 SwiftUI 字号对齐，支持动态字体缩放）
+// MARK: - 常用字体（与 SwiftUI 字号对齐，跟随 App 文字大小设置缩放）
 
 enum AIFont {
-    static func body() -> UIFont { .preferredFont(forTextStyle: .body) }
-    static func headline() -> UIFont { .preferredFont(forTextStyle: .headline) }
+    /// App 文字大小档位 → UIKit 内容大小类别，与 AppTextSize.dynamicTypeSize 对齐。
+    /// SwiftUI 的 dynamicTypeSize 环境传不到 UIKit 的 preferredFont，
+    /// 不映射的话聊天可选文本（气泡/工具卡/代码块）不跟设置页字号走。
+    static func contentSizeCategory(for size: AppTextSize) -> UIContentSizeCategory {
+        switch size {
+        case .small: return .small
+        case .standard: return .large
+        case .large: return .extraLarge
+        case .xlarge: return .extraExtraLarge
+        }
+    }
+
+    private static var traits: UITraitCollection {
+        let raw = UserDefaults.standard.string(forKey: "appTextSize") ?? ""
+        let size = AppTextSize(rawValue: raw) ?? .standard
+        return UITraitCollection(preferredContentSizeCategory: contentSizeCategory(for: size))
+    }
+
+    private static func preferred(_ style: UIFont.TextStyle) -> UIFont {
+        .preferredFont(forTextStyle: style, compatibleWith: traits)
+    }
+
+    static func body() -> UIFont { preferred(.body) }
+    static func headline() -> UIFont { preferred(.headline) }
     static func title3Bold() -> UIFont {
-        .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .title3).pointSize, weight: .bold)
+        .systemFont(ofSize: preferred(.title3).pointSize, weight: .bold)
     }
     static func subheadlineBold() -> UIFont {
-        .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .bold)
+        .systemFont(ofSize: preferred(.subheadline).pointSize, weight: .bold)
     }
     static func footnoteItalic() -> UIFont {
-        let base = UIFont.preferredFont(forTextStyle: .footnote)
+        let base = preferred(.footnote)
         if let descriptor = base.fontDescriptor.withSymbolicTraits(.traitItalic) {
             return UIFont(descriptor: descriptor, size: base.pointSize)
         }
         return base
     }
     static func monoCallout() -> UIFont {
-        .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize,
+        .monospacedSystemFont(ofSize: preferred(.callout).pointSize,
                               weight: .regular)
     }
     static func monoCaption() -> UIFont {
-        .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption1).pointSize,
+        .monospacedSystemFont(ofSize: preferred(.caption1).pointSize,
                               weight: .regular)
     }
 }

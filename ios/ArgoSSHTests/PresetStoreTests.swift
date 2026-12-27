@@ -34,6 +34,25 @@ final class PresetStoreTests: XCTestCase {
 }
 
 extension PresetStoreTests {
+    /// 删服务器连主机兜底预设一起删：同主机重加不能带回旧预设（含固定 Token）。
+    func testDeleteServerAlsoClearsHostFallbackPreset() {
+        let server = ServerProfile(name: "旧机", host: "203.0.113.77", port: 22, username: "root")
+        var config = DeployConfig()
+        var vl = config.state(for: "vlpt"); vl.enabled = true
+        config.setState(vl, for: "vlpt")
+        config.agk = "ey-test-token"
+        PresetStore.save(config, server: server)
+        defer { PresetStore.delete(server: server) }
+        XCTAssertEqual(PresetStore.load(server: server).agk, "ey-test-token")
+
+        PresetStore.delete(server: server)
+        let readded = ServerProfile(name: "新机", host: "203.0.113.77", port: 22, username: "root")
+        defer { PresetStore.delete(server: readded) }
+        let loaded = PresetStore.load(server: readded)
+        XCTAssertTrue(loaded.enabledVariables.isEmpty, "删机后同主机重加串回了旧预设")
+        XCTAssertTrue(loaded.agk.isEmpty, "删机后固定 Token 还在")
+    }
+
     func testNewServerDoesNotInheritLegacyPreset() {
         // 旧版全局预设里存着置顶服务器的命令，新服务器绝不能继承它
         var legacy = DeployConfig()

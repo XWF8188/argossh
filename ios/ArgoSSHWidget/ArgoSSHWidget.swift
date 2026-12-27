@@ -116,7 +116,11 @@ struct ServerStatusWidgetView: View {
                     .font(.headline)
                     .lineLimit(1)
             }
-            if entry.host.isEmpty {
+            if !(1...65535).contains(entry.port) {
+                Text("SSH 端口不合法（要 1–65535），长按小组件 → 编辑改正")
+                    .font(.caption)
+                    .foregroundStyle(Color.primary.opacity(0.75))
+            } else if entry.host.isEmpty {
                 Text("长按小组件 → 编辑，填服务器地址和 SSH 端口")
                     .font(.caption)
                     .foregroundStyle(Color.primary.opacity(0.75))

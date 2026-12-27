@@ -853,7 +853,7 @@ struct AIChatView: View {
                 }
             }
             if engine.planMode {
-                Label("计划模式：只出方案，不执行任何服务器命令", systemImage: "list.bullet.clipboard")
+                Label("计划模式：只出方案，不执行任何工具（服务器/浏览器/记忆/技能/MCP）", systemImage: "list.bullet.clipboard")
                     .font(.footnote.bold())
                     .foregroundStyle(GlassTheme.onAccent)
                     .frame(maxWidth: .infinity)
@@ -1356,7 +1356,7 @@ struct AIChatView: View {
                 : "深度思考已开（\(ai.settings.reasoningEffort.title)）：思考越深越准，也越耗 Token。")
         case .plan(let value):
             engine.planMode = value ?? !engine.planMode
-            appendLocal(engine.planMode ? "计划模式已开：只出计划，不执行命令。" : "计划模式已关。")
+            appendLocal(engine.planMode ? "计划模式已开：只出计划，不执行任何工具（服务器/浏览器/记忆/技能/MCP）。" : "计划模式已关。")
         case .usage:
             let u = engine.conversation.usage
             var line = "Token 用量：总计 \(TokenUsage.exact(u.totalTokens)) · 输入 \(TokenUsage.exact(u.inputTokens)) · 缓存读取 \(TokenUsage.exact(u.cachedInputTokens)) · 缓存写入 \(TokenUsage.exact(u.cacheCreationTokens)) · 输出 \(TokenUsage.exact(u.outputTokens)) · 请求 \(u.requestCount) 次 · 当前上下文 \(TokenUsage.exact(engine.conversation.contextTokens))"

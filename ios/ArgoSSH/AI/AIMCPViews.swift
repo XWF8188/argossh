@@ -53,7 +53,7 @@ struct AIMCPServersView: View {
                         }
                     }
                 }
-                Text("只支持 Streamable HTTP 传输（响应可以是 JSON 或 SSE）。不支持在本机跑进程的 stdio 方式、不支持旧版 SSE 长连接端点、也不支持 OAuth 登录授权——这类服务器当前版本连不上，测试连接时会明说失败原因。MCP 请求直连服务器地址，不走聊天设置的 SOCKS5 代理；调用超时跟「聊天设置」的执行超时走。")
+                Text("只支持 Streamable HTTP 传输（响应可以是 JSON 或 SSE）。不支持在本机跑进程的 stdio 方式、不支持旧版 SSE 长连接端点、也不支持 OAuth 登录授权——这类服务器当前版本连不上，测试连接时会明说失败原因。MCP 请求直连服务器地址，不走聊天设置的 SOCKS5 代理；工具调用超时跟「聊天设置」的执行超时走，测试连接和拉工具列表固定 20 秒超时。")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -166,4 +166,11 @@ enum PresetStore {
     static func delete(serverID: UUID) {
         UserDefaults.standard.removeObject(forKey: key(for: serverID))
     }
+
+    /// 删服务器时连主机兜底预设一起删：预设里有固定 Token（agk），
+    /// 只删 ID 份会让同主机重加时把旧 Token 带回来。
+    static func delete(server: ServerProfile) {
+        delete(serverID: server.id)
+        UserDefaults.standard.removeObject(forKey: hostKey(for: server))
+    }
 }

@@ -456,7 +456,7 @@ struct DeployView: View {
     private var argoSection: some View {
         GlassCard(
             title: "Argo 隧道 CDN",
-            footer: "双向联动且互斥：Vless-ws-enc / Vmess-ws / Vless-xhttp-enc 三个协议同时只能开一个，来回切换时协议开关跟着切换、另外两个自动关闭；其余协议 Argo 为不开。固定域名和 Token 都留空就是临时隧道，重启后域名会变。"
+            footer: "双向联动且互斥：Vless-ws-enc / Vmess-ws / Vless-xhttp-enc 三个协议同时只能开一个，来回切换时协议开关跟着切换、另外两个自动关闭；其余协议 Argo 为不开。固定域名和 Token 都留空就是临时隧道，重启后域名会变。固定 Token 会随这台服务器的部署预设存在本机（不是 Keychain），删服务器时一并删除。"
         ) {
             VStack(spacing: 10) {
                 HStack(spacing: 12) {

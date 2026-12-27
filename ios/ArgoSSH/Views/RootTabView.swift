@@ -195,6 +195,9 @@ struct AppSettingsView: View {
                                 set: { themeManager.glassIntensity = $0 }
                             ), in: 0...1)
                         }
+                        // 液态玻璃关时卡面是实色，强度不起作用，滑杆禁用防误以为有效
+                        .disabled(!themeManager.liquidGlassEnabled)
+                        .opacity(themeManager.liquidGlassEnabled ? 1 : 0.45)
                     }
                     StatusThresholdSettingsSection()
                     AppExtrasSettingsSections()

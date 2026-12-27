@@ -128,9 +128,9 @@ enum AICommandConfirmMode: String, Codable, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .everyTime: return "每条普通命令执行前都弹窗确认。"
-        case .oncePerTurn: return "同一轮对话第一条普通命令确认后，本轮后续普通命令自动执行；发新消息的下一轮重新确认。"
-        case .destructiveOnly: return "普通命令直接执行，只有破坏性命令才弹窗。"
+        case .everyTime: return "每条普通命令和每次 MCP 工具调用前都弹窗确认。"
+        case .oncePerTurn: return "同一轮对话第一条普通命令确认后，本轮后续普通命令自动执行；MCP 工具单独记，第一回确认后本轮后续 MCP 调用自动执行。发新消息的下一轮重新确认。"
+        case .destructiveOnly: return "普通命令和 MCP 工具调用直接执行，只有破坏性命令才弹窗。"
         }
     }
 }
@@ -839,7 +839,7 @@ enum AIPlanGuard {
     static func toolsEnabled(planMode: Bool, hasServer: Bool) -> Bool {
         hasServer && !planMode
     }
-    static let blockedMessage = "计划模式下不执行命令，只出方案。关掉计划模式后再让我执行。"
+    static let blockedMessage = "计划模式下不执行任何工具（服务器/浏览器/记忆/技能/MCP），只出方案。关掉计划模式后再让我执行。"
 }
 
 // MARK: - 切后台断流重试决策

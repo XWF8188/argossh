@@ -77,7 +77,7 @@ struct ServerListView: View {
                 Button(L10n.t("common.delete", language), role: .destructive) {
                     if let server = pendingDelete {
                         store.delete(server)
-                        PresetStore.delete(serverID: server.id)
+                        PresetStore.delete(server: server)
                     }
                     pendingDelete = nil
                 }
@@ -300,7 +300,7 @@ struct ServerEditView: View {
             .confirmationDialog(L10n.t("servers.deleteTitle", language), isPresented: $showDeleteConfirm, titleVisibility: .visible) {
                 Button(L10n.t("common.delete", language), role: .destructive) {
                     store.delete(draft)
-                    PresetStore.delete(serverID: draft.id)
+                    PresetStore.delete(server: draft)
                     dismiss()
                 }
                 Button(L10n.t("common.cancel", language), role: .cancel) {}
