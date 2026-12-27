@@ -28,8 +28,8 @@ enum SSHAuthKind: String, Equatable {
 
     var displayName: String {
         switch self {
-        case .privateKey: return "私钥"
-        case .password: return "密码"
+        case .privateKey: return L10n.c("svc.authPrivateKey")
+        case .password: return L10n.c("svc.authPassword")
         }
     }
 }
@@ -68,25 +68,25 @@ enum SSHPrivateKeyError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .empty:
-            return "私钥不能为空。"
+            return L10n.c("svc.keyEmpty")
         case .unsupportedPEM:
-            return "这是 PEM 私钥，当前只支持 OpenSSH 私钥（以 BEGIN OPENSSH PRIVATE KEY 开头）。可用 ssh-keygen 转成 OpenSSH 格式后再粘贴。"
+            return L10n.c("svc.keyPEM")
         case .invalidFormat:
-            return "私钥解析失败：内容不是完整的 OpenSSH 私钥，或粘贴时少了行。确认包含 BEGIN/END 两行且中间内容完整。"
+            return L10n.c("svc.keyInvalid")
         case .unsupportedKeyType(let type):
-            return "不支持这种私钥类型（\(type)）。当前支持 OpenSSH 的 Ed25519、ECDSA P-256/P-384/P-521 和 RSA。"
+            return L10n.cf("svc.keyUnsupportedType", type)
         case .unsupportedCipher(let cipher):
-            return "不支持这种私钥加密方式（\(cipher)）。当前支持未加密，以及 aes128/192/256-ctr、aes128/192/256-cbc 加密的 OpenSSH 私钥。"
+            return L10n.cf("svc.keyUnsupportedCipher", cipher)
         case .unsupportedKDF(let kdf):
-            return "不支持这种私钥口令派生方式（\(kdf)）。OpenSSH 标准私钥应为 bcrypt。"
+            return L10n.cf("svc.keyUnsupportedKDF", kdf)
         case .passphraseRequired:
-            return "这把私钥有口令，请填写私钥口令。"
+            return L10n.c("svc.keyPassphraseRequired")
         case .incorrectPassphraseOrCorrupt:
-            return "私钥口令不对，或私钥内容已损坏。"
+            return L10n.c("svc.keyPassphraseWrong")
         case .roundsTooHigh(let rounds):
-            return "私钥口令轮数是 \(rounds)，超过当前上限 64，解密会过慢。可用 ssh-keygen -a 16 重新设置口令后再导入。"
+            return L10n.cf("svc.keyRoundsTooHigh", rounds)
         case .publicKeyMismatch:
-            return "私钥与其中记录的公钥不匹配，内容可能已损坏。"
+            return L10n.c("svc.keyPublicMismatch")
         }
     }
 }

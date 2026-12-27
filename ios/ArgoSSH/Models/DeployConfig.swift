@@ -9,8 +9,16 @@ struct ProtocolOption: Identifiable, Hashable {
     var id: String { variable }
 
     enum Group: String, CaseIterable {
-        case xray = "Xray 协议"
-        case singbox = "Sing-box 协议"
+        case xray
+        case singbox
+
+        /// 分组标题词条 key（View 层用 L10n.t 取，切换语言即时生效）
+        var titleKey: String {
+            switch self {
+            case .xray: return "deploy.groupXray"
+            case .singbox: return "deploy.groupSingbox"
+            }
+        }
     }
 }
 
@@ -50,26 +58,28 @@ struct ProtocolState: Codable, Equatable {
 /// WARP 出站组合，取值与官方生成器一致，空字符串 = 不套 WARP。
 struct WarpOption: Identifiable, Hashable {
     let value: String
-    let title: String
     var id: String { value.isEmpty ? "none" : value }
 
+    /// 选项文案词条 key（View 层用 L10n.t 取，切换语言即时生效）
+    var titleKey: String { "deploy.warp.\(id)" }
+
     static let all: [WarpOption] = [
-        .init(value: "", title: "不套 WARP（服务器本地 IP 出站）"),
-        .init(value: "s", title: "Sing-box 套 WARP IPv4+IPv6，Xray 本地 IP"),
-        .init(value: "s4", title: "Sing-box 套 WARP IPv4，Xray 本地 IP"),
-        .init(value: "s6", title: "Sing-box 套 WARP IPv6，Xray 本地 IP"),
-        .init(value: "x", title: "Sing-box 本地 IP，Xray 套 WARP IPv4+IPv6"),
-        .init(value: "x4", title: "Sing-box 本地 IP，Xray 套 WARP IPv4"),
-        .init(value: "x6", title: "Sing-box 本地 IP，Xray 套 WARP IPv6"),
-        .init(value: "s4x4", title: "Sing-box + Xray 同时套 WARP IPv4"),
-        .init(value: "s4x6", title: "Sing-box 套 WARP IPv4，Xray 套 WARP IPv6"),
-        .init(value: "s6x4", title: "Sing-box 套 WARP IPv6，Xray 套 WARP IPv4"),
-        .init(value: "s6x6", title: "Sing-box + Xray 同时套 WARP IPv6"),
-        .init(value: "sx4", title: "Sing-box 套 WARP IPv4+IPv6，Xray 套 WARP IPv4"),
-        .init(value: "sx6", title: "Sing-box 套 WARP IPv4+IPv6，Xray 套 WARP IPv6"),
-        .init(value: "s4x", title: "Sing-box 套 WARP IPv4，Xray 套 WARP IPv4+IPv6"),
-        .init(value: "s6x", title: "Sing-box 套 WARP IPv6，Xray 套 WARP IPv4+IPv6"),
-        .init(value: "sx", title: "Sing-box + Xray 同时套 WARP IPv4+IPv6"),
+        .init(value: ""),
+        .init(value: "s"),
+        .init(value: "s4"),
+        .init(value: "s6"),
+        .init(value: "x"),
+        .init(value: "x4"),
+        .init(value: "x6"),
+        .init(value: "s4x4"),
+        .init(value: "s4x6"),
+        .init(value: "s6x4"),
+        .init(value: "s6x6"),
+        .init(value: "sx4"),
+        .init(value: "sx6"),
+        .init(value: "s4x"),
+        .init(value: "s6x"),
+        .init(value: "sx"),
     ]
 }
 

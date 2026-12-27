@@ -11,6 +11,7 @@ struct RunLogView: View {
     var onRecoveredCommand: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
 
     @State private var logText: String = ""
     @State private var isRunning = true
@@ -53,18 +54,18 @@ struct RunLogView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if isRunning {
-                        Button("断开", role: .destructive) {
+                        Button(L10n.t("log.disconnect", language), role: .destructive) {
                             runTask?.cancel()
                         }
                     } else {
-                        Button("关闭") { dismiss() }
+                        Button(L10n.t("log.close", language)) { dismiss() }
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if isRunning {
                         ProgressView()
                     } else if !links.isEmpty {
-                        Button(copiedAll ? "已复制全部" : "复制全部链接") {
+                        Button(copiedAll ? L10n.t("log.copiedAll", language) : L10n.t("log.copyAll", language)) {
                             UIPasteboard.general.string = links.joined(separator: "\n")
                             copiedAll = true
                         }
@@ -84,7 +85,7 @@ struct RunLogView: View {
     private var logArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                Text(logText.isEmpty ? "准备中…" : logText)
+                Text(logText.isEmpty ? L10n.t("log.preparing", language) : logText)
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(Color(red: 0.62, green: 1.0, blue: 0.72))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,7 +108,7 @@ struct RunLogView: View {
 
     private var linksArea: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("节点 / 订阅链接（\(links.count) 条，点一条复制）")
+            Text(L10n.tf("log.linksTitle", language, links.count))
                 .font(.subheadline.bold())
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -164,11 +165,11 @@ struct RunLogView: View {
                     statusIsError = false
                     if let recovered = CommandParser.extractRecoveredCommand(from: logText) {
                         onRecoveredCommand?(recovered)
-                        statusMessage = "执行完成。已恢复服务器上次的完整命令，关闭本页后命令预览和协议开关会同步为原设置。"
+                        statusMessage = L10n.t("log.doneRecovered", language)
                     } else {
                         statusMessage = links.isEmpty
-                            ? "执行完成。"
-                            : "执行完成。节点链接在上面，点一条复制，或点右上角复制全部。"
+                            ? L10n.t("log.done", language)
+                            : L10n.t("log.doneLinks", language)
                     }
                 case .failed(let message):
                     isRunning = false
@@ -193,7 +194,7 @@ struct RunLogView: View {
             isRunning = false
             if statusMessage == nil {
                 statusIsError = true
-                statusMessage = "已断开。注意：服务器上的脚本可能还在继续跑，断开只是关掉这边的连接。"
+                statusMessage = L10n.t("log.disconnected", language)
             }
         }
     }

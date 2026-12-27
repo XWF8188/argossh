@@ -20,6 +20,8 @@ struct PendingMaintenance: Identifiable {
 struct DeployView: View {
     let server: ServerProfile
 
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+
     @State private var config: DeployConfig
 
     init(server: ServerProfile) {
@@ -42,8 +44,8 @@ struct DeployView: View {
         let names = ProtocolCatalog.all
             .filter { config.state(for: $0.variable).enabled }
             .map(\.title)
-        let base = "将部署到 \(server.displayName)（\(server.host)），共 \(names.count) 个协议：\(names.joined(separator: "、"))。若这台已装过 argosbx，旧节点链接可能失效。"
-        return repMode ? base + "本次命令末尾带 rep，按新变量调整并更新脚本。" : base
+        let base = L10n.tf("deploy.confirmMessage", language, server.displayName, server.host, names.count, names.joined(separator: L10n.t("deploy.listSeparator", language)))
+        return repMode ? base + L10n.t("deploy.confirmRepSuffix", language) : base
     }
 
     // 参数输入框随协议启用：没选相关协议时变灰禁用，不能输入
@@ -114,16 +116,16 @@ struct DeployView: View {
         .fullScreenCover(item: $runRequest) { request in
             RunLogView(server: server, title: request.title, command: request.command, onRecoveredCommand: request.onRecoveredCommand)
         }
-        .confirmationDialog(repMode ? "确定要调整并更新吗？" : "确定要一键部署吗？", isPresented: $confirmDeploy, titleVisibility: .visible) {
-            Button(repMode ? "开始调整并更新（rep）" : "开始部署") {
-                runRequest = RunRequest(title: repMode ? "调整并更新（rep）" : "一键部署", command: effectiveCommand)
+        .confirmationDialog(repMode ? L10n.t("deploy.confirmRepTitle", language) : L10n.t("deploy.confirmDeployTitle", language), isPresented: $confirmDeploy, titleVisibility: .visible) {
+            Button(repMode ? L10n.t("deploy.startRep", language) : L10n.t("deploy.startDeploy", language)) {
+                runRequest = RunRequest(title: repMode ? L10n.t("deploy.repAdjust", language) : L10n.t("deploy.deploy", language), command: effectiveCommand)
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.t("deploy.cancel", language), role: .cancel) {}
         } message: {
             Text(deployConfirmMessage)
         }
-        .confirmationDialog("确定要重置参数吗？", isPresented: $confirmResetParams, titleVisibility: .visible) {
-            Button("重置到初始命令", role: .destructive) {
+        .confirmationDialog(L10n.t("deploy.resetTitle", language), isPresented: $confirmResetParams, titleVisibility: .visible) {
+            Button(L10n.t("deploy.resetButton", language), role: .destructive) {
                 config = DeployConfig()
                 repMode = false
                 commandDraft = CommandBuilder.deployCommand(DeployConfig())
@@ -131,12 +133,12 @@ struct DeployView: View {
                 parseMessage = nil
                 copiedPreview = false
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.t("deploy.cancel", language), role: .cancel) {}
         } message: {
-            Text("协议开关、端口和全部参数恢复初始状态，命令代码回到初始样子。服务器列表和 SSH 密码/私钥不受影响。")
+            Text(L10n.t("deploy.resetMessage", language))
         }
         .confirmationDialog(
-            pendingMaintenance.map { "确定要\($0.title)吗？" } ?? "",
+            pendingMaintenance.map { L10n.tf("deploy.maintenanceConfirm", language, $0.title) } ?? "",
             isPresented: Binding(
                 get: { pendingMaintenance != nil },
                 set: { if !$0 { pendingMaintenance = nil } }
@@ -151,7 +153,7 @@ struct DeployView: View {
                 )
                 pendingMaintenance = nil
             }
-            Button("取消", role: .cancel) { pendingMaintenance = nil }
+            Button(L10n.t("deploy.cancel", language), role: .cancel) { pendingMaintenance = nil }
         } message: { pending in
             Text(pending.message)
         }
@@ -163,7 +165,7 @@ struct DeployView: View {
         GlassCard {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("服务器地址")
+                    Text(L10n.t("deploy.serverAddress", language))
                         .font(.headline)
                         .lineLimit(1)
                         .fixedSize()
@@ -176,7 +178,7 @@ struct DeployView: View {
                 NavigationLink {
                     AIChatView(preselectedServer: server)
                 } label: {
-                    Label("问 AI（已选这台为目标服务器）", systemImage: "sparkles")
+                    Label(L10n.t("deploy.askAI", language), systemImage: "sparkles")
                         .foregroundStyle(GlassTheme.accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
@@ -186,7 +188,7 @@ struct DeployView: View {
                 NavigationLink {
                     TerminalView(fixedServer: server)
                 } label: {
-                    Label("终端", systemImage: "terminal")
+                    Label(L10n.t("deploy.terminal", language), systemImage: "terminal")
                         .foregroundStyle(GlassTheme.accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
@@ -198,7 +200,7 @@ struct DeployView: View {
     }
 
     private var statusSection: some View {
-        GlassCard(title: "服务器状态") {
+        GlassCard(title: L10n.t("deploy.serverStatus", language)) {
             ServerStatusSection(server: server, detailed: true)
         }
     }
@@ -208,8 +210,8 @@ struct DeployView: View {
     private var protocolSections: some View {
         ForEach(ProtocolOption.Group.allCases, id: \.self) { group in
             GlassCard(
-                title: group.rawValue,
-                footer: group == .xray ? "打开开关启用协议，端口留空就是随机端口。至少选一个。" : nil
+                title: L10n.t(group.titleKey, language),
+                footer: group == .xray ? L10n.t("deploy.protocolFooter", language) : nil
             ) {
                 VStack(spacing: 0) {
                     let options = ProtocolCatalog.options(in: group)
@@ -237,7 +239,7 @@ struct DeployView: View {
             Toggle(isOn: bindingEnabled(option.variable)) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(option.title)
-                    Text(lockedByAlns ? "\(option.variable) · 需先开域名 IP 证书 TLS（alns）" : option.variable)
+                    Text(lockedByAlns ? L10n.tf("deploy.naiveLocked", language, option.variable) : option.variable)
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
                 }
@@ -245,7 +247,7 @@ struct DeployView: View {
             .tint(GlassTheme.accent)
             .disabled(lockedByOtherArgo || lockedByAlns)
             if state.enabled {
-                TextField("随机端口", text: bindingPort(option.variable))
+                TextField(L10n.t("deploy.randomPort", language), text: bindingPort(option.variable))
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 104)
@@ -316,14 +318,14 @@ struct DeployView: View {
 
     private func applyPastedCommand() {
         guard let result = CommandParser.parse(commandDraft) else {
-            parseMessage = "没认出变量，请粘贴完整的一键命令（变量组 + bash <(...) 形式）。"
+            parseMessage = L10n.t("deploy.parseFailed", language)
             return
         }
         var parsedConfig = result.config
         var extraNote = ""
         if !parsedConfig.alns, parsedConfig.state(for: "nvpt").enabled {
             parsedConfig.alns = true
-            extraNote = "Naiveproxy 需要域名 IP 证书 TLS（alns），已自动补开 alns。"
+            extraNote = L10n.t("deploy.naiveAutoAlns", language)
         }
         config = parsedConfig
         PresetStore.save(parsedConfig, server: server)
@@ -332,7 +334,7 @@ struct DeployView: View {
         let regenerated = CommandBuilder.deployCommand(parsedConfig) + (repMode ? " rep" : "")
         commandDraft = regenerated
         lastGeneratedCommand = regenerated
-        var message = "已解析 \(result.recognized) 个变量，协议开关和参数已按命令打开并保存。"
+        var message = L10n.tf("deploy.parsedVars", language, result.recognized)
         if !result.notes.isEmpty {
             message += result.notes.joined()
         }
@@ -354,7 +356,7 @@ struct DeployView: View {
         repMode = recovered.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(" rep")
         commandDraft = recovered
         lastGeneratedCommand = recovered
-        parseMessage = "已从服务器恢复上次完整命令，协议开关和参数已同步为原设置。"
+        parseMessage = L10n.t("deploy.recoveredCommand", language)
         copiedPreview = false
     }
 
@@ -395,36 +397,36 @@ struct DeployView: View {
     // MARK: - 全局参数
 
     private var globalSection: some View {
-        GlassCard(title: "全局参数") {
+        GlassCard(title: L10n.t("deploy.globalParams", language)) {
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
-                    TextField("UUID（留空随机）", text: $config.uuid)
+                    TextField(L10n.t("deploy.uuidPlaceholder", language), text: $config.uuid)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.system(.body, design: .monospaced))
                         .glassField()
-                    Button("生成") {
+                    Button(L10n.t("deploy.generate", language)) {
                         config.uuid = UUID().uuidString.lowercased()
                     }
                     .buttonStyle(.glass)
                 }
-                labeledField("Reality 域名", enabled: reymEnabled) {
+                labeledField(L10n.t("deploy.realityDomain", language), enabled: reymEnabled) {
                     TextField("apple.com", text: $config.reym)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
-                labeledField("节点名称前缀") {
-                    TextField("留空用协议名", text: $config.name)
+                labeledField(L10n.t("deploy.nodeNamePrefix", language)) {
+                    TextField(L10n.t("deploy.nodeNamePlaceholder", language), text: $config.name)
                         .multilineTextAlignment(.trailing)
                 }
                 HStack(spacing: 12) {
-                    Text("WARP 出站")
+                    Text(L10n.t("deploy.warpOutbound", language))
                         .fixedSize()
                     Spacer()
-                    Picker("WARP 出站", selection: $config.warp) {
+                    Picker(L10n.t("deploy.warpOutbound", language), selection: $config.warp) {
                         ForEach(WarpOption.all) { option in
-                            Text(option.title).tag(option.value)
+                            Text(L10n.t(option.titleKey, language)).tag(option.value)
                         }
                     }
                     .labelsHidden()
@@ -438,21 +440,21 @@ struct DeployView: View {
 
     private var subscriptionSection: some View {
         GlassCard(
-            title: "订阅链接",
-            footer: "开启后会给出 Clash/Mihomo、Sing-box 和聚合节点的订阅链接。"
+            title: L10n.t("deploy.subscription", language),
+            footer: L10n.t("deploy.subscriptionFooter", language)
         ) {
             VStack(spacing: 10) {
-                Toggle("启用订阅链接", isOn: $config.subEnabled)
+                Toggle(L10n.t("deploy.enableSubscription", language), isOn: $config.subEnabled)
                     .tint(GlassTheme.accent)
                 if config.subEnabled {
-                    labeledField("订阅密码") {
-                        TextField("留空默认 uuid 路径", text: $config.subid)
+                    labeledField(L10n.t("deploy.subscriptionPassword", language)) {
+                        TextField(L10n.t("deploy.subscriptionPasswordPlaceholder", language), text: $config.subid)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    labeledField("订阅端口") {
-                        TextField("留空随机", text: $config.subpt)
+                    labeledField(L10n.t("deploy.subscriptionPort", language)) {
+                        TextField(L10n.t("deploy.leaveEmptyRandom", language), text: $config.subpt)
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                     }
@@ -465,41 +467,41 @@ struct DeployView: View {
 
     private var argoSection: some View {
         GlassCard(
-            title: "Argo 隧道 CDN",
-            footer: "双向联动且互斥：Vless-ws-enc / Vmess-ws / Vless-xhttp-enc 三个协议同时只能开一个，来回切换时协议开关跟着切换、另外两个自动关闭；其余协议 Argo 为不开。固定域名和 Token 都留空就是临时隧道，重启后域名会变。固定 Token 会随这台服务器的部署预设存在本机（不是 Keychain），删服务器时一并删除。"
+            title: L10n.t("deploy.argoTitle", language),
+            footer: L10n.t("deploy.argoFooter", language)
         ) {
             VStack(spacing: 10) {
                 HStack(spacing: 12) {
-                    Text("Argo 隧道")
+                    Text(L10n.t("deploy.argoTunnel", language))
                         .fixedSize()
                     Spacer()
-                    Picker("Argo 隧道", selection: argoModeBinding) {
-                        Text("不开").tag("")
-                        Text("Vmess-ws 走 Argo").tag("vmpt")
-                        Text("Vless-ws-enc 走 Argo").tag("vwpt")
-                        Text("Vless-xhttp-enc 走 Argo（仅固定隧道）").tag("vxpt")
+                    Picker(L10n.t("deploy.argoTunnel", language), selection: argoModeBinding) {
+                        Text(L10n.t("deploy.argoOff", language)).tag("")
+                        Text(L10n.t("deploy.argoVmess", language)).tag("vmpt")
+                        Text(L10n.t("deploy.argoVlessWs", language)).tag("vwpt")
+                        Text(L10n.t("deploy.argoVlessXhttp", language)).tag("vxpt")
                     }
                     .labelsHidden()
                     .tint(GlassTheme.accent)
                 }
                 if !config.argoMode.isEmpty {
-                    Toggle("UDP（QUIC）模式", isOn: $config.agqcUDP)
+                    Toggle(L10n.t("deploy.udpMode", language), isOn: $config.agqcUDP)
                         .tint(GlassTheme.accent)
-                    labeledField("固定域名 agn") {
-                        TextField("留空临时隧道", text: $config.agn)
+                    labeledField(L10n.t("deploy.fixedDomain", language)) {
+                        TextField(L10n.t("deploy.tempTunnelPlaceholder", language), text: $config.agn)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    labeledField("固定 Token agk") {
+                    labeledField(L10n.t("deploy.fixedToken", language)) {
                         HStack(spacing: 8) {
                             if showToken {
-                                TextField("ey 开头的 Token", text: $config.agk)
+                                TextField(L10n.t("deploy.tokenPlaceholder", language), text: $config.agk)
                                     .multilineTextAlignment(.trailing)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                             } else {
-                                SecureField("ey 开头的 Token", text: $config.agk)
+                                SecureField(L10n.t("deploy.tokenPlaceholder", language), text: $config.agk)
                                     .multilineTextAlignment(.trailing)
                             }
                             Button {
@@ -508,7 +510,7 @@ struct DeployView: View {
                                 Image(systemName: showToken ? "eye.slash" : "eye")
                             }
                             .buttonStyle(.glass)
-                            .accessibilityLabel(showToken ? "隐藏 Token" : "显示 Token（可用第三方输入法）")
+                            .accessibilityLabel(showToken ? L10n.t("deploy.hideToken", language) : L10n.t("deploy.showToken", language))
                         }
                     }
                 }
@@ -522,42 +524,42 @@ struct DeployView: View {
         GlassCard {
             DisclosureGroup {
                 VStack(spacing: 10) {
-                    labeledField("CDN 优选 cfip", enabled: cfipEnabled) {
-                        TextField("留空默认优选域名", text: $config.cfip)
+                    labeledField(L10n.t("deploy.cdnPreferred", language), enabled: cfipEnabled) {
+                        TextField(L10n.t("deploy.cdnPreferredPlaceholder", language), text: $config.cfip)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    labeledField("CF 解析域名 cdnym", enabled: cdnymEnabled) {
-                        TextField("回源 CDN 时用", text: $config.cdnym)
+                    labeledField(L10n.t("deploy.cfDomain", language), enabled: cdnymEnabled) {
+                        TextField(L10n.t("deploy.cfDomainPlaceholder", language), text: $config.cdnym)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    Toggle("域名 IP 证书 TLS（alns）", isOn: alnsBinding)
+                    Toggle(L10n.t("deploy.alnsToggle", language), isOn: alnsBinding)
                         .tint(GlassTheme.accent)
-                    labeledField("HY2 端口跳跃 hyjpt", enabled: hyjptEnabled) {
-                        TextField("如 20000:30000", text: $config.hyjpt)
+                    labeledField(L10n.t("deploy.hy2PortHopping", language), enabled: hyjptEnabled) {
+                        TextField(L10n.t("deploy.hy2Placeholder", language), text: $config.hyjpt)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
                     HStack(spacing: 12) {
-                        Text("配置导出 ippz")
+                        Text(L10n.t("deploy.exportIppz", language))
                             .fixedSize()
                         Spacer()
-                        Picker("配置导出 ippz", selection: $config.ippz) {
-                            Text("自动").tag("")
-                            Text("导出 IPv4").tag("4")
-                            Text("导出 IPv6").tag("6")
+                        Picker(L10n.t("deploy.exportIppz", language), selection: $config.ippz) {
+                            Text(L10n.t("deploy.auto", language)).tag("")
+                            Text(L10n.t("deploy.exportIPv4", language)).tag("4")
+                            Text(L10n.t("deploy.exportIPv6", language)).tag("6")
                         }
                         .labelsHidden()
                         .tint(GlassTheme.accent)
                     }
-                    Toggle("开放所有端口（oap）", isOn: $config.oap)
+                    Toggle(L10n.t("deploy.openAllPorts", language), isOn: $config.oap)
                         .tint(GlassTheme.accent)
                     if config.oap {
-                        Text("警告：oap 会清空服务器的防火墙规则、开放全部端口。只在端口连不上时开一次，开完记得关掉这个开关。")
+                        Text(L10n.t("deploy.oapWarning", language))
                             .font(.footnote)
                             .foregroundStyle(GlassTheme.statusRed)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -565,7 +567,7 @@ struct DeployView: View {
                 }
                 .padding(.top, 10)
             } label: {
-                Text("高级选项")
+                Text(L10n.t("deploy.advanced", language))
                     .font(.headline)
                     .foregroundStyle(.primary)
             }
@@ -577,15 +579,15 @@ struct DeployView: View {
 
     private var previewSection: some View {
         GlassCard(
-            title: "部署命令预览",
-            footer: "命令可滑动选择复制；也可以把生成器或别处的一键命令粘贴进来，点「解析并应用」，上面的协议开关和参数会按命令自动打开并保存。点部署后 App 会 SSH 连上服务器执行这条命令。"
+            title: L10n.t("deploy.previewTitle", language),
+            footer: L10n.t("deploy.previewFooter", language)
         ) {
             VStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    Text("命令类型")
+                    Text(L10n.t("deploy.commandType", language))
                         .fixedSize()
                     Spacer()
-                    Picker("命令类型", selection: commandTypeBinding) {
+                    Picker(L10n.t("deploy.commandType", language), selection: commandTypeBinding) {
                         Text("curl").tag("curl")
                         Text("wget").tag("wget")
                     }
@@ -595,13 +597,13 @@ struct DeployView: View {
                     Button(role: .destructive) {
                         confirmResetParams = true
                     } label: {
-                        Label("重置", systemImage: "arrow.counterclockwise")
+                        Label(L10n.t("deploy.reset", language), systemImage: "arrow.counterclockwise")
                             .foregroundStyle(GlassTheme.statusOrange)
                     }
                     .buttonStyle(.glass)
                     .tint(GlassTheme.statusOrange)
                 }
-                TextField("部署命令", text: $commandDraft, axis: .vertical)
+                TextField(L10n.t("deploy.deployCommand", language), text: $commandDraft, axis: .vertical)
                     .font(.system(.footnote, design: .monospaced))
                     .lineLimit(3...10)
                     .textInputAutocapitalization(.never)
@@ -620,7 +622,7 @@ struct DeployView: View {
                         Button {
                             applyPastedCommand()
                         } label: {
-                            Label("解析并应用", systemImage: "wand.and.stars")
+                            Label(L10n.t("deploy.parseApply", language), systemImage: "wand.and.stars")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
@@ -630,7 +632,7 @@ struct DeployView: View {
                             commandDraft = effectiveCommand
                             parseMessage = nil
                         } label: {
-                            Label("恢复生成命令", systemImage: "arrow.uturn.backward")
+                            Label(L10n.t("deploy.restoreGenerated", language), systemImage: "arrow.uturn.backward")
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
@@ -661,7 +663,7 @@ struct DeployView: View {
                         UIPasteboard.general.string = effectiveCommand
                         copiedPreview = true
                     } label: {
-                        Label(copiedPreview ? "已复制" : "复制命令", systemImage: "doc.on.doc")
+                        Label(copiedPreview ? L10n.t("deploy.copied", language) : L10n.t("deploy.copyCommand", language), systemImage: "doc.on.doc")
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                     }
@@ -670,7 +672,7 @@ struct DeployView: View {
                     Button {
                         confirmDeploy = true
                     } label: {
-                        Label("一键部署", systemImage: "bolt.fill")
+                        Label(L10n.t("deploy.deploy", language), systemImage: "bolt.fill")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
@@ -685,25 +687,25 @@ struct DeployView: View {
     // MARK: - 维护
 
     private var maintenanceSection: some View {
-        GlassCard(title: "维护（已装过 argosbx 的服务器）") {
+        GlassCard(title: L10n.t("deploy.maintenanceTitle", language)) {
             VStack(spacing: 10) {
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                     spacing: 10
                 ) {
-                    maintenanceButton("查看节点", "list", icon: "list.bullet")
-                    maintenanceButton("重启服务", "res", icon: "arrow.clockwise",
-                                      confirm: "会重启服务器上的 argosbx 服务，节点会短暂中断几秒。")
-                    maintenanceButton("更新 Xray 内核", "upx", icon: "arrow.up.circle",
-                                      confirm: "会把服务器上的 Xray 内核更新到最新版，更新时节点会短暂中断。")
-                    maintenanceButton("更新 Sing-box 内核", "ups", icon: "arrow.up.circle",
-                                      confirm: "会把服务器上的 Sing-box 内核更新到最新版，更新时节点会短暂中断。")
-                    maintenanceButton("更新 Argo 内核", "upa", icon: "arrow.up.circle",
-                                      confirm: "会把服务器上的 Argo（cloudflared）更新到最新版，临时隧道域名可能会变。")
+                    maintenanceButton(L10n.t("deploy.viewNodes", language), "list", icon: "list.bullet")
+                    maintenanceButton(L10n.t("deploy.restartService", language), "res", icon: "arrow.clockwise",
+                                      confirm: L10n.t("deploy.restartConfirm", language))
+                    maintenanceButton(L10n.t("deploy.updateXray", language), "upx", icon: "arrow.up.circle",
+                                      confirm: L10n.t("deploy.updateXrayConfirm", language))
+                    maintenanceButton(L10n.t("deploy.updateSingbox", language), "ups", icon: "arrow.up.circle",
+                                      confirm: L10n.t("deploy.updateSingboxConfirm", language))
+                    maintenanceButton(L10n.t("deploy.updateArgo", language), "upa", icon: "arrow.up.circle",
+                                      confirm: L10n.t("deploy.updateArgoConfirm", language))
                     Button {
                         repMode.toggle()
                     } label: {
-                        Label(repMode ? "已加 rep（再点取消）" : "调整并更新（rep）", systemImage: "arrow.triangle.2.circlepath")
+                        Label(repMode ? L10n.t("deploy.repAdded", language) : L10n.t("deploy.repAdjust", language), systemImage: "arrow.triangle.2.circlepath")
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                             .frame(maxWidth: .infinity)
@@ -715,13 +717,13 @@ struct DeployView: View {
 
                 Button(role: .destructive) {
                     pendingMaintenance = PendingMaintenance(
-                        title: "卸载 argosbx",
+                        title: L10n.t("deploy.uninstallTitle", language),
                         subcommand: "del",
-                        message: "会删掉服务器上的 argosbx 和全部节点，这个操作不可恢复。",
+                        message: L10n.t("deploy.uninstallConfirm", language),
                         destructive: true
                     )
                 } label: {
-                    Label("卸载 argosbx（del）", systemImage: "exclamationmark.triangle.fill")
+                    Label(L10n.t("deploy.uninstallButton", language), systemImage: "exclamationmark.triangle.fill")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                 }

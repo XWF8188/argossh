@@ -103,13 +103,13 @@ enum AIMCPValidation {
         guard let parsed = URL(string: urlText),
               let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = parsed.host, !host.isEmpty else {
-            return "地址不合法：要以 https:// 开头并带主机名，如 https://example.com/mcp（http 只允许本机与私网地址）。"
+            return L10n.c("mcp.addrInvalid")
         }
         if parsed.user != nil || parsed.password != nil {
-            return "地址不能内嵌账号密码（如 https://user:pass@…）：令牌请填下面的令牌栏，只存 Keychain，不写进地址。"
+            return L10n.c("mcp.addrEmbeddedCredentials")
         }
         if scheme == "http", !allowsHTTPHost(host) {
-            return "「\(host)」是公网地址，必须用 https；http 只允许本机（127.0.0.1、localhost、::1）与私网（10.x、172.16–31.x、192.168.x、Tailscale 100.64–127.x 与 *.ts.net），否则令牌和工具参数会明文传输。"
+            return L10n.cf("mcp.addrPublicHTTP", host)
         }
         return nil
     }
@@ -118,10 +118,10 @@ enum AIMCPValidation {
     static func error(name: String, url: String,
                       existing: [AIMCPServerConfig], excludingID: UUID? = nil) -> String? {
         let n = name.trimmingCharacters(in: .whitespaces)
-        if n.isEmpty { return "名称不能为空。" }
+        if n.isEmpty { return L10n.c("mcp.nameEmpty") }
         if existing.contains(where: { $0.id != excludingID
             && $0.name.lowercased() == n.lowercased() }) {
-            return "已有名为「\(n)」的 MCP 服务器，换个名称（同名会让工具来源分不清）。"
+            return L10n.cf("mcp.nameDuplicate", n)
         }
         return endpointError(url: url)
     }
@@ -382,22 +382,22 @@ enum AIMCPJSONRPC {
             objects = parseSSE(data: data)
             if objects.isEmpty {
                 let preview = String(decoding: data.prefix(200), as: UTF8.self)
-                throw AIMCPError(message: "服务器返回的不是 JSON-RPC 响应：\(preview)")
+                throw AIMCPError(message: L10n.cf("mcp.notJSONRPC", preview))
             }
         }
         for obj in objects {
             if let expectedID, let id = obj["id"] as? Int, id != expectedID { continue }
             if let error = obj["error"] as? [String: Any] {
                 let code = error["code"] as? Int
-                let msg = error["message"] as? String ?? "未知错误"
-                throw AIMCPError(message: "MCP 服务器报错\(code.map { "（code \($0)）" } ?? "")：\(msg)")
+                let msg = error["message"] as? String ?? L10n.c("mcp.unknownError")
+                throw AIMCPError(message: code.map { L10n.cf("mcp.serverErrorCode", $0, msg) } ?? L10n.cf("mcp.serverError", msg))
             }
             if let result = obj["result"] as? [String: Any] { return result }
             if obj["result"] != nil {
-                throw AIMCPError(message: "MCP 响应 result 格式不对（不是对象）。")
+                throw AIMCPError(message: L10n.c("mcp.resultNotObject"))
             }
         }
-        throw AIMCPError(message: "MCP 响应里没有找到对应的 result（可能服务器只回了通知）。")
+        throw AIMCPError(message: L10n.c("mcp.resultMissing"))
     }
 
     /// SSE 解析：按空行分事件，data: 多行拼接，event:/id:/retry: 与注释行忽略，
@@ -466,15 +466,15 @@ enum AIMCPJSONRPC {
                 case "text":
                     if let text = block["text"] as? String, !text.isEmpty { parts.append(text) }
                 case "image":
-                    parts.append("[MCP 返回了图片内容，当前版本不显示图片，只保留这条说明]")
+                    parts.append(L10n.c("mcp.imageOmitted"))
                 case "audio":
-                    parts.append("[MCP 返回了音频内容，当前版本不播放音频，只保留这条说明]")
+                    parts.append(L10n.c("mcp.audioOmitted"))
                 case "resource", "resource_link":
                     let uri = (block["resource"] as? [String: Any])?["uri"] as? String
                         ?? block["uri"] as? String ?? ""
-                    parts.append("[MCP 返回了资源\(uri.isEmpty ? "" : "：\(uri)")，当前版本不展开资源内容]")
+                    parts.append(uri.isEmpty ? L10n.c("mcp.resourceOmitted") : L10n.cf("mcp.resourceOmittedURI", uri))
                 default:
-                    parts.append("[MCP 返回了暂不支持的内容块：\(block["type"] as? String ?? "未知类型")]")
+                    parts.append(L10n.cf("mcp.unsupportedBlock", block["type"] as? String ?? L10n.c("mcp.unknownType")))
                 }
             }
         }
@@ -486,9 +486,9 @@ enum AIMCPJSONRPC {
             parts.append(text)
         }
         var text = parts.joined(separator: "\n")
-        if text.isEmpty { text = "（MCP 工具无输出）" }
+        if text.isEmpty { text = L10n.c("mcp.noOutput") }
         if result["isError"] as? Bool == true {
-            text = "[失败] MCP 工具返回错误：\n" + text
+            text = "[失败] " + L10n.c("mcp.callFailed") + "\n" + text
         }
         return text
     }
@@ -499,7 +499,7 @@ enum AIMCPJSONRPC {
         if trimmed.isEmpty { return [:] }
         guard let data = trimmed.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AIMCPError(message: "工具参数不是合法的 JSON 对象，没有发送给 MCP 服务器：\(trimmed)")
+            throw AIMCPError(message: L10n.cf("mcp.argsNotJSON", trimmed))
         }
         return obj
     }
@@ -644,10 +644,10 @@ final class AIMCPClient {
         // （私网 http 放行，未加密靠私网+令牌，UI 已明示），
         // 不把令牌发到明文链路或非确切地址上。
         if let error = AIMCPValidation.endpointError(url: server.url) {
-            throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合规，已拒绝连接：\(error)请到 MCP 设置改地址（公网用 https，http 只允许本机与私网）。")
+            throw AIMCPError(message: L10n.cf("mcp.addrNoncompliant", server.name, error))
         }
         guard let url = server.endpointURL else {
-            throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合法：\(server.url)")
+            throw AIMCPError(message: L10n.cf("mcp.addrInvalidNamed", server.name, server.url))
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -725,20 +725,20 @@ final class AIMCPClient {
                                      timeoutSeconds: Int) -> String {
         switch error.code {
         case .timedOut:
-            return "连接 MCP 服务器「\(serverName)」超时（\(timeoutSeconds) 秒没响应），检查地址与服务器是否在运行。"
+            return L10n.cf("mcp.timeout", serverName, timeoutSeconds)
         case .cannotFindHost, .dnsLookupFailed:
-            return "找不到 MCP 服务器「\(serverName)」的主机名，检查地址拼写与网络。"
+            return L10n.cf("mcp.hostNotFound", serverName)
         case .networkConnectionLost:
-            return "与 MCP 服务器「\(serverName)」的网络连接已中断（请求发出后连接被断开，已自动重试一次仍失败）。多为 Tailscale/Surge 隧道切换或服务器重启，稍后重试；这不是令牌问题——令牌不对服务器会返回 HTTP 401 鉴权失败。"
+            return L10n.cf("mcp.connectionLost", serverName)
         case .cannotConnectToHost, .notConnectedToInternet:
-            return "连不上 MCP 服务器「\(serverName)」（\(error.localizedDescription)），检查地址、端口与服务器是否在运行，以及手机是否在同一私网/Tailscale 内。"
+            return L10n.cf("mcp.cannotConnect", serverName, error.localizedDescription)
         case .appTransportSecurityRequiresSecureConnection:
-            return "iOS 系统拦截了 MCP 服务器「\(serverName)」的明文 http 连接。公网地址请改 https；私网地址请确认在私网/Tailscale 内，或改用 MagicDNS 名字（*.ts.net）。"
+            return L10n.cf("mcp.httpBlocked", serverName)
         case .secureConnectionFailed, .serverCertificateUntrusted,
              .serverCertificateHasBadDate, .serverCertificateNotYetValid:
-            return "MCP 服务器「\(serverName)」的 HTTPS 证书校验失败，自签证书当前版本不支持，请换正式证书（不能拿 http 绕过公网证书问题；http 只允许本机与私网地址）。"
+            return L10n.cf("mcp.certFailed", serverName)
         default:
-            return "请求 MCP 服务器「\(serverName)」失败：\(error.localizedDescription)"
+            return L10n.cf("mcp.requestFailed", serverName, error.localizedDescription)
         }
     }
 
@@ -748,13 +748,13 @@ final class AIMCPClient {
                                  serverName: String, body: String) -> String {
         switch statusCode {
         case 401, 403:
-            return "MCP 服务器「\(serverName)」鉴权失败（HTTP \(statusCode)）：令牌不对、未填或没权限，检查令牌栏与服务器端令牌是否一致。这不是网络问题，服务器已收到请求并拒绝。"
+            return L10n.cf("mcp.authFailed", serverName, statusCode)
         case 404:
-            return "MCP 服务器「\(serverName)」\(method) 返回 HTTP 404（地址路径不对，或服务器不支持 Streamable HTTP 的这个端点）\(body.isEmpty ? "" : "：\(body)")"
+            return L10n.cf("mcp.http404", serverName, method, body.isEmpty ? "" : "：\(body)")
         case 405:
-            return "MCP 服务器「\(serverName)」\(method) 返回 HTTP 405（服务器不接受 POST，多半不是 Streamable HTTP 端点；旧版 SSE 长连接端点当前版本不支持）\(body.isEmpty ? "" : "：\(body)")"
+            return L10n.cf("mcp.http405", serverName, method, body.isEmpty ? "" : "：\(body)")
         default:
-            return "MCP 服务器「\(serverName)」\(method) 返回 HTTP \(statusCode)\(body.isEmpty ? "" : "：\(body)")"
+            return L10n.cf("mcp.httpOther", serverName, method, statusCode, body.isEmpty ? "" : "：\(body)")
         }
     }
 
@@ -812,7 +812,7 @@ final class AIMCPClient {
             guard let next = page.nextCursor else { return all }
             cursor = next
         }
-        throw AIMCPError(message: "MCP 服务器「\(server.name)」tools/list 分页超过 20 页，已停止（服务器可能一直返回 cursor）。")
+        throw AIMCPError(message: L10n.cf("mcp.pagingTooMany", server.name))
     }
 
     /// tools/call，返回文本结果（isError 带 [失败] 前缀）。脱敏由调用方统一做。

@@ -77,7 +77,7 @@ final class AIStore: ObservableObject {
         }
         var c = sanitized
         c.updatedAt = Date()
-        if c.title == "新聊天", let first = c.messages.first(where: { $0.role == .user }) {
+        if AppLanguage.allCases.contains(where: { c.title == L10n.t("store.newChat", $0) }), let first = c.messages.first(where: { $0.role == .user }) {
             c.title = String(first.content.prefix(24))
         }
         if let i = conversations.firstIndex(where: { $0.id == c.id }) {
@@ -155,19 +155,19 @@ final class AIStore: ObservableObject {
         let cleanInstr = AISecretRedactor.redacted(instructions, knownSecrets: knownSecrets)
         if let existing = skills.first(where: { $0.name.lowercased() == cleanName.lowercased() }) {
             if existing.isBuiltIn {
-                return "「\(cleanName)」是内置技能，不能覆盖，换个名称。"
+                return L10n.cf("store.skillBuiltIn", cleanName)
             }
             var updated = existing
             updated.description = cleanDesc
             updated.instructions = cleanInstr
             updated.isEnabled = true
-            if let error = upsertSkill(updated) { return "技能没有保存：\(error)" }
-            return "已更新技能「\(cleanName)」并启用，可在「技能」页查看。"
+            if let error = upsertSkill(updated) { return L10n.cf("store.skillNotSaved", error) }
+            return L10n.cf("store.skillUpdated", cleanName)
         }
         let skill = AISkill(name: cleanName, description: cleanDesc,
                             instructions: cleanInstr, isBuiltIn: false, isEnabled: true)
-        if let error = upsertSkill(skill) { return "技能没有保存：\(error)" }
-        return "已创建技能「\(cleanName)」并启用，可在「技能」页查看，聊天里用 /skill \(cleanName) 调用。"
+        if let error = upsertSkill(skill) { return L10n.cf("store.skillNotSaved", error) }
+        return L10n.cf("store.skillCreated", cleanName, cleanName)
     }
 
     func deleteSkill(_ skill: AISkill) {
@@ -338,7 +338,7 @@ final class AIStore: ObservableObject {
                     } catch {
                         let reason = AISecretRedactor.redacted(
                             error.localizedDescription, knownSecrets: [token])
-                        return (index, nil, "「\(server.name)」：\(reason)")
+                        return (index, nil, L10n.cf("store.mcpFetchFailed", server.name, reason))
                     }
                 }
             }
@@ -354,11 +354,11 @@ final class AIStore: ObservableObject {
                 let snapshot = servers[index]
                 guard let gated = applyMCPToolListGate(serverID: snapshot.id,
                                                        tools: tools) else {
-                    failures.append("「\(snapshot.name)」：拉取期间该服务器已被删除，本轮不使用它的工具。")
+                    failures.append(L10n.cf("store.mcpDeletedDuringFetch", snapshot.name))
                     continue
                 }
                 if !gated.server.isEnabled {
-                    failures.append("「\(snapshot.name)」：拉取期间该服务器已被停用，本轮不使用它的工具。")
+                    failures.append(L10n.cf("store.mcpDisabledDuringFetch", snapshot.name))
                     continue
                 }
                 switch gated.decision {
@@ -368,7 +368,7 @@ final class AIStore: ObservableObject {
                          toolListFingerprint: gated.fingerprint as String?)
                     }
                 case .changed:
-                    failures.append("「\(snapshot.name)」：工具清单已变化（工具增删或定义/描述/schema 改变），本轮不使用该服务器的工具。请到 MCP 设置查看新旧清单并重新确认（接受新清单，或拒绝并停用）。")
+                    failures.append(L10n.cf("store.mcpListChanged", snapshot.name))
                 }
             }
             if let failure { failures.append(failure) }

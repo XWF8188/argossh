@@ -438,7 +438,7 @@ struct ServerEditView: View {
                     privateKey: trimmedKey,
                     passphrase: privateKeyPassphrase.isEmpty ? nil : privateKeyPassphrase)
             } catch {
-                errorMessage = (error as? LocalizedError)?.errorDescription ?? "私钥解析失败。"
+                errorMessage = (error as? LocalizedError)?.errorDescription ?? L10n.t("server.privateKeyParseFailed", language)
                 return
             }
         }

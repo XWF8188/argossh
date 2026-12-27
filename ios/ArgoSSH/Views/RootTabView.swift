@@ -248,6 +248,7 @@ struct AppSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
             }
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

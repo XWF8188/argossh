@@ -39,10 +39,10 @@ struct AIClient {
     func validateProxy() throws {
         guard settings.socks5Enabled else { return }
         if settings.socks5Host.trimmingCharacters(in: .whitespaces).isEmpty {
-            throw AIClientError(message: "SOCKS5 代理已开启但主机为空，已阻止请求（不会改走直连）。到聊天设置填代理主机，或关掉 SOCKS5。")
+            throw AIClientError(message: L10n.c("client.socksHostEmpty"))
         }
         guard (1...65535).contains(settings.socks5Port) else {
-            throw AIClientError(message: "SOCKS5 端口 \(settings.socks5Port) 不合法（要 1–65535），已阻止请求（不会改走直连）。")
+            throw AIClientError(message: L10n.cf("client.socksPortInvalid", settings.socks5Port))
         }
     }
 
@@ -70,9 +70,9 @@ struct AIClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let ua = settings.userAgentMode == "自定义" ? settings.customUserAgent.trimmingCharacters(in: .whitespaces) : ""
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        req.setValue(ua.isEmpty ? "ArgoSSH/\(appVersion) (iOS)" : ua, forHTTPHeaderField: "User-Agent")
+        req.setValue(provider.effectiveUserAgent(settings: settings, appVersion: appVersion),
+                     forHTTPHeaderField: "User-Agent")
         if provider.protocolKind == .anthropicMessages {
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -87,16 +87,16 @@ struct AIClient {
     func fetchModels() async throws -> [String] {
         try validateProxy()
         if provider.kind.isOAuth {
-            throw AIClientError(message: "OpenAI (OAuth) 暂未接入：需要 ChatGPT 账号 OAuth 授权流程，目前不可用，请改用 API Key 服务商。")
+            throw AIClientError(message: L10n.c("client.oauthUnavailable"))
         }
         guard let url = provider.endpoint("models") else {
-            throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
+            throw AIClientError(message: L10n.cf("client.baseURLInvalid", provider.baseURL))
         }
         let (data, response) = try await makeSession().data(for: makeRequest(url: url, method: "GET"))
         try checkHTTP(response, data: data)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = obj["data"] as? [[String: Any]] else {
-            throw AIClientError(message: "模型列表格式不对，确认 Base URL 是 OpenAI 兼容接口。")
+            throw AIClientError(message: L10n.c("client.modelListFormat"))
         }
         return AIModelList.dedup(list.compactMap { $0["id"] as? String }.sorted())
     }
@@ -105,17 +105,17 @@ struct AIClient {
     /// 只拉到列表不算聊天可用（Key 权限/模型名/协议对不上都会在聊天这步暴露）。
     func testConnection() async throws -> String {
         let models = try await fetchModels()
-        let listLine = "模型列表：✓ 拉到 \(models.count) 个"
+        let listLine = L10n.cf("client.modelListOK", models.count)
         let model = provider.selectedModel.trimmingCharacters(in: .whitespaces)
         guard !model.isEmpty else {
-            return listLine + "\n聊天接口：未测（还没选模型，选一个再测）"
+            return listLine + L10n.c("client.chatUntested")
         }
         do {
             try await minimalChatProbe(model: model)
-            return listLine + "\n聊天接口：✓ 模型 \(model) 最小请求成功"
+            return listLine + L10n.cf("client.chatOK", model)
         } catch {
             throw AIClientError(message: listLine
-                + "\n聊天接口：✗ 模型 \(model) 最小请求失败：\(error.localizedDescription)")
+                + L10n.cf("client.chatFailed", model, error.localizedDescription))
         }
     }
 
@@ -123,7 +123,7 @@ struct AIClient {
         try validateProxy()
         let path = provider.protocolKind.chatEndpointPath
         guard let url = provider.endpoint(path) else {
-            throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
+            throw AIClientError(message: L10n.cf("client.baseURLInvalid", provider.baseURL))
         }
         var body: [String: Any]
         switch provider.protocolKind {
@@ -147,7 +147,7 @@ struct AIClient {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
             let body = String(decoding: data.prefix(300), as: UTF8.self)
-            throw AIClientError(message: "HTTP \(http.statusCode)：\(body)")
+            throw AIClientError(message: L10n.cf("client.httpError", http.statusCode, body))
         }
     }
 
@@ -160,7 +160,7 @@ struct AIClient {
             let task = Task {
                 do {
                     if provider.kind.isOAuth {
-                        throw AIClientError(message: "OpenAI (OAuth) 暂未接入：需要 ChatGPT 账号 OAuth 授权流程，目前不可用，请改用 API Key 服务商。")
+                        throw AIClientError(message: L10n.c("client.oauthUnavailable"))
                     }
                     try validateProxy()
                     switch provider.protocolKind {
@@ -380,7 +380,7 @@ struct AIClient {
     private func streamOpenAI(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool, mcpTools: [AIMCPResolvedTool],
                               into continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation) async throws {
         guard let url = provider.endpoint("chat/completions") else {
-            throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
+            throw AIClientError(message: L10n.cf("client.baseURLInvalid", provider.baseURL))
         }
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for m in history {
@@ -413,7 +413,7 @@ struct AIClient {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes { data.append(byte); if data.count > 500 { break } }
-            throw AIClientError(message: "HTTP \(http.statusCode)：\(String(decoding: data, as: UTF8.self))")
+            throw AIClientError(message: L10n.cf("client.httpError", http.statusCode, String(decoding: data, as: UTF8.self)))
         }
 
         var toolAccum: [Int: AIToolCall] = [:]
@@ -477,7 +477,7 @@ struct AIClient {
     private func streamAnthropic(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool, mcpTools: [AIMCPResolvedTool],
                                  into continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation) async throws {
         guard let url = provider.endpoint("messages") else {
-            throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
+            throw AIClientError(message: L10n.cf("client.baseURLInvalid", provider.baseURL))
         }
         var messages: [[String: Any]] = []
         for m in history {
@@ -528,7 +528,7 @@ struct AIClient {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes { data.append(byte); if data.count > 500 { break } }
-            throw AIClientError(message: "HTTP \(http.statusCode)：\(String(decoding: data, as: UTF8.self))")
+            throw AIClientError(message: L10n.cf("client.httpError", http.statusCode, String(decoding: data, as: UTF8.self)))
         }
 
         var usage = TokenUsage()
@@ -595,7 +595,7 @@ struct AIClient {
     private func streamResponses(system: String, history: [AIMessage], toolsEnabled: Bool, browserEnabled: Bool, memoryEnabled: Bool, skillCreatorEnabled: Bool, mcpTools: [AIMCPResolvedTool],
                                  into continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation) async throws {
         guard let url = provider.endpoint("responses") else {
-            throw AIClientError(message: "Base URL 不合法：\(provider.baseURL)")
+            throw AIClientError(message: L10n.cf("client.baseURLInvalid", provider.baseURL))
         }
         var input: [[String: Any]] = []
         for m in history {
@@ -642,7 +642,7 @@ struct AIClient {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes { data.append(byte); if data.count > 500 { break } }
-            throw AIClientError(message: "HTTP \(http.statusCode)：\(String(decoding: data, as: UTF8.self))")
+            throw AIClientError(message: L10n.cf("client.httpError", http.statusCode, String(decoding: data, as: UTF8.self)))
         }
 
         var toolAccum: [String: AIToolCall] = [:]   // item_id -> call
@@ -692,7 +692,7 @@ struct AIClient {
             case "error", "response.failed":
                 let message = (obj["message"] as? String)
                     ?? ((obj["response"] as? [String: Any])?["error"] as? [String: Any])?["message"] as? String
-                    ?? "Responses 请求失败"
+                    ?? L10n.c("client.responsesFailed")
                 throw AIClientError(message: message)
             default:
                 break

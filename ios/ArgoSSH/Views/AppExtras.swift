@@ -4,10 +4,10 @@ import UIKit
 
 // MARK: - 语言（AppLanguage + L10n 查表）
 //
-// 覆盖范围（名实边界）：三标签、设置页各项、服务器列表/添加编辑页主要文案、
-// 面容锁定页、缓存/字号/语言设置本身。部署页与 AI 聊天页本轮未接入（避免与
-// 并行改动冲突），下方 deploy.* / chat.* 词条已备好但尚未接线；其余未覆盖
-// 文案保持简体中文。切换即时生效，存 AppStorage("appLanguage")。
+// 覆盖范围：全 App 界面文案（标签/设置/服务器/部署/终端/AI 聊天及子页/弹窗/错误提示）
+// 8 语跟随，词条分表在 L10nDeploy/L10nChat/L10nAISettings/L10nServices。
+// 例外：服务器日志与命令原文、用户自填内容、
+// 发给模型的系统提示词。切换即时生效，存 AppStorage("appLanguage")。
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case zhHans, zhHant, en, ja, ko, de, fr, es
@@ -66,6 +66,106 @@ enum L10n {
         "settings.about": ["关于", "關於", "About", "情報", "정보", "Über", "À propos", "Acerca de"],
         "about.app": ["关于 ArgoSSH", "關於 ArgoSSH", "About ArgoSSH", "ArgoSSH について", "ArgoSSH 정보", "Über ArgoSSH", "À propos d’ArgoSSH", "Acerca de ArgoSSH"],
         "about.privacy": ["隐私政策", "隱私政策", "Privacy policy", "プライバシーポリシー", "개인정보 처리방침", "Datenschutz", "Politique de confidentialité", "Política de privacidad"],
+
+        "about.version": ["版本 %@", "版本 %@", "Version %@", "バージョン %@", "버전 %@", "Version %@", "Version %@", "Versión %@"],
+        "about.intro": [
+            "通过 SSH 在你的 VPS 上一键部署 argosbx 节点，带 AI 聊天、终端与服务器状态监控。",
+            "透過 SSH 在你的 VPS 上一鍵部署 argosbx 節點，帶 AI 聊天、終端與伺服器狀態監控。",
+            "Deploy argosbx nodes on your VPS over SSH in one tap, with AI chat, a terminal and server status monitoring.",
+            "SSH 経由で VPS に argosbx ノードをワンタップでデプロイ。AI チャット、ターミナル、サーバー状態監視付き。",
+            "SSH로 VPS에 argosbx 노드를 원터치 배포합니다. AI 채팅, 터미널, 서버 상태 모니터링 포함.",
+            "argosbx-Knoten per SSH mit einem Tipp auf deinem VPS bereitstellen, mit AI-Chat, Terminal und Serverstatus.",
+            "Déployez des nœuds argosbx sur votre VPS via SSH en un toucher, avec chat IA, terminal et état du serveur.",
+            "Despliega nodos argosbx en tu VPS por SSH con un toque, con chat IA, terminal y estado del servidor."
+        ],
+        "about.links": ["链接", "連結", "Links", "リンク", "링크", "Links", "Liens", "Enlaces"],
+        "about.homepage": ["项目主页", "專案主頁", "Project homepage", "プロジェクトホームページ", "프로젝트 홈페이지", "Projekt-Homepage", "Page du projet", "Página del proyecto"],
+        "about.acknowledgements": ["致谢", "致謝", "Acknowledgements", "謝辞", "감사의 글", "Danksagung", "Remerciements", "Agradecimientos"],
+        "about.ackBody": [
+            "节点脚本来自 yonggekkk 的 argosbx 项目，部署时从其仓库实时拉取，ArgoSSH 不打包该脚本，与其作者无隶属或背书关系。MIT 许可证，最低 iOS 26.0。",
+            "節點腳本來自 yonggekkk 的 argosbx 專案，部署時從其倉庫即時拉取，ArgoSSH 不打包該腳本，與其作者無隸屬或背書關係。MIT 授權條款，最低 iOS 26.0。",
+            "The node script comes from yonggekkk’s argosbx project and is fetched live from its repository at deploy time. ArgoSSH does not bundle it and is not affiliated with or endorsed by its author. MIT license, iOS 26.0 or later.",
+            "ノードスクリプトは yonggekkk の argosbx プロジェクトのもので、デプロイ時にリポジトリから取得します。ArgoSSH は同梱しておらず、作者との提携・推奨関係はありません。MIT ライセンス、iOS 26.0 以降。",
+            "노드 스크립트는 yonggekkk의 argosbx 프로젝트에서 가져오며 배포 시 저장소에서 실시간으로 받습니다. ArgoSSH는 이를 포함하지 않으며 저자와 제휴·보증 관계가 없습니다. MIT 라이선스, iOS 26.0 이상.",
+            "Das Knoten-Skript stammt aus yonggekkks argosbx-Projekt und wird bei der Bereitstellung live aus dessen Repository geladen. ArgoSSH bündelt es nicht und ist nicht mit dem Autor verbunden oder von ihm empfohlen. MIT-Lizenz, iOS 26.0 oder neuer.",
+            "Le script de nœud vient du projet argosbx de yonggekkk et est récupéré en direct depuis son dépôt lors du déploiement. ArgoSSH ne l’embarque pas et n’est ni affilié à son auteur ni approuvé par lui. Licence MIT, iOS 26.0 ou ultérieur.",
+            "El script de nodos procede del proyecto argosbx de yonggekkk y se descarga en directo desde su repositorio al desplegar. ArgoSSH no lo incluye y no está afiliado a su autor ni respaldado por él. Licencia MIT, iOS 26.0 o posterior."
+        ],
+
+        "backup.title": ["备份与恢复", "備份與還原", "Backup & Restore", "バックアップと復元", "백업 및 복원", "Sichern & Wiederherstellen", "Sauvegarde et restauration", "Copia de seguridad y restauración"],
+        "backup.includes": ["备份包含全部数据：", "備份包含全部資料：", "The backup includes all data:", "バックアップには全データが含まれます：", "백업에는 모든 데이터가 포함됩니다:", "Die Sicherung enthält alle Daten:", "La sauvegarde contient toutes les données :", "La copia incluye todos los datos:"],
+        "backup.m.servers": ["服务器配置（名称/地址/端口/用户名/登录优先顺序）", "伺服器設定（名稱/地址/連接埠/使用者名稱/登入優先順序）", "Server configs (name/address/port/username/login order)", "サーバー設定（名前/アドレス/ポート/ユーザー名/ログイン順）", "서버 설정(이름/주소/포트/사용자 이름/로그인 순서)", "Serverkonfigurationen (Name/Adresse/Port/Benutzername/Anmeldereihenfolge)", "Configurations des serveurs (nom/adresse/port/utilisateur/ordre de connexion)", "Configuraciones de servidores (nombre/dirección/puerto/usuario/orden de inicio)"],
+        "backup.m.presets": ["部署预设（每台服务器的协议与参数）", "部署預設（每台伺服器的協定與參數）", "Deploy presets (protocols and parameters per server)", "デプロイプリセット（サーバーごとのプロトコルとパラメータ）", "배포 프리셋(서버별 프로토콜과 매개변수)", "Bereitstellungs-Presets (Protokolle und Parameter je Server)", "Préréglages de déploiement (protocoles et paramètres par serveur)", "Ajustes de despliegue (protocolos y parámetros por servidor)"],
+        "backup.m.hostkeys": ["主机指纹记录（TOFU）", "主機指紋記錄（TOFU）", "Host key fingerprints (TOFU)", "ホスト鍵フィンガープリント（TOFU）", "호스트 키 지문(TOFU)", "Host-Key-Fingerabdrücke (TOFU)", "Empreintes de clés d’hôte (TOFU)", "Huellas de claves de host (TOFU)"],
+        "backup.m.providers": ["AI 服务商配置与当前使用中的服务商", "AI 服務商設定與目前使用中的服務商", "AI provider configs and the active provider", "AI プロバイダー設定と使用中のプロバイダー", "AI 제공자 설정과 현재 사용 중인 제공자", "AI-Anbieterkonfigurationen und aktiver Anbieter", "Configurations des fournisseurs IA et fournisseur actif", "Configuraciones de proveedores de IA y proveedor activo"],
+        "backup.m.chats": ["AI 聊天设置、聊天历史、已发送消息、打开中的会话", "AI 聊天設定、聊天記錄、已傳送訊息、開啟中的會話", "AI chat settings, history, sent messages and open chats", "AI チャット設定、履歴、送信済みメッセージ、開いているチャット", "AI 채팅 설정, 기록, 보낸 메시지, 열린 채팅", "AI-Chat-Einstellungen, Verlauf, gesendete Nachrichten und offene Chats", "Réglages du chat IA, historique, messages envoyés et chats ouverts", "Ajustes del chat IA, historial, mensajes enviados y chats abiertos"],
+        "backup.m.skills": ["技能（含自建）与启用状态", "技能（含自建）與啟用狀態", "Skills (including custom) and their enabled state", "スキル（自作を含む）と有効状態", "스킬(사용자 제작 포함)과 활성화 상태", "Fähigkeiten (inkl. eigene) und Aktivierungsstatus", "Compétences (y compris personnalisées) et leur état", "Habilidades (incluidas las personalizadas) y su estado"],
+        "backup.m.memory": ["记忆库", "記憶庫", "Memory library", "メモリライブラリ", "메모리 라이브러리", "Gedächtnisbibliothek", "Bibliothèque de mémoire", "Biblioteca de memoria"],
+        "backup.m.mcp": ["MCP 服务器配置与工具清单指纹", "MCP 伺服器設定與工具清單指紋", "MCP server configs and tool-list fingerprints", "MCP サーバー設定とツールリストのフィンガープリント", "MCP 서버 설정과 도구 목록 지문", "MCP-Serverkonfigurationen und Tool-Listen-Fingerabdrücke", "Configurations des serveurs MCP et empreintes des listes d’outils", "Configuraciones de servidores MCP y huellas de listas de herramientas"],
+        "backup.m.settings": ["状态阈值、外观/液态玻璃、语言、文字大小、设置页折叠状态", "狀態閾值、外觀/液態玻璃、語言、文字大小、設定頁折疊狀態", "Status thresholds, appearance/Liquid Glass, language, text size, settings collapse state", "状態のしきい値、外観/Liquid Glass、言語、文字サイズ、設定の折りたたみ状態", "상태 임계값, 외관/Liquid Glass, 언어, 글자 크기, 설정 접힘 상태", "Status-Schwellen, Darstellung/Liquid Glass, Sprache, Textgröße, Einklappstatus der Einstellungen", "Seuils d’état, apparence/Liquid Glass, langue, taille du texte, état replié des réglages", "Umbrales de estado, apariencia/Liquid Glass, idioma, tamaño del texto, estado contraído de ajustes"],
+        "backup.m.snippets": ["终端命令片段", "終端命令片段", "Terminal command snippets", "ターミナルコマンドスニペット", "터미널 명령 스니펫", "Terminal-Befehlsschnipsel", "Extraits de commandes du terminal", "Fragmentos de comandos del terminal"],
+        "backup.m.credentials": ["凭据：SSH 密码/私钥/私钥口令、API Key、SOCKS5 密码、MCP 令牌", "憑據：SSH 密碼/私鑰/私鑰口令、API Key、SOCKS5 密碼、MCP 令牌", "Credentials: SSH password/private key/passphrase, API keys, SOCKS5 password, MCP tokens", "認証情報：SSH パスワード/秘密鍵/パスフレーズ、API Key、SOCKS5 パスワード、MCP トークン", "자격 증명: SSH 비밀번호/개인 키/패스프레이즈, API Key, SOCKS5 비밀번호, MCP 토큰", "Zugangsdaten: SSH-Passwort/Privatschlüssel/Passphrase, API-Keys, SOCKS5-Passwort, MCP-Tokens", "Identifiants : mot de passe SSH/clé privée/phrase secrète, clés API, mot de passe SOCKS5, jetons MCP", "Credenciales: contraseña SSH/clave privada/frase de paso, claves API, contraseña SOCKS5, tokens MCP"],
+        "backup.noteEncrypted": [
+            "凭据只进加密备份，用你设的密码加密（PBKDF2 + AES-256-GCM）。忘记备份密码无法恢复凭据。面容解锁开关不随备份迁移。",
+            "憑據只進加密備份，用你設的密碼加密（PBKDF2 + AES-256-GCM）。忘記備份密碼無法還原憑據。面容解鎖開關不隨備份遷移。",
+            "Credentials go only into the encrypted backup, protected by your password (PBKDF2 + AES-256-GCM). If you forget the backup password, credentials cannot be recovered. The Face ID unlock switch does not migrate.",
+            "認証情報は暗号化バックアップにのみ入り、設定したパスワードで保護されます（PBKDF2 + AES-256-GCM）。パスワードを忘れると認証情報は復元できません。Face ID ロックのスイッチは移行されません。",
+            "자격 증명은 암호화된 백업에만 들어가며 설정한 비밀번호로 보호됩니다(PBKDF2 + AES-256-GCM). 백업 비밀번호를 잊으면 자격 증명을 복원할 수 없습니다. Face ID 잠금 스위치는 이전되지 않습니다.",
+            "Zugangsdaten kommen nur in die verschlüsselte Sicherung, geschützt durch dein Passwort (PBKDF2 + AES-256-GCM). Vergisst du das Sicherungspasswort, sind sie nicht wiederherstellbar. Der Face-ID-Schalter wird nicht mit übertragen.",
+            "Les identifiants ne vont que dans la sauvegarde chiffrée, protégée par votre mot de passe (PBKDF2 + AES-256-GCM). Si vous oubliez ce mot de passe, les identifiants sont irrécupérables. L’interrupteur Face ID ne migre pas.",
+            "Las credenciales solo van en la copia cifrada, protegida con tu contraseña (PBKDF2 + AES-256-GCM). Si olvidas la contraseña, las credenciales no se pueden recuperar. El interruptor de Face ID no se migra."
+        ],
+        "backup.notePlain": [
+            "明文备份不含任何凭据，导入后 SSH 密码/私钥、API Key、MCP 令牌需逐个重填。",
+            "明文備份不含任何憑據，匯入後 SSH 密碼/私鑰、API Key、MCP 令牌需逐個重填。",
+            "A plain backup contains no credentials; after importing, SSH passwords/private keys, API keys and MCP tokens must be re-entered one by one.",
+            "平文バックアップには認証情報が含まれません。インポート後、SSH パスワード/秘密鍵、API Key、MCP トークンを1つずつ再入力する必要があります。",
+            "평문 백업에는 자격 증명이 없습니다. 가져온 뒤 SSH 비밀번호/개인 키, API Key, MCP 토큰을 하나씩 다시 입력해야 합니다.",
+            "Eine unverschlüsselte Sicherung enthält keine Zugangsdaten; nach dem Import müssen SSH-Passwörter/Privatschlüssel, API-Keys und MCP-Tokens einzeln neu eingegeben werden.",
+            "Une sauvegarde en clair ne contient aucun identifiant ; après l’import, mots de passe SSH/clés privées, clés API et jetons MCP doivent être ressaisis un par un.",
+            "Una copia sin cifrar no contiene credenciales; tras importarla, las contraseñas SSH/claves privadas, claves API y tokens MCP deben volver a introducirse uno a uno."
+        ],
+        "backup.encryptedToggle": ["加密备份（含凭据）", "加密備份（含憑據）", "Encrypted backup (with credentials)", "暗号化バックアップ（認証情報含む）", "암호화 백업(자격 증명 포함)", "Verschlüsselte Sicherung (mit Zugangsdaten)", "Sauvegarde chiffrée (avec identifiants)", "Copia cifrada (con credenciales)"],
+        "backup.passwordPlaceholder": ["备份密码（至少 8 位）", "備份密碼（至少 8 位）", "Backup password (at least 8 characters)", "バックアップパスワード（8文字以上）", "백업 비밀번호(8자 이상)", "Sicherungspasswort (mindestens 8 Zeichen)", "Mot de passe de sauvegarde (8 caractères minimum)", "Contraseña de la copia (mínimo 8 caracteres)"],
+        "backup.passwordConfirm": ["再输入一次确认", "再輸入一次確認", "Enter again to confirm", "確認のため再入力", "확인하려면 다시 입력", "Zur Bestätigung erneut eingeben", "Saisissez à nouveau pour confirmer", "Introdúcela de nuevo para confirmar"],
+        "backup.export": ["导出备份文件", "匯出備份檔案", "Export backup file", "バックアップを書き出す", "백업 파일 내보내기", "Sicherungsdatei exportieren", "Exporter le fichier de sauvegarde", "Exportar archivo de copia"],
+        "backup.import": ["导入备份文件", "匯入備份檔案", "Import backup file", "バックアップを読み込む", "백업 파일 가져오기", "Sicherungsdatei importieren", "Importer le fichier de sauvegarde", "Importar archivo de copia"],
+        "backup.importNote": [
+            "导入会覆盖现有全部数据（先校验、失败自动回滚）。导入完成后请重启 App 使全部数据生效。",
+            "匯入會覆蓋現有全部資料（先校驗、失敗自動回滾）。匯入完成後請重啟 App 使全部資料生效。",
+            "Importing overwrites all current data (validated first, auto-rollback on failure). Restart the app afterwards so everything takes effect.",
+            "インポートは現在の全データを上書きします（事前検証、失敗時は自動ロールバック）。完了後、アプリを再起動してください。",
+            "가져오기는 현재 모든 데이터를 덮어씁니다(먼저 검증, 실패 시 자동 롤백). 완료 후 앱을 다시 시작하세요.",
+            "Der Import überschreibt alle aktuellen Daten (vorher geprüft, bei Fehler automatisches Zurücksetzen). Danach die App neu starten, damit alles wirkt.",
+            "L’import écrase toutes les données actuelles (validation préalable, retour automatique en cas d’échec). Redémarrez l’app ensuite pour tout appliquer.",
+            "La importación sobrescribe todos los datos actuales (validación previa, reversión automática si falla). Reinicia la app después para que todo surta efecto."
+        ],
+        "backup.exportFailed": ["导出失败：%@", "匯出失敗：%@", "Export failed: %@", "書き出しに失敗しました：%@", "내보내기 실패: %@", "Export fehlgeschlagen: %@", "Échec de l’export : %@", "Error al exportar: %@"],
+        "backup.exportDone": ["备份已导出。妥善保管备份文件与密码。", "備份已匯出。妥善保管備份檔案與密碼。", "Backup exported. Keep the file and password safe.", "バックアップを書き出しました。ファイルとパスワードを大切に保管してください。", "백업을 내보냈습니다. 파일과 비밀번호를 안전하게 보관하세요.", "Sicherung exportiert. Datei und Passwort sicher aufbewahren.", "Sauvegarde exportée. Conservez le fichier et le mot de passe en sécurité.", "Copia exportada. Guarda el archivo y la contraseña en un lugar seguro."],
+        "backup.readFailed": ["读取失败：%@", "讀取失敗：%@", "Read failed: %@", "読み込みに失敗しました：%@", "읽기 실패: %@", "Lesen fehlgeschlagen: %@", "Échec de lecture : %@", "Error de lectura: %@"],
+        "backup.importTitle": ["导入备份？", "匯入備份？", "Import backup?", "バックアップを読み込みますか？", "백업을 가져올까요?", "Sicherung importieren?", "Importer la sauvegarde ?", "¿Importar la copia?"],
+        "backup.importPassword": ["备份密码（明文备份留空）", "備份密碼（明文備份留空）", "Backup password (leave empty for plain backup)", "バックアップパスワード（平文の場合は空欄）", "백업 비밀번호(평문 백업은 비워 두기)", "Sicherungspasswort (bei unverschlüsselter Sicherung leer lassen)", "Mot de passe de sauvegarde (vide pour une sauvegarde en clair)", "Contraseña de la copia (vacía si no está cifrada)"],
+        "backup.validatePreview": ["校验并预览", "校驗並預覽", "Validate and preview", "検証してプレビュー", "검증하고 미리보기", "Prüfen und Vorschau", "Valider et prévisualiser", "Validar y previsualizar"],
+        "backup.importPasswordNote": [
+            "加密备份请填导出时设的密码；明文备份留空。校验通过后还会再确认一次覆盖。",
+            "加密備份請填匯出時設的密碼；明文備份留空。校驗通過後還會再確認一次覆蓋。",
+            "For an encrypted backup, enter the password set at export; leave empty for a plain backup. You will confirm the overwrite once more after validation.",
+            "暗号化バックアップは書き出し時のパスワードを入力し、平文の場合は空欄にしてください。検証後、上書きをもう一度確認します。",
+            "암호화 백업은 내보낼 때 설정한 비밀번호를 입력하고, 평문 백업은 비워 두세요. 검증 후 덮어쓰기를 한 번 더 확인합니다.",
+            "Bei verschlüsselter Sicherung das beim Export gesetzte Passwort eingeben; bei unverschlüsselter leer lassen. Nach der Prüfung wird das Überschreiben noch einmal bestätigt.",
+            "Pour une sauvegarde chiffrée, saisissez le mot de passe défini à l’export ; laissez vide pour une sauvegarde en clair. L’écrasement sera confirmé une seconde fois après validation.",
+            "Para una copia cifrada, introduce la contraseña fijada al exportar; déjala vacía si no está cifrada. Tras validar, confirmarás la sobrescritura una vez más."
+        ],
+        "backup.confirmOverwriteTitle": ["确认覆盖现有数据？", "確認覆蓋現有資料？", "Overwrite current data?", "現在のデータを上書きしますか？", "현재 데이터를 덮어쓸까요?", "Aktuelle Daten überschreiben?", "Écraser les données actuelles ?", "¿Sobrescribir los datos actuales?"],
+        "backup.overwrite": ["覆盖导入", "覆蓋匯入", "Overwrite and import", "上書きして読み込む", "덮어쓰고 가져오기", "Überschreiben und importieren", "Écraser et importer", "Sobrescribir e importar"],
+        "backup.previewWithCred": ["备份时间 %@，来自 App v%@，含凭据。现有服务器/AI 配置/聊天等全部数据将被覆盖，此操作不可撤销。", "備份時間 %@，來自 App v%@，含憑據。現有伺服器/AI 設定/聊天等全部資料將被覆蓋，此操作不可撤銷。", "Backup from %@, app v%@, includes credentials. All current data (servers, AI configs, chats…) will be overwritten. This cannot be undone.", "バックアップ日時 %@、アプリ v%@、認証情報を含みます。現在の全データ（サーバー、AI 設定、チャットなど）が上書きされます。取り消しできません。", "백업 시간 %@, 앱 v%@, 자격 증명 포함. 현재 모든 데이터(서버, AI 설정, 채팅 등)가 덮어써집니다. 되돌릴 수 없습니다.", "Sicherung vom %@, App v%@, enthält Zugangsdaten. Alle aktuellen Daten (Server, AI-Konfigurationen, Chats …) werden überschrieben. Nicht rückgängig zu machen.", "Sauvegarde du %@, app v%@, identifiants inclus. Toutes les données actuelles (serveurs, configurations IA, chats…) seront écrasées. Irréversible.", "Copia del %@, app v%@, incluye credenciales. Se sobrescribirán todos los datos actuales (servidores, configuraciones de IA, chats…). No se puede deshacer."],
+        "backup.previewNoCred": ["备份时间 %@，来自 App v%@，不含凭据，导入后需重填。现有服务器/AI 配置/聊天等全部数据将被覆盖，此操作不可撤销。", "備份時間 %@，來自 App v%@，不含憑據，匯入後需重填。現有伺服器/AI 設定/聊天等全部資料將被覆蓋，此操作不可撤銷。", "Backup from %@, app v%@, no credentials; re-enter them after importing. All current data (servers, AI configs, chats…) will be overwritten. This cannot be undone.", "バックアップ日時 %@、アプリ v%@、認証情報なし。インポート後に再入力が必要です。現在の全データ（サーバー、AI 設定、チャットなど）が上書きされます。取り消しできません。", "백업 시간 %@, 앱 v%@, 자격 증명 없음. 가져온 뒤 다시 입력해야 합니다. 현재 모든 데이터(서버, AI 설정, 채팅 등)가 덮어써집니다. 되돌릴 수 없습니다.", "Sicherung vom %@, App v%@, keine Zugangsdaten; danach neu eingeben. Alle aktuellen Daten (Server, AI-Konfigurationen, Chats …) werden überschrieben. Nicht rückgängig zu machen.", "Sauvegarde du %@, app v%@, sans identifiants ; à ressaisir après l’import. Toutes les données actuelles (serveurs, configurations IA, chats…) seront écrasées. Irréversible.", "Copia del %@, app v%@, sin credenciales; vuelve a introducirlas tras importar. Se sobrescribirán todos los datos actuales (servidores, configuraciones de IA, chats…). No se puede deshacer."],
+        "backup.importDone": ["导入完成。请重启 App 使全部数据生效。", "匯入完成。請重啟 App 使全部資料生效。", "Import complete. Restart the app so all data takes effect.", "インポート完了。アプリを再起動して全データを反映してください。", "가져오기 완료. 모든 데이터가 적용되도록 앱을 다시 시작하세요.", "Import abgeschlossen. App neu starten, damit alle Daten wirken.", "Import terminé. Redémarrez l’app pour appliquer toutes les données.", "Importación completada. Reinicia la app para que todos los datos surtan efecto."],
+        "backup.importFailed": ["导入失败，现有数据已回滚：%@", "匯入失敗，現有資料已回滾：%@", "Import failed; current data was rolled back: %@", "インポートに失敗し、現在のデータを復元しました：%@", "가져오기 실패, 현재 데이터를 되돌렸습니다: %@", "Import fehlgeschlagen; aktuelle Daten wurden zurückgesetzt: %@", "Échec de l’import ; données actuelles restaurées : %@", "Error al importar; se restauraron los datos actuales: %@"],
+        "backup.err.notBackup": ["这不是 ArgoSSH 备份文件。", "這不是 ArgoSSH 備份檔案。", "This is not an ArgoSSH backup file.", "これは ArgoSSH のバックアップファイルではありません。", "ArgoSSH 백업 파일이 아닙니다.", "Dies ist keine ArgoSSH-Sicherungsdatei.", "Ce n’est pas un fichier de sauvegarde ArgoSSH.", "Este no es un archivo de copia de ArgoSSH."],
+        "backup.err.unsupportedVersion": ["备份版本 v%@ 比当前 App 支持的 v%@ 新，请先升级 App 再导入。", "備份版本 v%@ 比目前 App 支援的 v%@ 新，請先升級 App 再匯入。", "Backup version v%@ is newer than this app supports (v%@). Update the app first.", "バックアップのバージョン v%@ はこのアプリの対応 v%@ より新しいため、先にアプリを更新してください。", "백업 버전 v%@가 이 앱이 지원하는 v%@보다 최신입니다. 먼저 앱을 업데이트하세요.", "Sicherungsversion v%@ ist neuer als von dieser App unterstützt (v%@). Bitte zuerst die App aktualisieren.", "La version de sauvegarde v%@ est plus récente que celle prise en charge (v%@). Mettez d’abord l’app à jour.", "La versión de la copia v%@ es más nueva que la compatible (v%@). Actualiza primero la app."],
+        "backup.err.wrongPassword": ["备份密码不对，解密失败。现有数据未改动。", "備份密碼不對，解密失敗。現有資料未改動。", "Wrong backup password; decryption failed. Current data unchanged.", "バックアップパスワードが違い、復号に失敗しました。現在のデータは変更されていません。", "백업 비밀번호가 틀려 복호화에 실패했습니다. 현재 데이터는 변경되지 않았습니다.", "Falsches Sicherungspasswort; Entschlüsselung fehlgeschlagen. Aktuelle Daten unverändert.", "Mot de passe de sauvegarde incorrect ; déchiffrement impossible. Données actuelles inchangées.", "Contraseña de la copia incorrecta; no se pudo descifrar. Los datos actuales no han cambiado."],
+        "backup.err.corrupted": ["备份文件已损坏或内容不完整。现有数据未改动。", "備份檔案已損壞或內容不完整。現有資料未改動。", "The backup file is corrupted or incomplete. Current data unchanged.", "バックアップファイルが破損しているか不完全です。現在のデータは変更されていません。", "백업 파일이 손상되었거나 불완전합니다. 현재 데이터는 변경되지 않았습니다.", "Die Sicherungsdatei ist beschädigt oder unvollständig. Aktuelle Daten unverändert.", "Le fichier de sauvegarde est corrompu ou incomplet. Données actuelles inchangées.", "El archivo de copia está dañado o incompleto. Los datos actuales no han cambiado."],
 
         "settings.statusThresholds": ["状态阈值", "狀態閾值", "Status thresholds", "状態のしきい値", "상태 임계값", "Status-Schwellen", "Seuils d’état", "Umbrales de estado"],
         "thresholds.enable": ["按占用变色", "依用量變色", "Color by usage", "使用率で色分け", "사용량에 따라 색상 변경", "Farbe nach Auslastung", "Colorer selon l’usage", "Colorear según el uso"],
@@ -150,14 +250,14 @@ enum L10n {
         "settings.general": ["通用", "一般", "General", "一般", "일반", "Allgemein", "Général", "General"],
         "settings.language": ["语言", "語言", "Language", "言語", "언어", "Sprache", "Langue", "Idioma"],
         "settings.languageCoverage": [
-            "部署页与 AI 聊天暂为简体中文，其余页面已覆盖。",
-            "部署頁與 AI 聊天暫為簡體中文，其餘頁面已覆蓋。",
-            "Deploy and AI Chat remain in Simplified Chinese; other pages are covered.",
-            "デプロイと AI チャットは当面簡体字中国語、その他は対応済みです。",
-            "배포와 AI 채팅은 당분간 간체 중국어이며, 나머지 페이지는 적용됩니다.",
-            "Bereitstellung und AI-Chat bleiben vorerst vereinfachtes Chinesisch; übrige Seiten sind abgedeckt.",
-            "Déploiement et Chat IA restent en chinois simplifié ; les autres pages sont couvertes.",
-            "Despliegue y Chat IA quedan en chino simplificado; el resto de páginas está cubierto."
+            "全 App 界面跟随此语言（日志与命令原文除外）。",
+            "全 App 介面跟隨此語言（日誌與命令原文除外）。",
+            "The whole app interface follows this language (except logs and command output).",
+            "アプリ全体の画面がこの言語に従います（ログとコマンド出力は除く）。",
+            "앱 전체 화면이 이 언어를 따릅니다(로그와 명령 출력 제외).",
+            "Die gesamte App-Oberfläche folgt dieser Sprache (außer Protokollen und Befehlsausgaben).",
+            "Toute l’interface de l’app suit cette langue (sauf journaux et sorties de commandes).",
+            "Toda la interfaz de la app sigue este idioma (excepto registros y salida de comandos)."
         ],
 
         "settings.textSize": ["文字大小", "文字大小", "Text size", "文字サイズ", "글자 크기", "Textgröße", "Taille du texte", "Tamaño del texto"],
@@ -241,6 +341,13 @@ enum L10n {
         "common.cancel": ["取消", "取消", "Cancel", "キャンセル", "취소", "Abbrechen", "Annuler", "Cancelar"],
         "common.delete": ["删除", "刪除", "Delete", "削除", "삭제", "Löschen", "Supprimer", "Eliminar"],
         "common.save": ["保存", "儲存", "Save", "保存", "저장", "Speichern", "Enregistrer", "Guardar"],
+        "common.on": ["开", "開", "On", "オン", "켜짐", "Ein", "Activé", "Activado"],
+        "common.off": ["关", "關", "Off", "オフ", "꺼짐", "Aus", "Désactivé", "Desactivado"],
+        "common.switch": ["开关", "開關", "Switch", "スイッチ", "스위치", "Schalter", "Interrupteur", "Interruptor"],
+        "common.slideToConfirm": ["向右拖动到底部以确认", "向右拖動到底部以確認", "Drag right to the end to confirm", "右端までドラッグして確認", "오른쪽 끝까지 끌어 확인", "Zum Bestätigen ganz nach rechts ziehen", "Glissez jusqu’au bout à droite pour confirmer", "Arrastra hasta el final a la derecha para confirmar"],
+        "common.searching": ["搜索中…", "搜尋中…", "Searching…", "検索中…", "검색 중…", "Suchen…", "Recherche…", "Buscando…"],
+        "common.searchReturn": ["按回车完成", "按 Enter 完成", "Press Return to finish", "Return キーで完了", "Return 키를 눌러 완료", "Mit Eingabetaste abschließen", "Appuyez sur Retour pour terminer", "Pulsa Intro para terminar"],
+        "common.search": ["搜索", "搜尋", "Search", "検索", "검색", "Suchen", "Rechercher", "Buscar"],
         "common.edit": ["编辑", "編輯", "Edit", "編集", "편집", "Bearbeiten", "Modifier", "Editar"],
 
         "servers.empty": ["还没有服务器", "還沒有伺服器", "No servers yet", "サーバーがまだありません", "아직 서버가 없습니다", "Noch keine Server", "Aucun serveur pour le moment", "Aún no hay servidores"],
@@ -298,7 +405,9 @@ enum L10n {
         "server.showPassphrase": ["显示口令", "顯示口令", "Show passphrase", "パスフレーズを表示", "패스프레이즈 표시", "Passphrase anzeigen", "Afficher la phrase secrète", "Mostrar frase de paso"],
         "server.hidePassphrase": ["隐藏口令", "隱藏口令", "Hide passphrase", "パスフレーズを隠す", "패스프레이즈 숨기기", "Passphrase ausblenden", "Masquer la phrase secrète", "Ocultar frase de paso"],
 
-        // 以下词条已备好，部署页 / AI 聊天页本轮未接线（见文件头覆盖说明）
+        "server.privateKeyParseFailed": ["私钥解析失败。", "私鑰解析失敗。", "Failed to parse the private key.", "秘密鍵の解析に失敗しました。", "개인 키 분석에 실패했습니다.", "Privatschlüssel konnte nicht gelesen werden.", "Échec de l’analyse de la clé privée.", "No se pudo analizar la clave privada."],
+
+        // 部署页 / AI 聊天页基础词条（其余在分表）
         "deploy.deploy": ["一键部署", "一鍵部署", "Deploy", "デプロイ", "배포", "Bereitstellen", "Déployer", "Desplegar"],
         "deploy.viewNodes": ["查看节点", "查看節點", "View nodes", "ノードを表示", "노드 보기", "Knoten anzeigen", "Voir les nœuds", "Ver nodos"],
         "deploy.uninstall": ["卸载", "解除安裝", "Uninstall", "アンインストール", "제거", "Deinstallieren", "Désinstaller", "Desinstalar"],
@@ -309,9 +418,30 @@ enum L10n {
     ]
 
     static func t(_ key: String, _ language: AppLanguage) -> String {
-        guard let row = table[key] else { return key }
+        let row = table[key] ?? tableDeploy[key] ?? tableChat[key]
+            ?? tableAISettings[key] ?? tableServices[key] ?? tablePrivacy[key]
+        guard let row else { return key }
         let index = AppLanguage.allCases.firstIndex(of: language) ?? 0
         return index < row.count ? row[index] : (row.first ?? key)
+    }
+
+    /// 当前界面语言（非 View 层错误/提示文案用，与 AppStorage 同键）
+    static var currentLanguage: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "appLanguage") ?? "")
+            ?? .zhHans
+    }
+
+    static func c(_ key: String) -> String { t(key, currentLanguage) }
+
+    /// 带占位符文案：词条里用 %@ / %d，参数顺序与词条一致
+    static func cf(_ key: String, _ args: CVarArg...) -> String {
+        String(format: c(key), locale: Locale(identifier: currentLanguage.localeID),
+               arguments: args)
+    }
+
+    static func tf(_ key: String, _ language: AppLanguage, _ args: CVarArg...) -> String {
+        String(format: t(key, language), locale: Locale(identifier: language.localeID),
+               arguments: args)
     }
 }
 

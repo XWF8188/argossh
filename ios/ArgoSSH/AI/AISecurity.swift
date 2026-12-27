@@ -21,7 +21,7 @@ enum AISecretRedactor {
         let clean = redacted(text, knownSecrets: knownSecrets)
         guard clean.count > limit else { return clean }
         return String(clean.prefix(limit))
-            + "\n[已截断：脱敏后共 \(clean.count) 字，只显示前 \(limit) 字]"
+            + L10n.cf("sec.truncated", clean.count, limit)
     }
 
     /// knownSecrets：本机已知的真实凭据（SSH 密码/私钥/口令 / API Key / SOCKS5 密码），
@@ -45,7 +45,7 @@ enum AISecretRedactor {
         // 1) PEM 私钥块（整块打掉）
         count += replace(in: &text,
                          pattern: #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"#) { _ in
-            "[已脱敏：私钥]"
+            L10n.c("sec.redactedPrivateKey")
         }
 
         // 2) 节点链接：只保留协议与主机:端口，凭据/参数/备注全打掉
@@ -71,20 +71,20 @@ enum AISecretRedactor {
 
         // 4) 已知格式的 API Key
         count += replace(in: &text,
-                         pattern: #"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b"#) { _ in "[已脱敏：API Key]" }
+                         pattern: #"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b"#) { _ in L10n.c("sec.redactedAPIKey") }
         count += replace(in: &text,
-                         pattern: #"\bgh[pousr]_[A-Za-z0-9]{20,}\b"#) { _ in "[已脱敏：API Key]" }
+                         pattern: #"\bgh[pousr]_[A-Za-z0-9]{20,}\b"#) { _ in L10n.c("sec.redactedAPIKey") }
         count += replace(in: &text,
-                         pattern: #"\bAKIA[0-9A-Z]{16}\b"#) { _ in "[已脱敏：API Key]" }
+                         pattern: #"\bAKIA[0-9A-Z]{16}\b"#) { _ in L10n.c("sec.redactedAPIKey") }
         count += replace(in: &text,
-                         pattern: #"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"#) { _ in "[已脱敏：API Key]" }
+                         pattern: #"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"#) { _ in L10n.c("sec.redactedAPIKey") }
 
         // 4b) GitHub fine-grained PAT / JWT / Cookie 头
         count += replace(in: &text,
-                         pattern: #"\bgithub_pat_[A-Za-z0-9_]{10,}\b"#) { _ in "[已脱敏：API Key]" }
+                         pattern: #"\bgithub_pat_[A-Za-z0-9_]{10,}\b"#) { _ in L10n.c("sec.redactedAPIKey") }
         count += replace(in: &text,
                          pattern: #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b"#) { _ in
-            "[已脱敏：JWT]"
+            L10n.c("sec.redactedJWT")
         }
         count += replace(in: &text,
                          pattern: #"(?i)\b(set-cookie|cookie)(\s*:\s*)[^\n]+"#) { match in
@@ -145,11 +145,11 @@ enum AISecretRedactor {
         // 9) 长随机串 / 哈希指纹 / base64 块
         count += replace(in: &text,
                          pattern: #"\b[A-Za-z0-9+/=]{32,}\b"#) { token in
-            isLikelySecretToken(token) ? "[已脱敏：长随机串]" : token
+            isLikelySecretToken(token) ? L10n.c("sec.redactedLongToken") : token
         }
         count += replace(in: &text,
                          pattern: #"\b[A-Za-z0-9_-]{40,}\b"#) { token in
-            isLikelySecretToken(token) ? "[已脱敏：长随机串]" : token
+            isLikelySecretToken(token) ? L10n.c("sec.redactedLongToken") : token
         }
 
         return Result(text: text, count: count)
@@ -295,7 +295,9 @@ enum AISecretRedactor {
     private static func isPlaceholder(_ value: String) -> Bool {
         let v = value.trimmingCharacters(in: .whitespaces).lowercased()
         return v.isEmpty || v == "***" || v == "****" || v == "null" || v == "none"
-            || v == "true" || v == "false" || v.hasPrefix("[已脱敏")
+            || v == "true" || v == "false"
+            || ["[已脱敏", "[已遮罩", "[redacted", "[マスク済み", "[마스킹됨",
+                "[geschwärzt", "[masqué", "[oculto"].contains { v.hasPrefix($0) }
     }
 
     /// 长串是否像凭据：大小写+数字混合、或纯十六进制哈希/指纹、或超长字母数字混合。
@@ -342,56 +344,56 @@ enum AIDestructiveGuard {
         // 长选项先归一化：rm --recursive --force 与 rm -rf 同等标红
         let c = DangerCommandGuard.normalized(command)
         let patterns: [(String, String)] = [
-            (#"\brm\s+(-[a-z]+\s+)+"#, "删除文件（rm 带参数）"),
-            (#"\brm\s+\S"#, "删除文件（rm）"),
-            (#"\bkill\s+\S"#, "杀进程（kill）"),
-            (#"\bcp\b[^|;]*\s/dev/null\s+\S"#, "用 /dev/null 覆盖文件（cp）"),
-            (#"\b(mke2fs|mkswap)\b"#, "格式化文件系统/交换区"),
-            (#"\biptables\b[^|;]*\s-[fF]\b"#, "清空防火墙规则（iptables）"),
-            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b"#, "下载脚本直接管道执行"),
-            (#"\b(ba|z|da)?sh\s+<\(\s*(curl|wget)"#, "下载脚本直接执行（进程替换）"),
-            (#"\bfind\b[^|;]*(-delete|-exec\s+rm)"#, "批量删除文件（find -delete）"),
-            (#"\b(shred|wipefs|blkdiscard)\b"#, "擦除文件/磁盘数据"),
-            (#"\b(fdisk|parted|sfdisk)\b"#, "修改磁盘分区"),
-            (#"\bmkfs(\.| )"#, "格式化文件系统"),
-            (#"\bdd\b[^|]*\bof="#, "dd 写出数据（可能覆写磁盘/文件）"),
-            (#"\b(systemctl|service)\s+\S+\s+(stop|restart|disable|mask|kill)\b"#, "停止/重启/禁用服务"),
-            (#"\bsystemctl\s+(stop|restart|disable|mask|kill)\b"#, "停止/重启/禁用服务"),
-            (#"\brc-service\s+\S+\s+(stop|restart)\b"#, "停止/重启服务"),
-            (#"/etc/init\.d/\S+\s+(stop|restart)"#, "停止/重启服务"),
-            (#"\b(killall|pkill)\b"#, "批量杀进程"),
-            (#"\bkill\s+-9\b"#, "强制杀进程"),
-            (#"\b(docker|podman)\s+(rm|rmi|stop|kill|prune)\b"#, "删除/停止容器或镜像"),
-            (#"\b(docker|podman)\s+(volume|network|container|image|system)\s+(rm|prune)\b"#, "删除容器资源"),
-            (#"\b(docker|podman)(-|\s)compose\s+down\b"#, "下线整组容器"),
-            (#"\biptables\b[^|;]*\s(-a|-d|-i|-f|-x|-p|-t)\b"#, "修改防火墙规则（iptables）"),
-            (#"\bnft\s+(add|delete|flush|insert)\b"#, "修改防火墙规则（nft）"),
-            (#"\bufw\s+(allow|deny|reject|delete|disable|reset|insert)\b"#, "修改防火墙规则（ufw）"),
-            (#"\bfirewall-cmd\b[^|;]*(--add|--remove|--reload)"#, "修改防火墙规则（firewalld）"),
-            (#"\bip\s+(route|addr|address)\s+(del|delete|flush)\b"#, "删除路由/地址（可能断网）"),
-            (#"\bip\s+link\s+set\b[^|;]*\bdown\b"#, "关闭网卡（可能断网）"),
-            (#"\b(shutdown|poweroff|halt|reboot)\b"#, "关机/重启服务器"),
-            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b"#, "下载脚本直接管道执行"),
-            (#"\beval\b[^|;]*\$\(\s*(curl|wget)"#, "执行远程下载的代码"),
-            (#"\bchmod\s+(-r\s+)?777\b"#, "给文件 777 权限（所有人可写）"),
-            (#"\bchmod\s+-r\b"#, "递归修改权限"),
-            (#"\bchown\s+-r\b"#, "递归修改属主"),
-            (#"\b(userdel|deluser|groupdel)\b"#, "删除用户/用户组"),
-            (#"\busermod\b"#, "修改用户账号"),
-            (#"(^|[;&|]\s*)passwd\b"#, "修改账号密码"),
-            (#">\s*/etc/"#, "覆写 /etc 系统配置"),
-            (#"\btee\s+(-a\s+)?/etc/"#, "写入 /etc 系统配置"),
-            (#"\bsed\s+(-[a-z]*i|--in-place)"#, "原地修改文件（sed -i）"),
-            (#"\bcrontab\s+-r\b"#, "删除全部定时任务"),
-            (#"\b(apt|apt-get|yum|dnf)\s+(remove|purge|autoremove)\b"#, "卸载系统软件包"),
-            (#"\bapk\s+del\b"#, "卸载系统软件包"),
-            (#"\bpip3?\s+uninstall\b"#, "卸载 Python 包"),
-            (#"\bgit\s+reset\s+--hard\b"#, "丢弃本地全部改动（git reset --hard）"),
-            (#"\bgit\s+clean\s+-[a-z]*f"#, "删除未跟踪文件（git clean）"),
-            (#"\bmv\b[^|;]*\s/dev/null(\s|$|;)"#, "把文件移入 /dev/null（等同删除）"),
-            (#"\btruncate\s+-s\s*0\b"#, "清空文件内容"),
-            (#"\btruncate\s+(-s\s*\S+\s+)?\S"#, "截断文件（truncate）"),
-            (#"\btee\s+(-a\s+)?/\S"#, "写入系统路径文件（tee）"),
+            (#"\brm\s+(-[a-z]+\s+)+"#, L10n.c("sec.rmArgs")),
+            (#"\brm\s+\S"#, L10n.c("sec.rm")),
+            (#"\bkill\s+\S"#, L10n.c("sec.kill")),
+            (#"\bcp\b[^|;]*\s/dev/null\s+\S"#, L10n.c("sec.cpDevNull")),
+            (#"\b(mke2fs|mkswap)\b"#, L10n.c("sec.formatFsSwap")),
+            (#"\biptables\b[^|;]*\s-[fF]\b"#, L10n.c("sec.iptablesFlush")),
+            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b"#, L10n.c("sec.downloadPipeExec")),
+            (#"\b(ba|z|da)?sh\s+<\(\s*(curl|wget)"#, L10n.c("sec.downloadProcessSub")),
+            (#"\bfind\b[^|;]*(-delete|-exec\s+rm)"#, L10n.c("sec.findDelete")),
+            (#"\b(shred|wipefs|blkdiscard)\b"#, L10n.c("sec.shred")),
+            (#"\b(fdisk|parted|sfdisk)\b"#, L10n.c("sec.partition")),
+            (#"\bmkfs(\.| )"#, L10n.c("sec.formatFs")),
+            (#"\bdd\b[^|]*\bof="#, L10n.c("sec.ddWrite")),
+            (#"\b(systemctl|service)\s+\S+\s+(stop|restart|disable|mask|kill)\b"#, L10n.c("sec.serviceStopRestartDisable")),
+            (#"\bsystemctl\s+(stop|restart|disable|mask|kill)\b"#, L10n.c("sec.serviceStopRestartDisable")),
+            (#"\brc-service\s+\S+\s+(stop|restart)\b"#, L10n.c("sec.serviceStopRestart")),
+            (#"/etc/init\.d/\S+\s+(stop|restart)"#, L10n.c("sec.serviceStopRestart")),
+            (#"\b(killall|pkill)\b"#, L10n.c("sec.killAll")),
+            (#"\bkill\s+-9\b"#, L10n.c("sec.kill9")),
+            (#"\b(docker|podman)\s+(rm|rmi|stop|kill|prune)\b"#, L10n.c("sec.dockerRemoveStop")),
+            (#"\b(docker|podman)\s+(volume|network|container|image|system)\s+(rm|prune)\b"#, L10n.c("sec.dockerRemoveResource")),
+            (#"\b(docker|podman)(-|\s)compose\s+down\b"#, L10n.c("sec.composeDown")),
+            (#"\biptables\b[^|;]*\s(-a|-d|-i|-f|-x|-p|-t)\b"#, L10n.c("sec.iptablesModify")),
+            (#"\bnft\s+(add|delete|flush|insert)\b"#, L10n.c("sec.nftModify")),
+            (#"\bufw\s+(allow|deny|reject|delete|disable|reset|insert)\b"#, L10n.c("sec.ufwModify")),
+            (#"\bfirewall-cmd\b[^|;]*(--add|--remove|--reload)"#, L10n.c("sec.firewalldModify")),
+            (#"\bip\s+(route|addr|address)\s+(del|delete|flush)\b"#, L10n.c("sec.ipRouteDelete")),
+            (#"\bip\s+link\s+set\b[^|;]*\bdown\b"#, L10n.c("sec.ipLinkDown")),
+            (#"\b(shutdown|poweroff|halt|reboot)\b"#, L10n.c("sec.shutdownReboot")),
+            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b"#, L10n.c("sec.downloadPipeExec")),
+            (#"\beval\b[^|;]*\$\(\s*(curl|wget)"#, L10n.c("sec.evalRemote")),
+            (#"\bchmod\s+(-r\s+)?777\b"#, L10n.c("sec.chmod777")),
+            (#"\bchmod\s+-r\b"#, L10n.c("sec.chmodRecursive")),
+            (#"\bchown\s+-r\b"#, L10n.c("sec.chownRecursive")),
+            (#"\b(userdel|deluser|groupdel)\b"#, L10n.c("sec.deleteUser")),
+            (#"\busermod\b"#, L10n.c("sec.usermod")),
+            (#"(^|[;&|]\s*)passwd\b"#, L10n.c("sec.passwd")),
+            (#">\s*/etc/"#, L10n.c("sec.overwriteEtc")),
+            (#"\btee\s+(-a\s+)?/etc/"#, L10n.c("sec.writeEtc")),
+            (#"\bsed\s+(-[a-z]*i|--in-place)"#, L10n.c("sec.sedInPlace")),
+            (#"\bcrontab\s+-r\b"#, L10n.c("sec.crontabRemove")),
+            (#"\b(apt|apt-get|yum|dnf)\s+(remove|purge|autoremove)\b"#, L10n.c("sec.uninstallPackages")),
+            (#"\bapk\s+del\b"#, L10n.c("sec.uninstallPackages")),
+            (#"\bpip3?\s+uninstall\b"#, L10n.c("sec.uninstallPython")),
+            (#"\bgit\s+reset\s+--hard\b"#, L10n.c("sec.gitResetHard")),
+            (#"\bgit\s+clean\s+-[a-z]*f"#, L10n.c("sec.gitClean")),
+            (#"\bmv\b[^|;]*\s/dev/null(\s|$|;)"#, L10n.c("sec.mvDevNull")),
+            (#"\btruncate\s+-s\s*0\b"#, L10n.c("sec.truncateZero")),
+            (#"\btruncate\s+(-s\s*\S+\s+)?\S"#, L10n.c("sec.truncateFile")),
+            (#"\btee\s+(-a\s+)?/\S"#, L10n.c("sec.teeSystemPath")),
         ]
         var result: [String] = []
         for (pattern, label) in patterns {
@@ -418,37 +420,37 @@ enum AIDestructiveGuard {
 /// 纯逻辑，可单测。返回警告原因列表（去重、保序）；空 = 未发现破坏性迹象
 /// （不等于保证安全，确认档位仍按普通命令走）。
 enum AIMCPDestructiveLogic {
-    /// 动词段 → 中文说明。只认完整词段：stopwatch、undelete、deleted_items 不命中。
+    /// 动词段 → 说明词条 key（生成警告时按当前语言查表）。只认完整词段：stopwatch、undelete、deleted_items 不命中。
     private static let destructiveVerbs: [String: String] = [
-        "delete": "删除", "deletes": "删除", "deleting": "删除",
-        "remove": "移除", "removes": "移除", "removing": "移除",
-        "destroy": "销毁", "destroys": "销毁", "destroying": "销毁",
-        "drop": "删除/丢弃", "drops": "删除/丢弃", "dropping": "删除/丢弃",
-        "wipe": "擦除", "wipes": "擦除", "wiping": "擦除",
-        "purge": "清除", "purges": "清除", "purging": "清除",
-        "format": "格式化", "formats": "格式化", "formatting": "格式化",
-        "erase": "擦除", "erases": "擦除", "erasing": "擦除",
-        "kill": "杀进程/终止", "kills": "杀进程/终止", "killing": "杀进程/终止",
-        "stop": "停止", "stops": "停止", "stopping": "停止",
-        "restart": "重启", "restarts": "重启", "restarting": "重启",
-        "reboot": "重启", "reboots": "重启", "rebooting": "重启",
-        "shutdown": "关机", "poweroff": "关机", "halt": "关机",
-        "disable": "禁用", "disables": "禁用", "disabling": "禁用",
-        "reset": "重置", "resets": "重置", "resetting": "重置",
-        "uninstall": "卸载", "uninstalls": "卸载", "uninstalling": "卸载",
-        "truncate": "截断/清空", "truncates": "截断/清空", "truncating": "截断/清空",
-        "clear": "清空", "clears": "清空", "clearing": "清空",
-        "terminate": "终止", "terminates": "终止", "terminating": "终止",
-        "revoke": "吊销", "revokes": "吊销", "revoking": "吊销",
-        "flush": "清空", "flushes": "清空", "flushing": "清空",
-        "rm": "删除", "del": "删除",
+        "delete": "sec.verb.delete", "deletes": "sec.verb.delete", "deleting": "sec.verb.delete",
+        "remove": "sec.verb.remove", "removes": "sec.verb.remove", "removing": "sec.verb.remove",
+        "destroy": "sec.verb.destroy", "destroys": "sec.verb.destroy", "destroying": "sec.verb.destroy",
+        "drop": "sec.verb.drop", "drops": "sec.verb.drop", "dropping": "sec.verb.drop",
+        "wipe": "sec.verb.wipe", "wipes": "sec.verb.wipe", "wiping": "sec.verb.wipe",
+        "purge": "sec.verb.purge", "purges": "sec.verb.purge", "purging": "sec.verb.purge",
+        "format": "sec.verb.format", "formats": "sec.verb.format", "formatting": "sec.verb.format",
+        "erase": "sec.verb.erase", "erases": "sec.verb.erase", "erasing": "sec.verb.erase",
+        "kill": "sec.verb.kill", "kills": "sec.verb.kill", "killing": "sec.verb.kill",
+        "stop": "sec.verb.stop", "stops": "sec.verb.stop", "stopping": "sec.verb.stop",
+        "restart": "sec.verb.restart", "restarts": "sec.verb.restart", "restarting": "sec.verb.restart",
+        "reboot": "sec.verb.reboot", "reboots": "sec.verb.reboot", "rebooting": "sec.verb.reboot",
+        "shutdown": "sec.verb.shutdown", "poweroff": "sec.verb.shutdown", "halt": "sec.verb.shutdown",
+        "disable": "sec.verb.disable", "disables": "sec.verb.disable", "disabling": "sec.verb.disable",
+        "reset": "sec.verb.reset", "resets": "sec.verb.reset", "resetting": "sec.verb.reset",
+        "uninstall": "sec.verb.uninstall", "uninstalls": "sec.verb.uninstall", "uninstalling": "sec.verb.uninstall",
+        "truncate": "sec.verb.truncate", "truncates": "sec.verb.truncate", "truncating": "sec.verb.truncate",
+        "clear": "sec.verb.clear", "clears": "sec.verb.clear", "clearing": "sec.verb.clear",
+        "terminate": "sec.verb.terminate", "terminates": "sec.verb.terminate", "terminating": "sec.verb.terminate",
+        "revoke": "sec.verb.revoke", "revokes": "sec.verb.revoke", "revoking": "sec.verb.revoke",
+        "flush": "sec.verb.flush", "flushes": "sec.verb.flush", "flushing": "sec.verb.flush",
+        "rm": "sec.verb.delete", "del": "sec.verb.delete",
     ]
 
     static func warnings(toolName: String, argumentsJSON: String) -> [String] {
         var result: [String] = []
         for segment in nameSegments(toolName) {
-            if let label = destructiveVerbs[segment] {
-                let warning = "工具名含破坏性动作「\(segment)」（\(label)）"
+            if let labelKey = destructiveVerbs[segment] {
+                let warning = L10n.cf("sec.toolNameDestructive", segment, L10n.c(labelKey))
                 if !result.contains(warning) { result.append(warning) }
             }
         }
@@ -459,7 +461,7 @@ enum AIMCPDestructiveLogic {
             }
             if text.range(of: #"(?i)\b(drop\s+(table|database|schema|index)|truncate\s+table|delete\s+from)\b"#,
                           options: .regularExpression) != nil {
-                let warning = "参数含破坏性 SQL（DROP/TRUNCATE/DELETE FROM）"
+                let warning = L10n.c("sec.sqlDestructive")
                 if !result.contains(warning) { result.append(warning) }
             }
         }

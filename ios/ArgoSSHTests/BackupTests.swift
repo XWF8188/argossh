@@ -2,6 +2,32 @@ import XCTest
 @testable import ArgoSSH
 
 final class BackupTests: XCTestCase {
+    func testBackupLocalizationAllLanguages() {
+        // 备份区全部文案 8 语都有词条（查不到会回退 key 本身）
+        let keys = ["backup.title", "backup.includes", "backup.m.credentials",
+                    "backup.noteEncrypted", "backup.notePlain",
+                    "backup.encryptedToggle", "backup.passwordPlaceholder",
+                    "backup.passwordConfirm", "backup.export", "backup.import",
+                    "backup.importNote", "backup.exportFailed", "backup.exportDone",
+                    "backup.readFailed", "backup.importTitle", "backup.importPassword",
+                    "backup.validatePreview", "backup.importPasswordNote",
+                    "backup.confirmOverwriteTitle", "backup.overwrite",
+                    "backup.previewWithCred", "backup.previewNoCred",
+                    "backup.importDone", "backup.importFailed",
+                    "backup.err.notBackup", "backup.err.unsupportedVersion",
+                    "backup.err.wrongPassword", "backup.err.corrupted"]
+            + BackupService.manifestKeys
+        for language in AppLanguage.allCases {
+            for key in keys {
+                XCTAssertNotEqual(L10n.t(key, language), key, "\(key) \(language)")
+            }
+            XCTAssertEqual(BackupService.manifestLines(language).count,
+                           BackupService.manifestKeys.count)
+        }
+        XCTAssertEqual(L10n.t("backup.title", .es),
+                       "Copia de seguridad y restauración")
+    }
+
     func testBackupKeyAllowlist() {
         for key in ["servers.v1", "ai.conversations.v1", "ai.memories.v1",
                     "ai.mcpServers.v1",

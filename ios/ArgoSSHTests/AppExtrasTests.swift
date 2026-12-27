@@ -99,4 +99,38 @@ final class AppExtrasTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: key)
         XCTAssertTrue(AppLockManager().isLocked)
     }
+
+    /// 全局语言适配：五张分表每行 8 列、占位符各语言一致，
+    /// 隐私正文/部署/聊天/设置/服务层抽样 key 8 语都查得到且非 key 本身。
+    func testGlobalLocalizationTables() {
+        let tables = [L10n.tableDeploy, L10n.tableChat, L10n.tableAISettings,
+                      L10n.tableServices, L10n.tablePrivacy]
+        var total = 0
+        for table in tables {
+            for (key, row) in table {
+                total += 1
+                XCTAssertEqual(row.count, 8, key)
+                let placeholders = row.map {
+                    $0.components(separatedBy: "%@").count
+                }
+                XCTAssertTrue(placeholders.allSatisfy { $0 == placeholders[0] }, key)
+                for language in AppLanguage.allCases {
+                    XCTAssertNotEqual(L10n.t(key, language), key, key)
+                    XCTAssertFalse(L10n.t(key, language).isEmpty, key)
+                }
+            }
+        }
+        XCTAssertGreaterThan(total, 700)
+        // 隐私正文全文：11 节标题+正文 8 语齐全
+        for section in 1...11 {
+            for language in AppLanguage.allCases {
+                XCTAssertNotEqual(L10n.t("privacy.s\(section)t", language),
+                                  "privacy.s\(section)t")
+                XCTAssertNotEqual(L10n.t("privacy.s\(section)a", language),
+                                  "privacy.s\(section)a")
+            }
+        }
+        XCTAssertEqual(L10n.t("privacy.s8t", .es), "8. Seguimiento y analítica")
+        XCTAssertEqual(L10n.t("deploy.deploy", .en), "Deploy")
+    }
 }

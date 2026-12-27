@@ -56,10 +56,8 @@ enum AIVoiceLogic {
         return base + " " + heard
     }
 
-    static let deniedMessage =
-        "麦克风或语音识别权限被拒绝，听写用不了。去「设置 → ArgoSSH」打开麦克风和语音识别，再回来点麦克风。"
-    static let unavailableMessage =
-        "这台设备当前不能用中文语音识别（识别服务不可用或不支持 zh-CN），先打字输入吧。"
+    static var deniedMessage: String { L10n.c("voice.permissionDenied") }
+    static var unavailableMessage: String { L10n.c("voice.recognitionUnavailable") }
 }
 
 // MARK: - 语音输入控制器（Speech 中文听写，实时填入输入框）
@@ -128,7 +126,7 @@ final class AIVoiceInputController: ObservableObject {
                                     options: [.duckOthers, .defaultToSpeaker])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
-            fail("音频会话启动失败：\(error.localizedDescription)")
+            fail(L10n.cf("voice.audioSessionFailed", error.localizedDescription))
             return
         }
 
@@ -148,7 +146,7 @@ final class AIVoiceInputController: ObservableObject {
             try engine.start()
         } catch {
             cleanup()
-            fail("录音启动失败：\(error.localizedDescription)")
+            fail(L10n.cf("voice.recordingFailed", error.localizedDescription))
             return
         }
 
@@ -167,7 +165,7 @@ final class AIVoiceInputController: ObservableObject {
                     // 用户主动停止也会带错误进来，那时 state 已不是 recording，不弹窗
                     self.cleanup()
                     self.state = AIVoiceLogic.nextState(self.state, .failed)
-                    self.alertMessage = "听写中断了：\(error.localizedDescription)。已识别的文字保留在输入框里。"
+                    self.alertMessage = L10n.cf("voice.interrupted", error.localizedDescription)
                 }
             }
         }

@@ -36,12 +36,17 @@ enum BackupService {
     enum BackupError: LocalizedError {
         case notBackup, unsupportedVersion(Int), wrongPassword, corrupted, io(String)
         var errorDescription: String? {
+            // 错误文案跟随 App 语言（与界面同一 AppStorage 键）
+            let language = AppLanguage(
+                rawValue: UserDefaults.standard.string(forKey: "appLanguage") ?? "")
+                ?? .zhHans
             switch self {
-            case .notBackup: return "这不是 ArgoSSH 备份文件。"
+            case .notBackup: return L10n.t("backup.err.notBackup", language)
             case .unsupportedVersion(let v):
-                return "备份版本 v\(v) 比当前 App 支持的 v\(currentVersion) 新，请先升级 App 再导入。"
-            case .wrongPassword: return "备份密码不对，解密失败。现有数据未改动。"
-            case .corrupted: return "备份文件已损坏或内容不完整。现有数据未改动。"
+                return String(format: L10n.t("backup.err.unsupportedVersion", language),
+                              "\(v)", "\(currentVersion)")
+            case .wrongPassword: return L10n.t("backup.err.wrongPassword", language)
+            case .corrupted: return L10n.t("backup.err.corrupted", language)
             case .io(let m): return m
             }
         }
@@ -70,21 +75,19 @@ enum BackupService {
         return keyPrefixes.contains { key.hasPrefix($0) }
     }
 
-    /// 导出前清单（与实际收集范围一致，名实审计用）。
-    static let manifestLines = [
-        "服务器配置（名称/地址/端口/用户名/登录优先顺序）",
-        "部署预设（每台服务器的协议与参数）",
-        "主机指纹记录（TOFU）",
-        "AI 服务商配置与当前使用中的服务商",
-        "AI 聊天设置、聊天历史、已发送消息、打开中的会话",
-        "技能（含自建）与启用状态",
-        "记忆库",
-        "MCP 服务器配置与工具清单指纹",
-        "状态阈值、外观/液态玻璃、语言、文字大小、设置页折叠状态",
-        "终端命令片段",
+    /// 导出前清单（与实际收集范围一致，名实审计用），文案走 L10n 跟随语言。
+    static let manifestKeys = [
+        "backup.m.servers", "backup.m.presets", "backup.m.hostkeys",
+        "backup.m.providers", "backup.m.chats", "backup.m.skills",
+        "backup.m.memory", "backup.m.mcp", "backup.m.settings",
+        "backup.m.snippets",
     ]
-    static let credentialManifestLine =
-        "凭据：SSH 密码/私钥/私钥口令、API Key、SOCKS5 密码、MCP 令牌"
+    static func manifestLines(_ language: AppLanguage) -> [String] {
+        manifestKeys.map { L10n.t($0, language) }
+    }
+    static func credentialManifestLine(_ language: AppLanguage) -> String {
+        L10n.t("backup.m.credentials", language)
+    }
 
     // MARK: - 收集
 
@@ -305,6 +308,7 @@ enum BackupService {
 // MARK: - 设置页分区
 
 struct BackupSettingsSection: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @State private var exportPassword = ""
     @State private var exportPasswordConfirm = ""
     @State private var includeCredentials = true
@@ -317,36 +321,35 @@ struct BackupSettingsSection: View {
     @State private var busy = false
 
     var body: some View {
-        GlassCard(title: "备份与恢复", collapseKey: "backup", defaultExpanded: false) {
-            Text("备份包含全部数据：")
+        GlassCard(title: L10n.t("backup.title", language), collapseKey: "backup", defaultExpanded: false) {
+            Text(L10n.t("backup.includes", language))
                 .font(.subheadline.bold())
-            ForEach(BackupService.manifestLines, id: \.self) { line in
+            ForEach(BackupService.manifestLines(language), id: \.self) { line in
                 Label(line, systemImage: "checkmark.circle")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
             }
-            Label(BackupService.credentialManifestLine,
+            Label(BackupService.credentialManifestLine(language),
                   systemImage: includeCredentials ? "lock.fill" : "lock.open")
                 .font(.footnote)
                 .foregroundStyle(includeCredentials
                                  ? GlassTheme.readableSecondary : GlassTheme.statusRed)
-            Text(includeCredentials
-                 ? "凭据只进加密备份，用你设的密码加密（PBKDF2 + AES-256-GCM）。忘记备份密码无法恢复凭据。面容解锁开关不随备份迁移。"
-                 : "明文备份不含任何凭据，导入后 SSH 密码/私钥、API Key、MCP 令牌需逐个重填。")
+            Text(L10n.t(includeCredentials ? "backup.noteEncrypted" : "backup.notePlain",
+                        language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
 
-            Toggle("加密备份（含凭据）", isOn: $includeCredentials)
+            Toggle(L10n.t("backup.encryptedToggle", language), isOn: $includeCredentials)
             if includeCredentials {
-                SecureField("备份密码（至少 8 位）", text: $exportPassword)
+                SecureField(L10n.t("backup.passwordPlaceholder", language), text: $exportPassword)
                     .glassField()
-                SecureField("再输入一次确认", text: $exportPasswordConfirm)
+                SecureField(L10n.t("backup.passwordConfirm", language), text: $exportPasswordConfirm)
                     .glassField()
             }
             Button {
                 export()
             } label: {
-                Label("导出备份文件", systemImage: "square.and.arrow.up")
+                Label(L10n.t("backup.export", language), systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.glassProminent)
             .disabled(busy || (includeCredentials &&
@@ -357,11 +360,11 @@ struct BackupSettingsSection: View {
             Button {
                 showImporter = true
             } label: {
-                Label("导入备份文件", systemImage: "square.and.arrow.down")
+                Label(L10n.t("backup.import", language), systemImage: "square.and.arrow.down")
             }
             .buttonStyle(.glass)
             .disabled(busy)
-            Text("导入会覆盖现有全部数据（先校验、失败自动回滚）。导入完成后请重启 App 使全部数据生效。")
+            Text(L10n.t("backup.importNote", language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
 
@@ -377,40 +380,41 @@ struct BackupSettingsSection: View {
             contentType: .json,
             defaultFilename: BackupFile.defaultName) { result in
             if case .failure(let error) = result {
-                message = "导出失败：\(error.localizedDescription)"
+                message = String(format: L10n.t("backup.exportFailed", language), error.localizedDescription)
             } else {
-                message = "备份已导出。妥善保管备份文件与密码。"
+                message = L10n.t("backup.exportDone", language)
             }
             exportFile = nil
         }
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.json, .data]) { result in
+                      allowedContentTypes: [.json, .data, .item]) { result in
             switch result {
             case .success(let url):
                 loadImport(url)
             case .failure(let error):
-                message = "读取失败：\(error.localizedDescription)"
+                message = String(format: L10n.t("backup.readFailed", language), error.localizedDescription)
             }
         }
-        .alert("导入备份？", isPresented: Binding(
+        .alert(L10n.t("backup.importTitle", language), isPresented: Binding(
             get: { pendingData != nil && preview == nil },
             set: { if !$0 { pendingData = nil } })) {
-            SecureField("备份密码（明文备份留空）", text: $importPassword)
-            Button("取消", role: .cancel) { pendingData = nil }
-            Button("校验并预览") { validateImport() }
+            SecureField(L10n.t("backup.importPassword", language), text: $importPassword)
+            Button(L10n.t("common.cancel", language), role: .cancel) { pendingData = nil }
+            Button(L10n.t("backup.validatePreview", language)) { validateImport() }
         } message: {
-            Text("加密备份请填导出时设的密码；明文备份留空。校验通过后还会再确认一次覆盖。")
+            Text(L10n.t("backup.importPasswordNote", language))
         }
-        .alert("确认覆盖现有数据？", isPresented: Binding(
+        .alert(L10n.t("backup.confirmOverwriteTitle", language), isPresented: Binding(
             get: { preview != nil }, set: { if !$0 { preview = nil } })) {
-            Button("取消", role: .cancel) { preview = nil }
-            Button("覆盖导入", role: .destructive) { applyImport() }
+            Button(L10n.t("common.cancel", language), role: .cancel) { preview = nil }
+            Button(L10n.t("backup.overwrite", language), role: .destructive) { applyImport() }
         } message: {
             if let preview {
-                Text("备份时间 \(preview.envelope.createdAt)，来自 App v\(preview.envelope.appVersion)，"
-                     + (preview.envelope.includesCredentials
-                        ? "含凭据。" : "不含凭据，导入后需重填。")
-                     + "现有服务器/AI 配置/聊天等全部数据将被覆盖，此操作不可撤销。")
+                Text(String(format: L10n.t(
+                        preview.envelope.includesCredentials
+                            ? "backup.previewWithCred" : "backup.previewNoCred",
+                        language),
+                    preview.envelope.createdAt, preview.envelope.appVersion))
             }
         }
     }
@@ -425,7 +429,7 @@ struct BackupSettingsSection: View {
             exportPassword = ""
             exportPasswordConfirm = ""
         } catch {
-            message = "导出失败：\(error.localizedDescription)"
+            message = String(format: L10n.t("backup.exportFailed", language), error.localizedDescription)
         }
     }
 
@@ -436,7 +440,7 @@ struct BackupSettingsSection: View {
             pendingData = try Data(contentsOf: url)
             importPassword = ""
         } catch {
-            message = "读取失败：\(error.localizedDescription)"
+            message = String(format: L10n.t("backup.readFailed", language), error.localizedDescription)
         }
     }
 
@@ -460,9 +464,9 @@ struct BackupSettingsSection: View {
         defer { busy = false; self.preview = nil }
         do {
             try BackupService.apply(preview)
-            message = "导入完成。请重启 App 使全部数据生效。"
+            message = L10n.t("backup.importDone", language)
         } catch {
-            message = "导入失败，现有数据已回滚：\(error.localizedDescription)"
+            message = String(format: L10n.t("backup.importFailed", language), error.localizedDescription)
         }
     }
 }

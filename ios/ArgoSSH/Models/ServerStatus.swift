@@ -142,8 +142,8 @@ struct ServerStatus: Equatable {
         let days = uptimeSeconds / 86400
         let hours = (uptimeSeconds % 86400) / 3600
         let minutes = (uptimeSeconds % 3600) / 60
-        if days > 0 { return "\(days) 天 \(hours) 小时" }
-        if hours > 0 { return "\(hours) 小时 \(minutes) 分" }
-        return "\(minutes) 分钟"
+        if days > 0 { return L10n.cf("status.uptimeDH", days, hours) }
+        if hours > 0 { return L10n.cf("status.uptimeHM", hours, minutes) }
+        return L10n.cf("status.uptimeM", minutes)
     }
 }

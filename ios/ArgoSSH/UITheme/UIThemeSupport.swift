@@ -29,16 +29,16 @@ extension Color {
 }
 
 extension String {
-    /// 对方工程的本地化扩展占位：我们只用中文，键名即文案或回退中文映射。
+    /// 对方工程的本地化扩展：映射到 L10n 词条，跟随界面语言。
     var localized: String {
         switch self {
-        case "a11y_on": return "开"
-        case "a11y_off": return "关"
-        case "searching": return "搜索中…"
-        case "search_return_to_complete": return "按回车完成"
-        case "light_mode": return "浅色"
-        case "dark_mode": return "深色"
-        case "search": return "搜索"
+        case "a11y_on": return L10n.c("common.on")
+        case "a11y_off": return L10n.c("common.off")
+        case "searching": return L10n.c("common.searching")
+        case "search_return_to_complete": return L10n.c("common.searchReturn")
+        case "light_mode": return L10n.c("appearance.light")
+        case "dark_mode": return L10n.c("appearance.dark")
+        case "search": return L10n.c("common.search")
         default: return self
         }
     }

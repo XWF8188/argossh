@@ -9,6 +9,7 @@ struct ServerStatusSection: View {
     var detailed: Bool = false
 
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     // 状态阈值（设置页「状态阈值」一节，UserDefaults 持久化，改完即时生效）
     @AppStorage(StatusThresholds.enabledKey) private var thresholdsEnabled = true
     @AppStorage(StatusMetric.cpu.yellowKey) private var cpuYellow = StatusMetric.cpu.defaultYellow
@@ -29,10 +30,10 @@ struct ServerStatusSection: View {
                     StatusRing(label: "CPU", percent: status.cpuPercent,
                                fixedColor: GlassTheme.statusBlue,
                                level: level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
-                    StatusRing(label: "内存", percent: status.memPercent,
+                    StatusRing(label: L10n.t("status.memory", language), percent: status.memPercent,
                                fixedColor: GlassTheme.statusPurple,
                                level: level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
-                    StatusRing(label: "硬盘", percent: status.diskPercent,
+                    StatusRing(label: L10n.t("status.disk", language), percent: status.diskPercent,
                                fixedColor: GlassTheme.statusPink,
                                level: level(percent: status.diskPercent, yellow: diskYellow, red: diskRed))
                     Spacer()
@@ -43,7 +44,7 @@ struct ServerStatusSection: View {
                         Text("↓ \(ServerStatus.formatBytes(status.netRxBytesPerSec))/s")
                             .font(.subheadline.bold())
                             .foregroundStyle(GlassTheme.statusCyan)
-                        Text("网络")
+                        Text(L10n.t("status.network", language))
                             .font(.caption)
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
@@ -55,7 +56,7 @@ struct ServerStatusSection: View {
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .lineLimit(detailed ? nil : 2)
                 if detailed {
-                    Text("内存 \(ServerStatus.formatKB(status.memUsedKB)) / \(ServerStatus.formatKB(status.memTotalKB)) · 硬盘 \(ServerStatus.formatKB(status.diskUsedKB)) / \(ServerStatus.formatKB(status.diskTotalKB)) · 累计 ↑\(ServerStatus.formatBytes(Double(status.netTxTotalBytes))) ↓\(ServerStatus.formatBytes(Double(status.netRxTotalBytes)))")
+                    Text(L10n.tf("status.detailLine", language, ServerStatus.formatKB(status.memUsedKB), ServerStatus.formatKB(status.memTotalKB), ServerStatus.formatKB(status.diskUsedKB), ServerStatus.formatKB(status.diskTotalKB), ServerStatus.formatBytes(Double(status.netTxTotalBytes)), ServerStatus.formatBytes(Double(status.netRxTotalBytes))))
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
                 }
@@ -73,7 +74,7 @@ struct ServerStatusSection: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("正在读取服务器状态…")
+                    Text(L10n.t("status.loading", language))
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()
@@ -111,15 +112,15 @@ struct ServerStatusSection: View {
             }
         }
         .buttonStyle(.glass)
-        .accessibilityLabel("刷新状态")
+        .accessibilityLabel(L10n.t("status.refresh", language))
     }
 
     private func detailLine(_ status: ServerStatus) -> String {
         var parts: [String] = []
         if !status.osName.isEmpty { parts.append(status.osName) }
-        if status.cores > 0 { parts.append("\(status.cores) 核") }
-        parts.append("运行 \(status.uptimeText)")
-        parts.append(String(format: "负载 %.2f / %.2f / %.2f", status.load1, status.load5, status.load15))
+        if status.cores > 0 { parts.append(L10n.tf("status.cores", language, status.cores)) }
+        parts.append(L10n.tf("status.uptime", language, status.uptimeText))
+        parts.append(L10n.tf("status.load", language, status.load1, status.load5, status.load15))
         return parts.joined(separator: " · ")
     }
 
@@ -134,7 +135,7 @@ struct ServerStatusSection: View {
         } catch let error as SSHService.StatusError {
             if status == nil { errorMessage = error.message }
         } catch {
-            if status == nil { errorMessage = "读取状态失败：\(error.localizedDescription)" }
+            if status == nil { errorMessage = L10n.tf("status.readFailed", language, error.localizedDescription) }
         }
     }
 }

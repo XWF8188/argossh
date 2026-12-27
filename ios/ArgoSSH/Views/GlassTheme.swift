@@ -10,13 +10,7 @@ enum AppearanceMode: String, CaseIterable {
     case light
     case dark
 
-    var title: String {
-        switch self {
-        case .system: return "跟随系统"
-        case .light: return "日间"
-        case .dark: return "夜间"
-        }
-    }
+    var title: String { L10n.c("appearance.\(rawValue)") }
 
     var icon: String {
         switch self {

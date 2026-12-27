@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - MCP 服务器管理（设置页 AI 区）
 
 struct AIMCPServersView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @State private var editing: AIMCPServerConfig?
     @State private var isAdding = false
@@ -11,13 +12,13 @@ struct AIMCPServersView: View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
-                    Text("为 AI 提供外部工具。启用后可在 AI 聊天中调用，调用前弹窗确认；发给服务器的参数先脱敏，结果脱敏后返回。计划模式不调用。公网地址强制 https；http 只允许本机与私网（局域网、Tailscale），私网 http 未加密，靠私网隔离与令牌鉴权。令牌只发给配置的那个确切地址。工具清单首次拉取时记录指纹，之后清单变化会先停用该服务器工具、等你在这里确认新清单。")
+                    Text(L10n.t("mcpv.intro", language))
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if ai.mcpServers.isEmpty {
                     GlassCard {
-                        Text("尚未添加 MCP 服务器。点右上角 + 添加。")
+                        Text(L10n.t("mcpv.empty", language))
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
                 }
@@ -36,19 +37,19 @@ struct AIMCPServersView: View {
                                         .foregroundStyle(GlassTheme.readableSecondary)
                                         .lineLimit(1).minimumScaleFactor(0.6)
                                     if AIMCPValidation.usesPrivateHTTP(url: server.url) {
-                                        Text("私网 http（未加密，靠私网+令牌）")
+                                        Text(L10n.t("mcpv.privateHttpBadge", language))
                                             .font(.caption2)
                                             .foregroundStyle(GlassTheme.statusOrange)
                                     }
-                                    Text(server.isEnabled ? "已启用，工具可供 AI 调用" : "已停用，工具不可用")
+                                    Text(L10n.t(server.isEnabled ? "mcpv.enabledState" : "mcpv.disabledState", language))
                                         .font(.caption2)
                                         .foregroundStyle(GlassTheme.readableSecondary)
                                     if let short = server.toolFingerprintShort {
-                                        Text("已确认工具清单指纹 \(short)…（\(server.toolNames?.count ?? 0) 个工具）")
+                                        Text(L10n.tf("mcpv.fingerprintConfirmed", language, short, server.toolNames?.count ?? 0))
                                             .font(.caption2)
                                             .foregroundStyle(GlassTheme.readableSecondary)
                                     } else {
-                                        Text("尚未记录工具清单指纹（首次拉取时记录）")
+                                        Text(L10n.t("mcpv.fingerprintNone", language))
                                             .font(.caption2)
                                             .foregroundStyle(GlassTheme.readableSecondary)
                                     }
@@ -64,7 +65,7 @@ struct AIMCPServersView: View {
                                     Image(systemName: "square.and.pencil")
                                 }
                                 .buttonStyle(.glass)
-                                .accessibilityLabel("编辑 MCP 服务器")
+                                .accessibilityLabel(L10n.t("mcpv.editServer", language))
                             }
                             if server.hasPendingToolList {
                                 AIMCPToolListChangeWarning(server: server)
@@ -72,7 +73,7 @@ struct AIMCPServersView: View {
                         }
                     }
                 }
-                Text("仅支持 Streamable HTTP。不支持 stdio、旧版 SSE、OAuth。直连，不走 SOCKS5 代理。服务器自报的只读标记不作数：破坏性按工具名与参数本机判定，确认档位不因自报而降低。")
+                Text(L10n.t("mcpv.footerNote", language))
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,12 +82,12 @@ struct AIMCPServersView: View {
             .padding(.vertical, GlassTheme.cardSpacing)
         }
         .glassPage()
-        .navigationTitle("MCP 服务器")
+        .navigationTitle(L10n.t("settings.mcp", language))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { isAdding = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("添加 MCP 服务器")
+                    .accessibilityLabel(L10n.t("mcpv.addServer", language))
             }
         }
         .sheet(isPresented: $isAdding) {
@@ -105,33 +106,34 @@ struct AIMCPServersView: View {
 
 /// 工具清单变化警告：新旧工具名对照 + 接受/拒绝。确认前该服务器工具不放行。
 struct AIMCPToolListChangeWarning: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     let server: AIMCPServerConfig
 
     private func namesText(_ names: [String]?) -> String {
-        guard let names, !names.isEmpty else { return "（无工具）" }
-        return names.joined(separator: "、")
+        guard let names, !names.isEmpty else { return L10n.t("mcpv.noTools", language) }
+        return names.joined(separator: L10n.t("mcpv.listSeparator", language))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("工具清单已变化，确认前这台服务器的工具不会提供给 AI。",
+            Label(L10n.t("mcpv.listChangedTitle", language),
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote.bold())
                 .foregroundStyle(GlassTheme.statusRed)
-            Text("已确认清单（指纹 \(server.toolFingerprintShort ?? "未记录")…）：\(namesText(server.toolNames))")
+            Text(L10n.tf("mcpv.confirmedList", language, server.toolFingerprintShort ?? L10n.t("mcpv.notRecorded", language), namesText(server.toolNames)))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
-            Text("新清单（指纹 \(server.pendingToolFingerprint.map { AIMCPToolFingerprint.short($0) } ?? "—")…）：\(namesText(server.pendingToolNames))")
+            Text(L10n.tf("mcpv.newList", language, server.pendingToolFingerprint.map { AIMCPToolFingerprint.short($0) } ?? "—", namesText(server.pendingToolNames)))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
-            Text("工具名没变也可能是描述/参数定义变了。确认是你预期的更新再接受；不是就拒绝并停用，检查服务器后再启用。")
+            Text(L10n.t("mcpv.listChangedNote", language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
             HStack(spacing: 8) {
-                Button("接受新清单") { ai.acceptPendingMCPTools(server) }
+                Button(L10n.t("mcpv.acceptList", language)) { ai.acceptPendingMCPTools(server) }
                     .buttonStyle(.glass)
-                Button("拒绝并停用", role: .destructive) {
+                Button(L10n.t("mcpv.rejectDisable", language), role: .destructive) {
                     ai.rejectPendingMCPTools(server, disable: true)
                 }
                 .buttonStyle(.glass)
@@ -142,6 +144,7 @@ struct AIMCPToolListChangeWarning: View {
 }
 
 struct AIMCPServerEditView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State var server: AIMCPServerConfig
@@ -189,14 +192,14 @@ struct AIMCPServerEditView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: "MCP 服务器") {
+                    GlassCard(title: L10n.t("settings.mcp", language)) {
                         VStack(spacing: 10) {
-                            TextField("名称，如 我的工具箱", text: $server.name)
+                            TextField(L10n.t("mcpv.namePlaceholder", language), text: $server.name)
                                 .glassField()
-                            Text("名称用于标识工具来源，不可重名。")
+                            Text(L10n.t("mcpv.nameNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            TextField("地址（Streamable HTTP），如 https://example.com/mcp",
+                            TextField(L10n.t("mcpv.urlPlaceholder", language),
                                       text: $server.url)
                                 .keyboardType(.URL)
                                 .textInputAutocapitalization(.never)
@@ -209,65 +212,65 @@ struct AIMCPServerEditView: View {
                                         tokenClearedNotice = true
                                     }
                                 }
-                            Text("填写完整端点地址。公网必须 https；http 只允许本机（127.0.0.1、localhost、::1）与私网（10.x、172.16–31.x、192.168.x、Tailscale 100.64–127.x 与 *.ts.net）。地址不能内嵌账号密码。改地址会清空已加载的令牌并清掉工具清单指纹，需重填令牌、重新确认清单。")
+                            Text(L10n.t("mcpv.urlNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if AIMCPValidation.usesPrivateHTTP(url: server.url) {
-                                Label("私网 http 未加密：令牌与工具参数在私网内明文传输，靠私网隔离（Tailscale 隧道本身加密）与令牌鉴权。只填你自己可信的私网服务器。",
+                                Label(L10n.t("mcpv.privateHttpWarning", language),
                                       systemImage: "exclamationmark.triangle")
                                     .font(.footnote).foregroundStyle(GlassTheme.statusOrange)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             HStack(spacing: 8) {
                                 if showToken {
-                                    TextField("令牌（可空，只存 Keychain）", text: $token)
+                                    TextField(L10n.t("mcpv.tokenPlaceholder", language), text: $token)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                         .glassField()
                                 } else {
-                                    SecureField("令牌（可空，只存 Keychain）", text: $token)
+                                    SecureField(L10n.t("mcpv.tokenPlaceholder", language), text: $token)
                                         .glassField()
                                 }
                                 Button { showToken.toggle() } label: {
                                     Image(systemName: showToken ? "eye.slash" : "eye")
                                 }
                                 .buttonStyle(.glass)
-                                .accessibilityLabel(showToken ? "隐藏令牌" : "显示令牌")
+                                .accessibilityLabel(L10n.t(showToken ? "mcpv.hideToken" : "mcpv.showToken", language))
                             }
                             .onChange(of: token) { _, newValue in
                                 // 回填已存令牌（值与已存一致）不算用户编辑
                                 if newValue != storedToken { tokenEdited = true }
                             }
                             if !isNew, !storedToken.isEmpty, !tokenEdited {
-                                Text("已加载已保存的令牌，点眼睛查看；清空令牌框并保存则删除令牌。")
+                                Text(L10n.t("mcpv.tokenLoadedNote", language))
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             if tokenClearedNotice {
-                                Label("地址已改动，原令牌已清空（令牌只发给原地址）。请为新地址重新填写令牌，不填则按无令牌保存。",
+                                Label(L10n.t("mcpv.tokenClearedWarning", language),
                                       systemImage: "exclamationmark.triangle")
                                     .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            Text("需鉴权时填写。仅存 Keychain（按服务器分开），不发给 AI；只发给上面这个确切地址，重定向到其他域名或降为 http 时会自动剥掉令牌。发给服务器的工具参数会先脱敏（密码/token/uuid 等打码）。")
+                            Text(L10n.t("mcpv.tokenNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Toggle("启用（工具提供给 AI）", isOn: $server.isEnabled)
+                            Toggle(L10n.t("mcpv.enableToggle", language), isOn: $server.isEnabled)
                                 .tint(GlassTheme.accent)
-                            Text("停用后不连接该服务器，工具不可用；配置与令牌保留。")
+                            Text(L10n.t("mcpv.disableNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     if let stored = storedServer {
-                        GlassCard(title: "工具清单指纹") {
+                        GlassCard(title: L10n.t("mcpv.fingerprintCard", language)) {
                             VStack(alignment: .leading, spacing: 8) {
                                 if let short = stored.toolFingerprintShort {
-                                    Text("已确认指纹 \(short)…（\(stored.toolNames?.count ?? 0) 个工具：\((stored.toolNames ?? []).joined(separator: "、"))）")
+                                    Text(L10n.tf("mcpv.fingerprintDetail", language, short, stored.toolNames?.count ?? 0, (stored.toolNames ?? []).joined(separator: L10n.t("mcpv.listSeparator", language))))
                                         .font(.footnote)
                                         .foregroundStyle(GlassTheme.readableSecondary)
                                 } else {
-                                    Text("尚未记录指纹：首次拉取工具清单时记录，之后清单变化需在这里重新确认，确认前工具不放行。")
+                                    Text(L10n.t("mcpv.fingerprintNoneNote", language))
                                         .font(.footnote)
                                         .foregroundStyle(GlassTheme.readableSecondary)
                                 }
@@ -278,17 +281,17 @@ struct AIMCPServerEditView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    GlassCard(title: "测试连接") {
+                    GlassCard(title: L10n.t("aiset.testConnection", language)) {
                         VStack(alignment: .leading, spacing: 8) {
                             Button {
                                 Task { await test() }
                             } label: {
-                                Label("测试连接",
+                                Label(L10n.t("aiset.testConnection", language),
                                       systemImage: "bolt.horizontal.circle")
                             }
                             .buttonStyle(.glass)
                             .disabled(busy || validationError != nil)
-                            Text("使用当前地址与令牌连接并获取工具列表，失败时注明原因。已保存的服务器测试时也会比对工具清单指纹：清单变化会在上方出现待确认警告。")
+                            Text(L10n.t("mcpv.testNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             if busy { ProgressView() }
                             if let status {
@@ -310,7 +313,7 @@ struct AIMCPServerEditView: View {
                     }
                     if !isNew {
                         Button(role: .destructive) { confirmDelete = true } label: {
-                            Label("删除 MCP 服务器", systemImage: "trash")
+                            Label(L10n.t("mcpv.deleteServer", language), systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
@@ -320,27 +323,27 @@ struct AIMCPServerEditView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle(isNew ? "添加 MCP 服务器"
-                                   : (server.name.isEmpty ? "MCP 服务器" : server.name))
+            .navigationTitle(isNew ? L10n.t("mcpv.addServer", language)
+                                   : (server.name.isEmpty ? L10n.t("settings.mcp", language) : server.name))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("common.cancel", language)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    Button(L10n.t("common.save", language)) { save() }
                         .disabled(validationError != nil)
                 }
             }
-            .confirmationDialog("删除这台 MCP 服务器？", isPresented: $confirmDelete,
+            .confirmationDialog(L10n.t("mcpv.deleteTitle", language), isPresented: $confirmDelete,
                                 titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
+                Button(L10n.t("common.delete", language), role: .destructive) {
                     ai.deleteMCPServer(server)
                     dismiss()
                 }
-                Button("取消", role: .cancel) {}
+                Button(L10n.t("common.cancel", language), role: .cancel) {}
             } message: {
-                Text("同时删掉 Keychain 里存的令牌。聊天记录里已有的工具卡片不受影响。")
+                Text(L10n.t("mcpv.deleteBody", language))
             }
             .onAppear {
                 // 兜底回填：初始值没带上已存令牌时补一次（不算用户编辑，
@@ -366,17 +369,17 @@ struct AIMCPServerEditView: View {
             let tools = try await ai.testMCPServer(candidate, token: effectiveToken)
             statusIsError = false
             status = tools.isEmpty
-                ? "✓ 连接成功，但这台服务器没提供任何工具（tools/list 为空）。"
-                : "✓ 连接成功，共 \(tools.count) 个工具："
-                    + tools.map(\.name).joined(separator: "、")
+                ? L10n.t("mcpv.testOkEmpty", language)
+                : L10n.tf("mcpv.testOk", language, tools.count,
+                          tools.map(\.name).joined(
+                              separator: L10n.t("mcpv.listSeparator", language)))
             if storedServer?.hasPendingToolList == true {
                 statusIsError = true
-                status = (status ?? "")
-                    + "\n⚠️ 工具清单与已确认指纹不一致，已存为待确认：请在上方「工具清单指纹」里核对新旧清单，接受新清单或拒绝并停用；确认前聊天里不会使用这台服务器的工具。"
+                status = (status ?? "") + L10n.t("mcpv.testMismatchSuffix", language)
             }
         } catch {
             statusIsError = true
-            status = "✗ 连接失败：\(error.localizedDescription)"
+            status = L10n.tf("mcpv.testFailed", language, error.localizedDescription)
         }
     }
 

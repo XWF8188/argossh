@@ -27,6 +27,7 @@ struct AIServerLabelChip: View {
 // MARK: - Open Chats（多会话后台切换）
 
 struct AIOpenChatsView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @EnvironmentObject private var serverStore: ServerStore
     @Environment(\.dismiss) private var dismiss
@@ -48,7 +49,7 @@ struct AIOpenChatsView: View {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
                     if ai.openConversations.isEmpty {
-                        GlassCard { Text("没有打开的聊天。").foregroundStyle(GlassTheme.readableSecondary) }
+                        GlassCard { Text(L10n.t("extras.openChats.empty", language)).foregroundStyle(GlassTheme.readableSecondary) }
                     }
                     ForEach(ai.openConversations, id: \.id) { (conversation: AIConversation) in
                         GlassCard {
@@ -61,7 +62,7 @@ struct AIOpenChatsView: View {
                                     AIServerLabelChip(tag: AIHistoryGrouping.serverTag(
                                         for: conversation,
                                         currentServerNames: currentServerNames))
-                                    Text("\(conversation.messages.count) 条 · \(TokenUsage.format(conversation.usage.totalTokens)) tokens · \(conversation.updatedAt.formatted(date: .omitted, time: .shortened))")
+                                    Text(L10n.tf("extras.openChats.meta", language, conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens), conversation.updatedAt.formatted(date: .omitted, time: .shortened)))
                                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                 }
                                 Spacer()
@@ -70,20 +71,20 @@ struct AIOpenChatsView: View {
                                         .font(.caption.bold())
                                         .padding(.horizontal, 8).padding(.vertical, 3)
                                         .background(Capsule().fill(
-                                            badgeText == "待确认"
+                                            badgeText == L10n.t("chat.badge.pending", language)
                                                 ? GlassTheme.statusOrange.opacity(0.14)
                                                 : GlassTheme.accent.opacity(0.12)))
-                                        .foregroundStyle(badgeText == "待确认" ? GlassTheme.statusOrange : GlassTheme.accent)
+                                        .foregroundStyle(badgeText == L10n.t("chat.badge.pending", language) ? GlassTheme.statusOrange : GlassTheme.accent)
                                 }
                                 if conversation.id == currentID {
-                                    Text("当前").font(.caption).foregroundStyle(GlassTheme.accent)
+                                    Text(L10n.t("extras.current", language)).font(.caption).foregroundStyle(GlassTheme.accent)
                                 }
                                 Button {
                                     ai.closeChat(conversation.id)
                                     onClose(conversation)
                                 } label: { Image(systemName: "xmark.circle") }
                                 .buttonStyle(.glass)
-                                .accessibilityLabel("关闭这个聊天（不删历史）")
+                                .accessibilityLabel(L10n.t("extras.closeChatA11y", language))
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -97,15 +98,15 @@ struct AIOpenChatsView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("Open Chats")
+            .navigationTitle(L10n.t("extras.openChats", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button { onNew(); dismiss() } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("新聊天")
+                        .accessibilityLabel(L10n.t("chat.new", language))
                 }
             }
         }
@@ -115,6 +116,7 @@ struct AIOpenChatsView: View {
 // MARK: - 已发送消息
 
 struct AISentMessagesView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
@@ -131,7 +133,7 @@ struct AISentMessagesView: View {
                 VStack(spacing: GlassTheme.cardSpacing) {
                     if filtered.isEmpty {
                         GlassCard {
-                            Text(ai.sentMessages.isEmpty ? "还没有已发送消息。" : "没有匹配的消息。")
+                            Text(L10n.t(ai.sentMessages.isEmpty ? "extras.sent.empty" : "extras.sent.noMatch", language))
                                 .foregroundStyle(GlassTheme.readableSecondary)
                         }
                     }
@@ -161,12 +163,12 @@ struct AISentMessagesView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("已发送消息")
+            .navigationTitle(L10n.t("chat.sent", language))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, prompt: "搜索已发送消息")
+            .searchable(text: $search, prompt: Text(L10n.t("extras.sent.search", language)))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
         }
@@ -176,6 +178,7 @@ struct AISentMessagesView: View {
 // MARK: - Token 用量详情
 
 struct AIUsageDetailView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @Environment(\.dismiss) private var dismiss
     var conversation: AIConversation
 
@@ -183,27 +186,27 @@ struct AIUsageDetailView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: "Token 用量") {
+                    GlassCard(title: L10n.t("chat.usage.token", language)) {
                         VStack(spacing: 10) {
-                            row("总计", conversation.usage.totalTokens)
+                            row(L10n.t("extras.usage.total", language), conversation.usage.totalTokens)
                             GlassDivider()
-                            row("输入", conversation.usage.inputTokens)
-                            row("缓存读取（已含在输入内）", conversation.usage.cachedInputTokens)
-                            row("缓存写入（已含在输入内）", conversation.usage.cacheCreationTokens)
-                            row("输出", conversation.usage.outputTokens)
+                            row(L10n.t("extras.usage.input", language), conversation.usage.inputTokens)
+                            row(L10n.t("extras.usage.cacheRead", language), conversation.usage.cachedInputTokens)
+                            row(L10n.t("extras.usage.cacheWrite", language), conversation.usage.cacheCreationTokens)
+                            row(L10n.t("extras.usage.output", language), conversation.usage.outputTokens)
                             GlassDivider()
                             HStack {
-                                Text("请求数")
+                                Text(L10n.t("extras.usage.requests", language))
                                 Spacer()
                                 Text("\(conversation.usage.requestCount)").monospacedDigit()
                             }
                             HStack {
-                                Text("当前上下文")
+                                Text(L10n.t("extras.usage.context", language))
                                 Spacer()
                                 Text(TokenUsage.exact(conversation.contextTokens)).monospacedDigit()
                             }
                             if conversation.usage.requestCount == 0 {
-                                Text("服务商未返回 usage（或还没发过消息），这里的 0 不代表没消耗。")
+                                Text(L10n.t("extras.usage.zeroNote", language))
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -214,11 +217,11 @@ struct AIUsageDetailView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("用量")
+            .navigationTitle(L10n.t("extras.usage.title", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
         }
@@ -236,6 +239,7 @@ struct AIUsageDetailView: View {
 // MARK: - / 技能面板
 
 struct AISkillPanelView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     var memoryEnabled: Bool = false
@@ -274,7 +278,7 @@ struct AISkillPanelView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    Text("技能").font(.headline)
+                    Text(L10n.t("settings.skills", language)).font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(ai.skills, id: \.id) { (skill: AISkill) in
                         GlassCard {
@@ -286,7 +290,7 @@ struct AISkillPanelView: View {
                                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                                 }
                                 Spacer()
-                                Text(skill.isEnabled ? "已启用" : "已禁用，不能调用")
+                                Text(L10n.t(skill.isEnabled ? "extras.skill.enabled" : "extras.skill.disabled", language))
                                     .font(.caption)
                                     .foregroundStyle(skill.isEnabled ? GlassTheme.readableSecondary : GlassTheme.statusOrange)
                             }
@@ -299,18 +303,18 @@ struct AISkillPanelView: View {
                             }
                         }
                     }
-                    Text("斜杠命令").font(.headline)
+                    Text(L10n.t("extras.slash.title", language)).font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     GlassCard {
                         VStack(alignment: .leading, spacing: 16) {
                             commandRow(icon: "trash", title: "/clear",
-                                       detail: "清空本次对话的全部消息，用量同时清零") {
+                                       detail: L10n.t("extras.cmd.clearDetail", language)) {
                                 onRunCommand("/clear")
                                 dismiss()
                             }
                             commandRow(icon: "arrow.down.right.and.arrow.up.left",
                                        title: "/compact",
-                                       detail: "把对话历史压缩成摘要，省 Token 继续聊") {
+                                       detail: L10n.t("extras.cmd.compactDetail", language)) {
                                 onRunCommand("/compact")
                                 dismiss()
                             }
@@ -328,19 +332,19 @@ struct AISkillPanelView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text("/thinking").font(.headline)
                                             .foregroundStyle(thinking == .off ? Color.primary : GlassTheme.accent)
-                                        Text("开关深度思考，思考越深越准，也越耗 Token")
+                                        Text(L10n.t("extras.thinking.detail", language))
                                             .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     }
                                     Spacer()
                                     if thinking != .off {
-                                        Button("关闭") {
+                                        Button(L10n.t("extras.thinking.off", language)) {
                                             localThinking = .off
                                             onSetThinking(.off)
                                         }
                                         .font(.footnote)
                                     }
                                 }
-                                Picker("深度思考", selection: Binding(
+                                Picker(L10n.t("extras.thinking.title", language), selection: Binding(
                                     get: {
                                         switch thinking {
                                         case .off: return AIReasoningEffort.off
@@ -350,16 +354,20 @@ struct AISkillPanelView: View {
                                         }
                                     },
                                     set: { localThinking = $0; onSetThinking($0) })) {
-                                    Text("低").tag(AIReasoningEffort.low)
-                                    Text("高").tag(AIReasoningEffort.high)
-                                    Text("最大").tag(AIReasoningEffort.max)
+                                    Text(L10n.t("extras.thinking.low", language)).tag(AIReasoningEffort.low)
+                                    Text(L10n.t("extras.thinking.high", language)).tag(AIReasoningEffort.high)
+                                    Text(L10n.t("extras.thinking.max", language)).tag(AIReasoningEffort.max)
                                 }
                                 .pickerStyle(.segmented)
                             }
                             Divider()
-                            ForEach(["/new 新聊天", "/plan 计划模式（只出方案不执行）",
-                                     "/model 模型设置", "/server 选择目标服务器",
-                                     "/skills 技能", "/usage 查看 Token 用量", "/help 帮助"],
+                            ForEach(["/new " + L10n.t("chat.new", language),
+                                     "/plan " + L10n.t("extras.cmd.plan", language),
+                                     "/model " + L10n.t("settings.model", language),
+                                     "/server " + L10n.t("extras.cmd.server", language),
+                                     "/skills " + L10n.t("settings.skills", language),
+                                     "/usage " + L10n.t("extras.cmd.usage", language),
+                                     "/help " + L10n.t("extras.cmd.help", language)],
                                     id: \.self) { line in
                                 Button(line) {
                                     onPickCommand(String(line.split(separator: " ").first ?? ""))
@@ -375,11 +383,11 @@ struct AISkillPanelView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("技能与命令")
+            .navigationTitle(L10n.t("extras.skillsAndCommands", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
         }
@@ -389,6 +397,7 @@ struct AISkillPanelView: View {
 // MARK: - 记忆库
 
 struct AIMemoryLibraryView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
 
@@ -401,15 +410,15 @@ struct AIMemoryLibraryView: View {
                             VStack(spacing: 8) {
                                 Image(systemName: "brain.head.profile")
                                     .font(.largeTitle).foregroundStyle(GlassTheme.readableSecondary)
-                                Text("记忆库是空的").font(.headline)
-                                Text("在对话里用 /memory 开启记忆，AI 会把值得长期记住的事写到这里。")
+                                Text(L10n.t("extras.memory.emptyTitle", language)).font(.headline)
+                                Text(L10n.t("extras.memory.emptyBody", language))
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
                         }
                     }
-                    Text("记忆由 AI 在开启 /memory 的对话里写入，这里只能查看和删除，不能手动添加或编辑。关掉本对话记忆后，AI 不读也不写记忆库。")
+                    Text(L10n.t("extras.memory.note", language))
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if !ai.memories.isEmpty {
@@ -428,7 +437,7 @@ struct AIMemoryLibraryView: View {
                                     } label: {
                                         Image(systemName: "trash")
                                     }
-                                    .accessibilityLabel("删除这条记忆")
+                                    .accessibilityLabel(L10n.t("extras.memory.deleteA11y", language))
                                 }
                             }
                         }
@@ -438,11 +447,11 @@ struct AIMemoryLibraryView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("记忆库")
+            .navigationTitle(L10n.t("settings.memory", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
         }
@@ -491,6 +500,7 @@ final class AIBrowserTabs: ObservableObject {
 }
 
 struct AIBrowserView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var browserTabs = AIBrowserTabs.shared
     @State private var urlText: String
@@ -510,7 +520,7 @@ struct AIBrowserView: View {
                         .autocorrectionDisabled()
                         .glassField()
                         .onSubmit { openFromAddressBar() }
-                    Button("打开") { openFromAddressBar() }
+                    Button(L10n.t("extras.browser.open", language)) { openFromAddressBar() }
                         .buttonStyle(.glass)
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
@@ -522,7 +532,7 @@ struct AIBrowserView: View {
                         .padding(.horizontal, GlassTheme.pagePadding)
                         .padding(.top, 6)
                 }
-                Text("AI 用 browser_open 时会打开网页并读取渲染后文本（不能点击/填表）。")
+                Text(L10n.t("extras.browser.note", language))
                     .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, GlassTheme.pagePadding)
@@ -541,7 +551,7 @@ struct AIBrowserView: View {
                                         Image(systemName: "xmark.circle.fill")
                                             .font(.caption)
                                     }
-                                    .accessibilityLabel("关闭标签 \(tab.title)")
+                                    .accessibilityLabel(L10n.tf("extras.browser.closeTabA11y", language, tab.title))
                                 }
                                 .font(.subheadline)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -575,8 +585,8 @@ struct AIBrowserView: View {
                                 .fill(LinearGradient(
                                     colors: [Color(hex: "#0B63CE"), Color(hex: "#0B6E8C")],
                                     startPoint: .topLeading, endPoint: .bottomTrailing)))
-                        Text("暂无浏览器标签页").font(.title3.bold())
-                        Text("在此打开网址，或让 AI 调用 browser_open。")
+                        Text(L10n.t("extras.browser.noTabs", language)).font(.title3.bold())
+                        Text(L10n.t("extras.browser.noTabsHint", language))
                             .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             .multilineTextAlignment(.center)
                     }
@@ -585,15 +595,15 @@ struct AIBrowserView: View {
                 }
             }
             .glassPage()
-            .navigationTitle("浏览器")
+            .navigationTitle(L10n.t("chat.browser", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("全部关闭") { browserTabs.closeAll() }
+                    Button(L10n.t("extras.browser.closeAll", language)) { browserTabs.closeAll() }
                         .disabled(browserTabs.tabs.isEmpty)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
             .onAppear {
@@ -635,17 +645,17 @@ enum AIBrowserURL {
     struct Failure: Error, Equatable { var message: String }
     static func validate(_ raw: String) -> Result<URL, Failure> {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return .failure(Failure(message: "先输入网址。")) }
+        guard !text.isEmpty else { return .failure(Failure(message: L10n.c("extras.url.empty"))) }
         if !text.contains("://") { text = "https://" + text }
         guard let url = URL(string: text),
               let scheme = url.scheme?.lowercased() else {
-            return .failure(Failure(message: "网址不合法：\(raw)"))
+            return .failure(Failure(message: L10n.cf("extras.url.invalid", raw)))
         }
         guard ["http", "https"].contains(scheme) else {
-            return .failure(Failure(message: "只支持 http/https 网址，不打开 \(scheme):// 这类链接。"))
+            return .failure(Failure(message: L10n.cf("extras.url.scheme", scheme)))
         }
         guard let host = url.host, !host.isEmpty else {
-            return .failure(Failure(message: "网址缺少主机名：\(raw)"))
+            return .failure(Failure(message: L10n.cf("extras.url.noHost", raw)))
         }
         return .success(url)
     }
@@ -654,7 +664,7 @@ enum AIBrowserURL {
     static func truncated(_ text: String, limit: Int = 8000) -> String {
         guard text.count > limit else { return text }
         return String(text.prefix(limit))
-            + "\n[已截断：页面文本共 \(text.count) 字，只回传前 \(limit) 字]"
+            + "\n" + L10n.cf("extras.browser.truncated", text.count, limit)
     }
 }
 
@@ -663,7 +673,7 @@ enum AIBrowserTool {
         let url: URL
         switch AIBrowserURL.validate(urlString) {
         case .success(let valid): url = valid
-        case .failure(let error): return "URL 不合法：\(error.message)"
+        case .failure(let error): return L10n.cf("extras.browser.invalidURL", error.message)
         }
         // AI 打开的页面进浏览器标签列表，用户可在浏览器页查看
         await MainActor.run { AIBrowserTabs.shared.open(url) }
@@ -682,7 +692,7 @@ enum AIBrowserTool {
             let plain = stripHTML(html)
             return "[\(url.absoluteString) HTTP \(status)]\n" + AIBrowserURL.truncated(plain)
         } catch {
-            return "打开网页失败：\(error.localizedDescription)"
+            return L10n.cf("extras.browser.fetchFailed", error.localizedDescription)
         }
     }
 
@@ -825,13 +835,13 @@ enum AIAttachmentLoader {
         if let text = decodeText(data), !text.contains("\0") {
             var content = String(text.prefix(60_000))
             if text.count > 60_000 || data.count > 200_000 {
-                content += "\n[附件已截断：文件 \(data.count) 字节 / 文本 \(text.count) 字，只注入前 60000 字]"
+                content += "\n" + L10n.cf("extras.attachment.truncated", data.count, text.count)
             }
             return AIAttachment(kind: .file, name: name, mimeType: "text/plain",
                                 textContent: content)
         }
         return AIAttachment(kind: .file, name: name,
-                            note: "已复制到 AI 工作目录（二进制文件，\(data.count) 字节），内容未注入对话。")
+                            note: L10n.cf("extras.attachment.binaryNote", data.count))
     }
 
     /// 文本解码依次试 UTF-8、UTF-16、GB18030（兼容 GBK 中文文件），都不行算二进制。

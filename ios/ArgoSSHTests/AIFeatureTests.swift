@@ -1106,4 +1106,34 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertEqual(decoded.serverID, conversation.serverID)
         XCTAssertEqual(decoded.serverName, "荷兰机")
     }
+
+    func testProviderUserAgentPriorityAndOldJSON() throws {
+        var provider = AIProviderConfig.preset(.custom)
+        var settings = AIChatSettings()
+        // 都空 → App 默认
+        XCTAssertEqual(provider.effectiveUserAgent(settings: settings, appVersion: "1.1.2"),
+                       "ArgoSSH/1.1.2 (iOS)")
+        // 全局自定义
+        settings.userAgentMode = "自定义"
+        settings.customUserAgent = "GlobalUA/1.0"
+        XCTAssertEqual(provider.effectiveUserAgent(settings: settings, appVersion: "1.1.2"),
+                       "GlobalUA/1.0")
+        // 服务商单独优先于全局
+        provider.customUserAgent = "ProviderUA/2.0"
+        XCTAssertEqual(provider.effectiveUserAgent(settings: settings, appVersion: "1.1.2"),
+                       "ProviderUA/2.0")
+        // 服务商只填空格 = 空，回退全局
+        provider.customUserAgent = "   "
+        XCTAssertEqual(provider.effectiveUserAgent(settings: settings, appVersion: "1.1.2"),
+                       "GlobalUA/1.0")
+        // 旧 JSON 无 customUserAgent/protocolKind 字段：解码不崩、UA 为空
+        let old = #"{"kind":"custom","name":"旧","baseURL":"https://x.example/v1","models":[],"selectedModel":""}"#
+        let decoded = try JSONDecoder().decode(AIProviderConfig.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.customUserAgent, "")
+        // UA 随配置编码往返（备份走 ai.providers.v1 同一份 JSON）
+        provider.customUserAgent = "ProviderUA/2.0"
+        let roundTrip = try JSONDecoder().decode(
+            AIProviderConfig.self, from: JSONEncoder().encode(provider))
+        XCTAssertEqual(roundTrip.customUserAgent, "ProviderUA/2.0")
+    }
 }

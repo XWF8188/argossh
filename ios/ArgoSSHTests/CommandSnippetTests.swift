@@ -38,6 +38,8 @@ final class CommandSnippetTests: XCTestCase {
 
     func testSnippetsInBackupAllowlist() {
         XCTAssertTrue(BackupService.isBackupKey(CommandSnippetStore.defaultsKey))
-        XCTAssertTrue(BackupService.manifestLines.contains("终端命令片段"))
+        XCTAssertTrue(BackupService.manifestKeys.contains("backup.m.snippets"))
+        XCTAssertTrue(BackupService.manifestLines(.zhHans).contains("终端命令片段"))
+        XCTAssertTrue(BackupService.manifestLines(.es).contains("Fragmentos de comandos del terminal"))
     }
 }

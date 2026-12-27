@@ -32,25 +32,25 @@ enum CommandBuilder {
         var problems: [String] = []
 
         if config.enabledVariables.isEmpty {
-            problems.append("至少选一个协议才能部署。")
+            problems.append(L10n.c("svc.needProtocol"))
         }
         for variable in config.enabledVariables {
             let port = config.state(for: variable).port
             if !isValidPort(port) {
                 let title = ProtocolCatalog.all.first { $0.variable == variable }?.title ?? variable
-                problems.append("\(title) 的端口不对：留空是随机端口，填就填 1-65535 的数字。")
+                problems.append(L10n.cf("svc.badPort", title))
             }
         }
         if config.subEnabled && !isValidPort(config.subpt) {
-            problems.append("订阅端口不对：留空是随机端口，填就填 1-65535 的数字。")
+            problems.append(L10n.c("svc.badSubPort"))
         }
         if !config.argoMode.isEmpty && !config.state(for: config.argoMode).enabled {
             let title = ProtocolCatalog.all.first { $0.variable == config.argoMode }?.title ?? config.argoMode
-            problems.append("Argo 隧道选的是 \(title)，但这个协议还没启用，先把上面的 \(title) 开关打开。")
+            problems.append(L10n.cf("svc.argoNotEnabled", title, title))
         }
         if config.argoMode == "vxpt" && (config.agn.trimmingCharacters(in: .whitespaces).isEmpty
             || config.agk.trimmingCharacters(in: .whitespaces).isEmpty) {
-            problems.append("Vless-xhttp-enc 的 Argo 隧道只支持固定隧道，固定域名（agn）和 Token（agk）都要填。")
+            problems.append(L10n.c("svc.vxArgoFixedOnly"))
         }
         return problems
     }
@@ -221,7 +221,7 @@ enum CommandParser {
                 config.setState(ProtocolState(enabled: false, port: ""), for: variable)
             }
             let title = ProtocolCatalog.all.first { $0.variable == keep }?.title ?? keep
-            notes.append("三个隧道协议互斥，已只保留 \(title)。")
+            notes.append(L10n.cf("svc.trioExclusive", title))
             if config.argoMode.isEmpty { config.argoMode = keep }
         }
         if !config.argoMode.isEmpty, !config.state(for: config.argoMode).enabled,
@@ -285,13 +285,13 @@ enum LinkExtractor {
             let file = components?.path.split(separator: "/").last.map(String.init) ?? ""
             let kind: String
             switch file.lowercased() {
-            case "jhsub.txt": kind = "聚合订阅"
-            case "sbox.json": kind = "Sing-box 订阅"
-            case "clash.yaml", "clash.yml": kind = "Clash 订阅"
-            default: kind = "订阅链接"
+            case "jhsub.txt": kind = L10n.c("svc.subAggregated")
+            case "sbox.json": kind = L10n.c("svc.subSingbox")
+            case "clash.yaml", "clash.yml": kind = L10n.c("svc.subClash")
+            default: kind = L10n.c("svc.subLink")
             }
             var parts = [kind]
-            if let port = components?.port { parts.append("端口 \(port)") }
+            if let port = components?.port { parts.append(L10n.cf("svc.port", "\(port)")) }
             if !file.isEmpty { parts.append(file) }
             return parts.joined(separator: " · ")
         }
@@ -309,11 +309,11 @@ enum LinkExtractor {
             let payload = String(link.dropFirst("vmess://".count))
             if let data = Data(base64Encoded: payload),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let port = json["port"] { parts.append("端口 \(port)") }
+                if let port = json["port"] { parts.append(L10n.cf("svc.port", "\(port)")) }
                 if let net = json["net"] as? String, !net.isEmpty { parts.append(net) }
                 if let host = json["host"] as? String,
                    host.contains("trycloudflare") || host.contains("cfargotunnel") {
-                    parts.append("Argo 隧道")
+                    parts.append(L10n.c("svc.argoTunnel"))
                 }
                 if let ps = json["ps"] as? String, !ps.isEmpty { parts.append(ps) }
             }
@@ -322,7 +322,7 @@ enum LinkExtractor {
 
         let components = URLComponents(string: link)
         if let port = components?.port {
-            parts.append(port == 443 || port == 80 ? "\(port) 端口" : "端口 \(port)")
+            parts.append(port == 443 || port == 80 ? L10n.cf("svc.portNamed", "\(port)") : L10n.cf("svc.port", "\(port)"))
         }
         let query = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).compactMap { item in
             item.value.map { (item.name.lowercased(), $0) }
@@ -331,7 +331,7 @@ enum LinkExtractor {
         if let security = query["security"], !security.isEmpty { parts.append(security) }
         let hostText = [components?.host ?? "", query["host"] ?? "", query["sni"] ?? ""].joined(separator: " ")
         if hostText.contains("trycloudflare") || hostText.contains("cfargotunnel") {
-            parts.append("Argo 隧道")
+            parts.append(L10n.c("svc.argoTunnel"))
         }
         if let fragment = components?.fragment, !fragment.isEmpty {
             parts.append(fragment.removingPercentEncoding ?? fragment)

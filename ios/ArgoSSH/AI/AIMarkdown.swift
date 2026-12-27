@@ -216,7 +216,7 @@ enum AIInlineMarkdown {
 
 struct AICopyButton: View {
     var text: String
-    var label: String = "复制"
+    var label: String? = nil
     @State private var copied = false
 
     var body: some View {
@@ -228,13 +228,13 @@ struct AICopyButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? "已复制" : label,
+            Label(copied ? L10n.c("md.copied") : (label ?? L10n.c("md.copy")),
                   systemImage: copied ? "checkmark" : "doc.on.doc")
                 .font(.caption)
         }
         .buttonStyle(.plain)
         .foregroundStyle(copied ? GlassTheme.statusGreen : GlassTheme.accent)
-        .accessibilityLabel(copied ? "已复制" : label)
+        .accessibilityLabel(copied ? L10n.c("md.copied") : (label ?? L10n.c("md.copy")))
     }
 }
 
@@ -436,7 +436,7 @@ struct AICodeBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(language.isEmpty ? "代码" : language)
+                Text(language.isEmpty ? L10n.c("md.code") : language)
                     .font(.caption.bold())
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer()
@@ -444,7 +444,7 @@ struct AICodeBlockView: View {
                     Button {
                         showMermaid = true
                     } label: {
-                        Label("全屏查看", systemImage: "arrow.up.left.and.arrow.down.right")
+                        Label(L10n.c("md.fullscreen"), systemImage: "arrow.up.left.and.arrow.down.right")
                             .font(.caption)
                     }
                     .buttonStyle(.plain)
@@ -488,20 +488,20 @@ struct AIMermaidView: View {
                     }
                     .frame(maxHeight: 220)
                 }
-                Text("图由内置浏览器联网加载 mermaid 渲染；没网时点「源码」看原文。")
+                Text(L10n.c("md.mermaidNote"))
                     .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                     .padding(.vertical, 8)
             }
-            .navigationTitle("流程图")
+            .navigationTitle(L10n.c("md.flowchart"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.c("md.done")) { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 14) {
                         AICopyButton(text: code)
-                        Button(showSource ? "隐藏源码" : "源码") {
+                        Button(showSource ? L10n.c("md.hideSource") : L10n.c("md.source")) {
                             showSource.toggle()
                         }
                     }
@@ -526,21 +526,26 @@ struct AIMermaidWebView: UIViewRepresentable {
         // 代码经 JSON 编码进 JS 字符串，避免引号/反斜杠破页面
         let json = (try? JSONSerialization.data(withJSONObject: [code]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        let msgsJSON = (try? JSONSerialization.data(
+            withJSONObject: [L10n.c("md.rendering"), L10n.c("md.renderFailed")]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\",\"\"]"
         let html = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>body{margin:0;background:transparent;font-family:-apple-system}
         #diagram{display:flex;justify-content:center;padding:12px}
         #diagram svg{max-width:100%;height:auto}</style></head>
-        <body><div id="diagram">渲染中…</div>
+        <body><div id="diagram"></div>
         <script type="module">
         import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
         mermaid.initialize({startOnLoad:false, theme:'dark', securityLevel:'loose'});
         const code = \(json)[0];
+        const msgs = \(msgsJSON);
+        document.getElementById('diagram').textContent = msgs[0];
         try {
           const {svg} = await mermaid.render('graph', code);
           document.getElementById('diagram').innerHTML = svg;
         } catch (e) {
-          document.getElementById('diagram').textContent = '渲染失败：' + e.message;
+          document.getElementById('diagram').textContent = msgs[1] + e.message;
         }
         </script></body></html>
         """

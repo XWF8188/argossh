@@ -102,11 +102,11 @@ final class AIChatEngine: ObservableObject {
     func compact(ai: AIStore) {
         guard !isStreaming, !isCompacting else { return }
         guard AICompactLogic.canCompact(messages: conversation.messages) else {
-            errorMessage = "对话还太短，不用压缩。"
+            errorMessage = L10n.c("chat.compact.tooShort")
             return
         }
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
-            errorMessage = "还没配置模型，先到「模型设置」添加服务商并选模型。"
+            errorMessage = L10n.c("chat.noModel")
             return
         }
         let original = conversation.messages
@@ -136,12 +136,12 @@ final class AIChatEngine: ObservableObject {
                 }
             } catch {
                 if !(error is CancellationError) {
-                    errorMessage = "压缩失败，原文已保留：\(error.localizedDescription)"
+                    errorMessage = L10n.cf("chat.compact.failed", error.localizedDescription)
                 }
                 return
             }
             guard !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                errorMessage = "压缩失败（模型没返回摘要），原文已保留。"
+                errorMessage = L10n.c("chat.compact.noSummary")
                 return
             }
             conversation.messages = AICompactLogic.replacedMessages(summary: summary)
@@ -202,23 +202,23 @@ final class AIChatEngine: ObservableObject {
     private func askConfirmMCP(resolved: AIMCPResolvedTool, redactedArgumentsJSON: String,
                                redactedCount: Int, warnings: [String]) async -> Bool {
         let redactionNote = redactedCount > 0
-            ? "参数已脱敏 \(redactedCount) 处，下方即实际发送内容。"
-            : "下方即实际发送的完整参数。"
+            ? L10n.cf("chat.mcp.redactedNote", redactedCount)
+            : L10n.c("chat.mcp.fullParamsNote")
         pendingCommand = PendingCommand(
             toolName: resolved.exposedName,
             command: AIMCPJSONRPC.prettyArguments(redactedArgumentsJSON),
             serverName: resolved.server.name,
             destructiveWarnings: warnings,
             isMCP: true,
-            heading: warnings.isEmpty ? "调用 MCP 工具？" : "破坏性 MCP 工具，确认调用？",
-            detail: "服务器：「\(resolved.server.name)」 · 工具：\(resolved.tool.name) · \(redactionNote)拒绝不会调用。")
+            heading: warnings.isEmpty ? L10n.c("chat.mcp.callTitle") : L10n.c("chat.mcp.destructiveTitle"),
+            detail: L10n.cf("chat.mcp.detail", resolved.server.name, resolved.tool.name, redactionNote))
         return await withCheckedContinuation { confirmContinuation = $0 }
     }
 
     /// 发送一轮：流式回复 + 工具调用循环（上限 settings.maxToolRounds）。
     func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil) {
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
-            errorMessage = "还没配置模型，先到「模型设置」添加服务商并选模型。"
+            errorMessage = L10n.c("chat.noModel")
             return
         }
         conversation.messages.append(AIMessage(role: .user, content: text, attachments: attachments))
@@ -243,7 +243,7 @@ final class AIChatEngine: ObservableObject {
     /// 历史（含已执行的工具结果）原样发给模型续接，不重跑命令。
     private func runTurn(ai: AIStore, server: ServerProfile?, extraSystem: String?) {
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
-            errorMessage = "还没配置模型，先到「模型设置」添加服务商并选模型。"
+            errorMessage = L10n.c("chat.noModel")
             canRetry = false
             return
         }
@@ -280,8 +280,8 @@ final class AIChatEngine: ObservableObject {
                 if !fetched.failures.isEmpty {
                     conversation.messages.append(AIMessage(
                         role: .assistant,
-                        content: "⚠️ MCP 工具没拉全，本轮先不用这些服务器的工具：\n"
-                            + fetched.failures.joined(separator: "\n"),
+                        content: L10n.cf("chat.mcp.fetchFailed",
+                                          fetched.failures.joined(separator: "\n")),
                         isLocalOnly: true))
                     ai.upsertConversation(conversation)
                 }
@@ -386,7 +386,7 @@ final class AIChatEngine: ObservableObject {
                     case .autoRetryModelOnly:
                         autoRetriedThisTurn = true
                         if UIApplication.shared.applicationState == .active {
-                            errorMessage = "刚才切后台网络中断了，正在自动重试（已执行的命令不会重跑）…"
+                            errorMessage = L10n.c("chat.retry.autoBackground")
                             let generation = retryGeneration
                             Task { @MainActor in
                                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -397,7 +397,7 @@ final class AIChatEngine: ObservableObject {
                         } else {
                             // 还在后台：等回前台再自动重试，不在后台空耗
                             pendingAutoRetry = true
-                            errorMessage = "切后台时网络连接中断了，回到 App 后会自动重试。已执行的服务器命令不会重跑。"
+                            errorMessage = L10n.c("chat.retry.background")
                             canRetry = true
                         }
                     case .manualRetry:
@@ -463,7 +463,7 @@ final class AIChatEngine: ObservableObject {
                 if rounds >= ai.settings.maxToolRounds {
                     conversation.messages.append(AIMessage(
                         role: .assistant,
-                        content: "已达到工具轮数上限（\(ai.settings.maxToolRounds)），先暂停。发送新消息即可继续。"))
+                        content: L10n.cf("chat.toolLimit", ai.settings.maxToolRounds)))
                     ai.upsertConversation(conversation)
                     return
                 }
@@ -495,7 +495,7 @@ final class AIChatEngine: ObservableObject {
         // 先脱敏后截断并标注，免得凭据被切一半漏残片、也免得模型以为输出就这么多
         var text = AISecretRedactor.redactedTruncated(result.text, limit: 12_000)
         if result.count > 0 {
-            text += "\n[已脱敏 \(result.count) 处凭据，原文未发送给模型]"
+            text += "\n" + L10n.cf("chat.tool.redactedNote", result.count)
         }
         return text
     }
@@ -512,11 +512,11 @@ final class AIChatEngine: ObservableObject {
         let knownTools: Set<String> = ["inspect_server", "execute_script",
                                        "browser_open", "save_memory", "create_skill"]
         guard knownTools.contains(call.name) else {
-            return "未知工具「\(call.name)」，已拒绝。可用工具：inspect_server / execute_script / browser_open / save_memory / create_skill / mcp_ 开头的 MCP 工具（按启用情况）。"
+            return L10n.cf("chat.tool.unknown", call.name)
         }
         if call.name == "create_skill" {
             guard ai.enabledSkills.contains(where: { $0.name == AISkill.skillCreator.name }) else {
-                return "skill-creator 技能未启用，没有创建技能。到「技能」页启用后再试。"
+                return L10n.c("chat.tool.skillCreatorOff")
             }
             return ai.createSkillFromTool(
                 name: call.argument("name"),
@@ -526,25 +526,25 @@ final class AIChatEngine: ObservableObject {
         }
         if call.name == "save_memory" {
             guard conversation.memoryEnabled else {
-                return "本对话记忆已关闭，没有写入。用 /memory 开启后再记。"
+                return L10n.c("chat.tool.memoryOff")
             }
             return ai.addMemory(call.argument("content"),
                                 knownSecrets: knownSecrets(ai: ai, server: server))
-                ? "已写入记忆库。"
-                : "内容为空，没有写入记忆。"
+                ? L10n.c("chat.tool.memorySaved")
+                : L10n.c("chat.tool.memoryEmpty")
         }
         if call.name == "browser_open" {
-            guard ai.settings.browserSkillEnabled else { return "浏览器技能未启用。" }
+            guard ai.settings.browserSkillEnabled else { return L10n.c("chat.tool.browserOff") }
             return await AIBrowserTool.fetchText(urlString: call.url)
         }
-        guard let server else { return "没有选目标服务器，不能执行服务器命令。" }
+        guard let server else { return L10n.c("chat.tool.noServer") }
         let command = call.command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !command.isEmpty else { return "工具参数里没有命令。" }
+        guard !command.isEmpty else { return L10n.c("chat.tool.noCommand") }
         if let reason = DangerCommandGuard.blockReason(for: command) {
-            return "已拦截危险命令（\(reason)）：\(command)"
+            return L10n.cf("chat.tool.dangerBlocked", reason, command)
         }
         if call.name == "inspect_server", !DangerCommandGuard.isReadOnly(command) {
-            return "inspect_server 只允许只读命令，这条不算只读，已拒绝：\(command)。需要改状态请用 execute_script。"
+            return L10n.cf("chat.tool.inspectReadOnly", command)
         }
         let decision = AIConfirmPolicy.decide(
             mode: ai.settings.confirmMode,
@@ -553,7 +553,7 @@ final class AIChatEngine: ObservableObject {
             alreadyConfirmedThisTurn: confirmedThisTurn)
         if decision != .execute {
             let approved = await askConfirm(tool: call.name, command: command, server: server)
-            guard approved else { return "用户拒绝执行：\(command)" }
+            guard approved else { return L10n.cf("chat.tool.userRejected", command) }
             if decision == .confirm { confirmedThisTurn = true }
         }
         return await executeSSH(command: command, server: server,
@@ -571,12 +571,12 @@ final class AIChatEngine: ObservableObject {
         guard !planMode else { return AIPlanGuard.blockedMessage }
         guard let current = ai.mcpServers.first(where: { $0.id == resolved.server.id }),
               current.isEnabled else {
-            return "MCP 服务器已停用或已删除，没有调用「\(resolved.server.name)」的 \(resolved.tool.name)。"
+            return L10n.cf("chat.mcp.disabled", resolved.server.name, resolved.tool.name)
         }
         guard current.pendingToolFingerprint == nil,
               current.toolFingerprint == resolved.toolListFingerprint,
               current.url == resolved.server.url else {
-            return "MCP 服务器「\(resolved.server.name)」的工具清单或地址已变化，本次没有调用。请到 MCP 设置重新确认工具清单后再试。"
+            return L10n.cf("chat.mcp.changed", resolved.server.name)
         }
         let secrets = knownSecrets(ai: ai, server: server)
         let redacted = AISecretRedactor.redactJSONArguments(
@@ -593,7 +593,7 @@ final class AIChatEngine: ObservableObject {
                 resolved: resolved, redactedArgumentsJSON: redacted.json,
                 redactedCount: redacted.count, warnings: warnings)
             guard approved else {
-                return "用户拒绝调用 MCP 工具：\(resolved.sourceLabel)"
+                return L10n.cf("chat.mcp.userRejected", resolved.sourceLabel)
             }
             if decision == .confirm { mcpConfirmedThisTurn = true }
         }
@@ -603,7 +603,7 @@ final class AIChatEngine: ObservableObject {
             return try await client.callTool(name: resolved.tool.name,
                                              argumentsJSON: redacted.json)
         } catch {
-            return "[失败] MCP 工具调用失败（\(resolved.sourceLabel)）：\(error.localizedDescription)"
+            return "[失败] " + L10n.cf("chat.mcp.callFailed", resolved.sourceLabel, error.localizedDescription)
         }
     }
 
@@ -620,11 +620,11 @@ final class AIChatEngine: ObservableObject {
                     }
                     if output.count > 200_000 { break }
                 }
-                if output.isEmpty { return "（无输出）" }
+                if output.isEmpty { return L10n.c("chat.ssh.noOutput") }
                 // 这里只防内存爆；给模型的 12000 字截断在 runTool 脱敏后做并标注
                 if output.count > 200_000 {
                     return String(output.prefix(200_000))
-                        + "\n[输出过长，已在 200000 字处停止收集]"
+                        + "\n" + L10n.c("chat.ssh.outputTruncated")
                 }
                 return output
             }
@@ -634,7 +634,7 @@ final class AIChatEngine: ObservableObject {
             }
             let first = await group.next() ?? nil
             group.cancelAll()
-            return first ?? "执行超时（\(timeout) 秒），已放弃等待。服务器上命令可能还在跑。"
+            return first ?? L10n.cf("chat.ssh.timeout", timeout)
         }
     }
 }
@@ -680,8 +680,8 @@ final class AIChatSessionManager: ObservableObject {
     /// Open Chats 徽标：生成中 / 待确认（引擎还在内存里才有，关掉的没有）
     func badge(for conversationID: UUID) -> String? {
         guard let engine = engines[conversationID] else { return nil }
-        if engine.pendingCommand != nil { return "待确认" }
-        if engine.isStreaming || engine.isCompacting { return "生成中" }
+        if engine.pendingCommand != nil { return L10n.c("chat.badge.pending") }
+        if engine.isStreaming || engine.isCompacting { return L10n.c("chat.badge.generating") }
         return nil
     }
 
@@ -710,6 +710,7 @@ final class AIChatSessionManager: ObservableObject {
 // MARK: - 聊天页
 
 struct AIChatView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @EnvironmentObject private var serverStore: ServerStore
     @StateObject private var sessions: AIChatSessionManager
@@ -779,8 +780,9 @@ struct AIChatView: View {
                         if engine.isStreaming || engine.isCompacting {
                             HStack(spacing: 8) {
                                 ProgressView()
-                                Text(engine.isCompacting ? "正在把对话压缩成摘要…"
-                                     : (engine.planMode ? "计划中…" : "思考中…"))
+                                Text(L10n.t(engine.isCompacting ? "chat.compacting"
+                                            : (engine.planMode ? "chat.planning" : "chat.thinking"),
+                                            language))
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 Spacer()
                             }
@@ -794,7 +796,7 @@ struct AIChatView: View {
                                         Button {
                                             engine.retry()
                                         } label: {
-                                            Label("重试（不重跑已执行的命令）",
+                                            Label(L10n.t("chat.retry", language),
                                                   systemImage: "arrow.clockwise")
                                         }
                                         .buttonStyle(.glass)
@@ -899,14 +901,14 @@ struct AIChatView: View {
                             isNearBottom = true
                             withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                         } label: {
-                            Label("回到底部", systemImage: "arrow.down")
+                            Label(L10n.t("chat.backToBottom", language), systemImage: "arrow.down")
                                 .font(.caption.bold())
                                 .padding(.horizontal, 12).padding(.vertical, 8)
                         }
                         .buttonStyle(.glass)
                         .padding(.trailing, GlassTheme.pagePadding)
                         .padding(.bottom, 10)
-                        .accessibilityLabel("回到底部并恢复跟随")
+                        .accessibilityLabel(L10n.t("chat.backToBottomA11y", language))
                         .transition(.opacity)
                     }
                 }
@@ -927,7 +929,7 @@ struct AIChatView: View {
                 }
             }
             if engine.planMode {
-                Label("计划模式：只出方案，不执行任何工具（服务器/浏览器/记忆/技能/MCP）", systemImage: "list.bullet.clipboard")
+                Label(L10n.t("chat.planBanner", language), systemImage: "list.bullet.clipboard")
                     .font(.footnote.bold())
                     .foregroundStyle(GlassTheme.onAccent)
                     .frame(maxWidth: .infinity)
@@ -957,29 +959,30 @@ struct AIChatView: View {
                                 .disabled(engine.isStreaming)
                             }
                             if provider.models.isEmpty {
-                                Text("没有模型，先同步或手动添加")
+                                Text(L10n.t("chat.noModels", language))
                             }
                         }
                     }
                     if ai.providers.isEmpty {
-                        Text("还没有服务商")
+                        Text(L10n.t("chat.noProviders", language))
                     }
                     if engine.isStreaming {
-                        Text("生成中：模型/服务器切换下一条消息生效")
+                        Text(L10n.t("chat.generatingSwitchNote", language))
                     }
                     Divider()
                     Button { showServerPicker = true } label: {
-                        Label(selectedServer.map { "目标服务器：\($0.displayName)" } ?? "目标服务器：未选择",
+                        Label(selectedServer.map { L10n.tf("chat.targetServer", language, $0.displayName) }
+                                ?? L10n.t("chat.targetServerNone", language),
                               systemImage: "server.rack")
                     }
                     .disabled(engine.isStreaming)
                     Button { showModelSettings = true } label: {
-                        Label("模型设置", systemImage: "cpu")
+                        Label(L10n.t("settings.model", language), systemImage: "cpu")
                     }
                 } label: {
                     HStack(spacing: 4) {
                         Text(ai.activeProvider?.selectedModel.isEmpty == false
-                             ? ai.activeProvider!.selectedModel : "AI 聊天")
+                             ? ai.activeProvider!.selectedModel : L10n.t("tab.ai", language))
                             .font(.headline).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }
@@ -988,33 +991,35 @@ struct AIChatView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { newChat() } label: { Label("新聊天", systemImage: "plus.circle") }
+                    Button { newChat() } label: { Label(L10n.t("chat.new", language), systemImage: "plus.circle") }
                     // 右划手势不可达时（无障碍/误触顾虑）的同动作入口
-                    Button { goHome() } label: { Label("回到 AI 首页", systemImage: "house") }
-                    Button { showOpenChats = true } label: { Label("Open Chats", systemImage: "rectangle.stack") }
-                    Button { showHistory = true } label: { Label("聊天历史", systemImage: "clock.arrow.circlepath") }
-                    Button { showSentMessages = true } label: { Label("已发送消息", systemImage: "paperplane") }
+                    Button { goHome() } label: { Label(L10n.t("chat.goHome", language), systemImage: "house") }
+                    Button { showOpenChats = true } label: { Label(L10n.t("extras.openChats", language), systemImage: "rectangle.stack") }
+                    Button { showHistory = true } label: { Label(L10n.t("chat.history", language), systemImage: "clock.arrow.circlepath") }
+                    Button { showSentMessages = true } label: { Label(L10n.t("chat.sent", language), systemImage: "paperplane") }
                     Divider()
-                    Button { showModelSettings = true } label: { Label("模型设置", systemImage: "cpu") }
-                    Button { showChatSettings = true } label: { Label("聊天设置", systemImage: "slider.horizontal.3") }
-                    Button { showSkills = true } label: { Label("技能", systemImage: "sparkles") }
-                    Button { showMemories = true } label: { Label("记忆库", systemImage: "brain.head.profile") }
+                    Button { showModelSettings = true } label: { Label(L10n.t("settings.model", language), systemImage: "cpu") }
+                    Button { showChatSettings = true } label: { Label(L10n.t("settings.chat", language), systemImage: "slider.horizontal.3") }
+                    Button { showSkills = true } label: { Label(L10n.t("settings.skills", language), systemImage: "sparkles") }
+                    Button { showMemories = true } label: { Label(L10n.t("settings.memory", language), systemImage: "brain.head.profile") }
                     if ai.settings.browserSkillEnabled {
-                        Button { showBrowser = true } label: { Label("浏览器", systemImage: "globe") }
+                        Button { showBrowser = true } label: { Label(L10n.t("chat.browser", language), systemImage: "globe") }
                     }
                     Divider()
-                    Section("Token 用量") {
-                        Text("总计：\(TokenUsage.exact(engine.conversation.usage.totalTokens))")
-                        Text("输入：\(TokenUsage.exact(engine.conversation.usage.inputTokens))")
-                        Text("缓存读取：\(TokenUsage.exact(engine.conversation.usage.cachedInputTokens))")
-                        Text("缓存写入：\(TokenUsage.exact(engine.conversation.usage.cacheCreationTokens))")
-                        Text("输出：\(TokenUsage.exact(engine.conversation.usage.outputTokens))")
-                        Text("请求数：\(engine.conversation.usage.requestCount) · 当前上下文：\(TokenUsage.exact(engine.conversation.contextTokens))")
+                    Section {
+                        Text(L10n.tf("chat.usage.total", language, TokenUsage.exact(engine.conversation.usage.totalTokens)))
+                        Text(L10n.tf("chat.usage.input", language, TokenUsage.exact(engine.conversation.usage.inputTokens)))
+                        Text(L10n.tf("chat.usage.cacheRead", language, TokenUsage.exact(engine.conversation.usage.cachedInputTokens)))
+                        Text(L10n.tf("chat.usage.cacheWrite", language, TokenUsage.exact(engine.conversation.usage.cacheCreationTokens)))
+                        Text(L10n.tf("chat.usage.output", language, TokenUsage.exact(engine.conversation.usage.outputTokens)))
+                        Text(L10n.tf("chat.usage.requests", language, engine.conversation.usage.requestCount, TokenUsage.exact(engine.conversation.contextTokens)))
                         if engine.lastUsageMissing {
-                            Text("上一轮服务商未返回 usage，未计入统计")
+                            Text(L10n.t("chat.usage.missing", language))
                         }
+                    } header: {
+                        Text(L10n.t("chat.usage.token", language))
                     }
-                    Button { showUsage = true } label: { Label("用量详情", systemImage: "chart.bar") }
+                    Button { showUsage = true } label: { Label(L10n.t("chat.usage.detail", language), systemImage: "chart.bar") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -1099,23 +1104,23 @@ struct AIChatView: View {
             }
             .ignoresSafeArea()
         }
-        .alert("语音输入", isPresented: Binding(
+        .alert(L10n.t("chat.voice.title", language), isPresented: Binding(
             get: { voice.alertMessage != nil },
             set: { if !$0 { voice.alertMessage = nil } })) {
-            Button("去设置") {
+            Button(L10n.t("chat.voice.openSettings", language)) {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
                 voice.alertMessage = nil
             }
-            Button("知道了", role: .cancel) { voice.alertMessage = nil }
+            Button(L10n.t("chat.voice.gotIt", language), role: .cancel) { voice.alertMessage = nil }
         } message: {
             Text(voice.alertMessage ?? "")
         }
-        .alert("相机不可用", isPresented: $cameraUnavailable) {
-            Button("好", role: .cancel) {}
+        .alert(L10n.t("chat.camera.unavailableTitle", language), isPresented: $cameraUnavailable) {
+            Button(L10n.t("chat.ok", language), role: .cancel) {}
         } message: {
-            Text("这台设备没有可用相机（或未授权），改用照片或文件附件。")
+            Text(L10n.t("chat.camera.unavailableBody", language))
         }
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
@@ -1132,7 +1137,7 @@ struct AIChatView: View {
             guard let item else { return }
             attachments.append(AIAttachment(
                 kind: .video, name: "video.mov", mimeType: "video/quicktime",
-                note: "视频附件已选入；当前模型接口不直接发送视频内容，仅作占位说明随消息发送。"))
+                note: L10n.t("chat.video.note", language)))
             videoItem = nil
         }
         .sheet(item: Binding(get: { engine.pendingCommand },
@@ -1145,6 +1150,17 @@ struct AIChatView: View {
         }
     }
 
+    /// 快捷提问卡文案随界面语言（原文定义在 AIModels，按图标映射词条；显示与发送一致）
+    private func quickPromptText(_ prompt: AIQuickPrompt) -> String {
+        switch prompt.icon {
+        case "internaldrive": return L10n.t("chat.quick.disk", language)
+        case "gauge.with.dots.needle.67percent": return L10n.t("chat.quick.load", language)
+        case "shippingbox": return L10n.t("chat.quick.docker", language)
+        case "doc.text.magnifyingglass": return L10n.t("chat.quick.nginx", language)
+        default: return prompt.text
+        }
+    }
+
     private var emptyState: some View {
         VStack(spacing: GlassTheme.cardSpacing) {
             VStack(spacing: 10) {
@@ -1153,15 +1169,16 @@ struct AIChatView: View {
                     .foregroundStyle(GlassTheme.accent)
                     .frame(width: 76, height: 76)
                     .glassEffect(.regular, in: .circle)
-                Text("需要我帮你处理什么？").font(.title3.bold())
+                Text(L10n.t("chat.empty.title", language)).font(.title3.bold())
                 Text(selectedServer == nil
-                     ? "在下方选择服务器后我可以直接巡检和执行命令，或直接提问纯聊天。快捷卡需要先选服务器。"
-                     : "已选这台为目标服务器：\(selectedServer?.displayName ?? "")（新聊天会继承这台，可在下方切换），可以直接让我巡检或执行。")
+                     ? L10n.t("chat.empty.noServer", language)
+                     : L10n.tf("chat.empty.withServer", language,
+                               selectedServer?.displayName ?? ""))
                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     .multilineTextAlignment(.center)
                 if selectedServer == nil {
                     Button { showServerPicker = true } label: {
-                        Label("选择服务器", systemImage: "server.rack")
+                        Label(L10n.t("chat.selectServer", language), systemImage: "server.rack")
                     }
                     .buttonStyle(.glass)
                 }
@@ -1171,12 +1188,12 @@ struct AIChatView: View {
                       spacing: GlassTheme.cardSpacing) {
                 ForEach(AIQuickPrompt.all) { prompt in
                     Button {
-                        engine.send(text: prompt.text, ai: ai, server: selectedServer)
+                        engine.send(text: quickPromptText(prompt), ai: ai, server: selectedServer)
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             Image(systemName: prompt.icon)
                                 .foregroundStyle(GlassTheme.accent)
-                            Text(prompt.text)
+                            Text(quickPromptText(prompt))
                                 .font(.subheadline)
                                 .foregroundStyle(.primary)
                                 .multilineTextAlignment(.leading)
@@ -1192,7 +1209,7 @@ struct AIChatView: View {
                 }
             }
             if selectedServer == nil {
-                Text("快捷提问会执行服务器巡检，先选服务器后可用。")
+                Text(L10n.t("chat.quick.needServer", language))
                     .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
             }
         }
@@ -1206,7 +1223,7 @@ struct AIChatView: View {
                 Spacer(minLength: 40)
                 VStack(alignment: .trailing, spacing: 6) {
                     ForEach(message.attachments) { att in
-                        Label(att.kind == .video ? "\(att.name)（不发送内容）" : att.name,
+                        Label(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name,
                               systemImage: att.kind == .image
                               ? "photo" : (att.kind == .video ? "film" : "doc"))
                             .font(.caption)
@@ -1242,9 +1259,9 @@ struct AIChatView: View {
                                 // 流式生成中的最后一条只能复制已生成部分，标签明说
                                 AICopyButton(
                                     text: message.content,
-                                    label: engine.isStreaming
+                                    label: L10n.t(engine.isStreaming
                                         && engine.conversation.messages.last?.id == message.id
-                                        ? "复制已生成" : "整篇复制")
+                                        ? "cards.copyGenerated" : "cards.copyFull", language))
                             }
                         }
                     }
@@ -1266,7 +1283,7 @@ struct AIChatView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: att.kind == .image
                                       ? "photo" : (att.kind == .video ? "film" : "doc"))
-                                Text(att.kind == .video ? "\(att.name)（不发送内容）" : att.name)
+                                Text(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name)
                                     .lineLimit(1)
                                 Button {
                                     attachments.removeAll { $0.id == att.id }
@@ -1284,13 +1301,13 @@ struct AIChatView: View {
                     Image(systemName: "waveform")
                         .foregroundStyle(GlassTheme.statusRed)
                         .symbolEffect(.variableColor.iterative, isActive: true)
-                    Text("中文听写中…说完再点麦克风停止，文字可编辑，不会自动发送")
+                    Text(L10n.t("chat.voice.dictating", language))
                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()
                 }
             }
             HStack(spacing: 8) {
-                TextField("消息（/ 查看斜杠命令）", text: $input, axis: .vertical)
+                TextField(L10n.t("chat.input.placeholder", language), text: $input, axis: .vertical)
                     .lineLimit(1...5)
                     .glassField()
                 Button {
@@ -1304,30 +1321,30 @@ struct AIChatView: View {
                                    ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
                                    : .default, value: voice.isRecording)
                 }
-                .accessibilityLabel(voice.isRecording ? "停止语音输入" : "语音输入（中文听写）")
+                .accessibilityLabel(L10n.t(voice.isRecording ? "chat.voice.stop" : "chat.voice.start", language))
                 if engine.isStreaming {
                     Button { engine.stop() } label: {
                         Image(systemName: "stop.circle.fill").font(.title2)
                     }
-                    .accessibilityLabel("停止")
+                    .accessibilityLabel(L10n.t("chat.stop", language))
                 } else {
                     Button { submit() } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
-                    .accessibilityLabel("发送")
+                    .accessibilityLabel(L10n.t("chat.send", language))
                 }
             }
             HStack(spacing: 8) {
                 Menu {
                     Button { showFileImporter = true } label: {
-                        Label("文件（文本内容随消息发送）", systemImage: "doc")
+                        Label(L10n.t("chat.attach.file", language), systemImage: "doc")
                     }
                     Button { showPhotoPicker = true } label: {
-                        Label("照片", systemImage: "photo")
+                        Label(L10n.t("chat.attach.photo", language), systemImage: "photo")
                     }
                     Button { showVideoPicker = true } label: {
-                        Label("视频（不发送内容，仅占位）", systemImage: "film")
+                        Label(L10n.t("chat.attach.video", language), systemImage: "film")
                     }
                     Button {
                         if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -1336,26 +1353,26 @@ struct AIChatView: View {
                             cameraUnavailable = true
                         }
                     } label: {
-                        Label("相机", systemImage: "camera")
+                        Label(L10n.t("chat.attach.camera", language), systemImage: "camera")
                     }
                     Divider()
                     Button { showSentMessages = true } label: {
-                        Label("已发送消息", systemImage: "paperplane")
+                        Label(L10n.t("chat.sent", language), systemImage: "paperplane")
                     }
                 } label: {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.glass)
-                .accessibilityLabel("添加附件")
+                .accessibilityLabel(L10n.t("chat.attach.add", language))
                 Button { showSkillPanel = true } label: {
                     Text("/").font(.headline)
                 }
                 .buttonStyle(.glass)
-                .accessibilityLabel("技能与斜杠命令")
+                .accessibilityLabel(L10n.t("chat.skillsSlashA11y", language))
                 Button {
                     engine.planMode.toggle()
                 } label: {
-                    Label("计划", systemImage: "list.bullet.clipboard")
+                    Label(L10n.t("chat.plan", language), systemImage: "list.bullet.clipboard")
                         .foregroundStyle(engine.planMode ? GlassTheme.onAccent : Color.primary)
                 }
                 .buttonStyle(.glass)
@@ -1363,7 +1380,7 @@ struct AIChatView: View {
                             ? RoundedRectangle(cornerRadius: 999).fill(GlassTheme.accent)
                             : RoundedRectangle(cornerRadius: 999).fill(Color.clear))
                 Button { showServerPicker = true } label: {
-                    Label(selectedServer?.displayName ?? "Select Server",
+                    Label(selectedServer?.displayName ?? L10n.t("chat.selectServer", language),
                           systemImage: "server.rack")
                         .lineLimit(1)
                 }
@@ -1376,7 +1393,7 @@ struct AIChatView: View {
                         .font(.caption).monospacedDigit()
                 }
                 .buttonStyle(.glass)
-                .accessibilityLabel("Token 用量详情")
+                .accessibilityLabel(L10n.t("chat.usage.a11y", language))
             }
             .font(.subheadline)
         }
@@ -1437,7 +1454,7 @@ struct AIChatView: View {
         }
         let sending = attachments
         attachments = []
-        engine.send(text: text.isEmpty ? "请查看附件。" : text,
+        engine.send(text: text.isEmpty ? L10n.t("chat.pleaseViewAttachment", language) : text,
                     attachments: sending, ai: ai, server: selectedServer)
     }
 
@@ -1454,7 +1471,7 @@ struct AIChatView: View {
             engine.conversation.contextTokens = 0
             engine.lastUsageMissing = false
             ai.upsertConversation(engine.conversation)
-            appendLocal("已清空本次对话全部消息，用量已清零。")
+            appendLocal(L10n.t("chat.clear.done", language))
         case .compact:
             engine.compact(ai: ai)
         case .memory(let value):
@@ -1469,16 +1486,16 @@ struct AIChatView: View {
             }
             ai.saveSettings()
             appendLocal(ai.settings.reasoningEffort == .off
-                ? "深度思考已关：回复更快，也更省 Token。"
-                : "深度思考已开（\(ai.settings.reasoningEffort.title)）：思考越深越准，也越耗 Token。")
+                ? L10n.t("chat.thinking.off", language)
+                : L10n.tf("chat.thinking.on", language, ai.settings.reasoningEffort.title))
         case .plan(let value):
             engine.planMode = value ?? !engine.planMode
-            appendLocal(engine.planMode ? "计划模式已开：只出计划，不执行任何工具（服务器/浏览器/记忆/技能/MCP）。" : "计划模式已关。")
+            appendLocal(L10n.t(engine.planMode ? "chat.plan.on" : "chat.plan.off", language))
         case .usage:
             let u = engine.conversation.usage
-            var line = "Token 用量：总计 \(TokenUsage.exact(u.totalTokens)) · 输入 \(TokenUsage.exact(u.inputTokens)) · 缓存读取 \(TokenUsage.exact(u.cachedInputTokens)) · 缓存写入 \(TokenUsage.exact(u.cacheCreationTokens)) · 输出 \(TokenUsage.exact(u.outputTokens)) · 请求 \(u.requestCount) 次 · 当前上下文 \(TokenUsage.exact(engine.conversation.contextTokens))"
+            var line = L10n.tf("chat.usage.line", language, TokenUsage.exact(u.totalTokens), TokenUsage.exact(u.inputTokens), TokenUsage.exact(u.cachedInputTokens), TokenUsage.exact(u.cacheCreationTokens), TokenUsage.exact(u.outputTokens), u.requestCount, TokenUsage.exact(engine.conversation.contextTokens))
             if engine.lastUsageMissing || u.requestCount == 0 {
-                line += "\n（服务商未返回 usage 的轮次未计入统计）"
+                line += "\n" + L10n.t("chat.usage.missingNote", language)
             }
             appendLocal(line)
         case .model:
@@ -1489,18 +1506,18 @@ struct AIChatView: View {
             showSkills = true
         case .skill(let name, let rest):
             guard let skill = ai.skills.first(where: { $0.name.lowercased() == name.lowercased() }) else {
-                appendLocal("没有名为「\(name)」的技能，/skills 查看。")
+                appendLocal(L10n.tf("chat.skill.notFound", language, name))
                 return
             }
             guard skill.isEnabled else {
-                appendLocal("技能「\(skill.name)」已禁用，不能调用。到「技能」页启用后再用。")
+                appendLocal(L10n.tf("chat.skill.disabled", language, skill.name))
                 return
             }
-            let question = rest.isEmpty ? "请按技能「\(skill.name)」处理。" : rest
+            let question = rest.isEmpty ? L10n.tf("chat.skill.pleaseUse", language, skill.name) : rest
             engine.send(text: question, ai: ai, server: selectedServer,
                         extraSystem: "本次必须使用技能「\(skill.name)」：\(skill.instructions)")
         case .unknown(let cmd):
-            appendLocal("未知命令 /\(cmd)。\n\(AISlashCommand.helpText)")
+            appendLocal(L10n.tf("chat.slash.unknown", language, cmd, AISlashCommand.helpText))
         case .invalid(let message):
             appendLocal(message)
         }
@@ -1517,6 +1534,7 @@ struct AIChatView: View {
 // MARK: - 历史 / 目标服务器
 
 struct AIHistoryView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @EnvironmentObject private var serverStore: ServerStore
     @Environment(\.dismiss) private var dismiss
@@ -1542,7 +1560,7 @@ struct AIHistoryView: View {
                 VStack(spacing: GlassTheme.cardSpacing) {
                     if groups.isEmpty {
                         GlassCard {
-                            Text(ai.conversations.isEmpty ? "还没有聊天历史。" : "没有匹配的聊天。")
+                            Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
                                 .foregroundStyle(GlassTheme.readableSecondary)
                         }
                     }
@@ -1555,12 +1573,12 @@ struct AIHistoryView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("聊天历史")
+            .navigationTitle(L10n.t("chat.history", language))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, prompt: "搜索聊天或服务器")
+            .searchable(text: $search, prompt: Text(L10n.t("chat.history.search", language)))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
         }
@@ -1591,7 +1609,7 @@ struct AIHistoryView: View {
                             .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                     }
                     AIServerLabelChip(tag: tag)
-                    Text("\(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)) · \(conversation.messages.count) 条 · \(TokenUsage.format(conversation.usage.totalTokens)) tokens")
+                    Text(L10n.tf("chat.history.meta", language, conversation.updatedAt.formatted(date: .abbreviated, time: .shortened), conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens)))
                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                 }
                 Spacer()
@@ -1611,6 +1629,7 @@ struct AIHistoryView: View {
 }
 
 struct AIServerPickerView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var serverStore: ServerStore
     @Environment(\.dismiss) private var dismiss
     @Binding var selectedServerID: UUID?
@@ -1629,13 +1648,12 @@ struct AIServerPickerView: View {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard {
-                        Label(selectedServerID == nil
-                              ? "Nothing selected — the assistant can only chat."
-                              : "已选目标服务器，AI 可经 SSH 巡检/执行命令。",
+                        Label(L10n.t(selectedServerID == nil
+                              ? "chat.picker.none" : "chat.picker.selected", language),
                               systemImage: "bubble.left.and.bubble.right")
                             .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     }
-                    Text("服务器").font(.headline)
+                    Text(L10n.t("tab.servers", language)).font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(filteredServers) { server in
                         GlassCard {
@@ -1665,15 +1683,15 @@ struct AIServerPickerView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle("目标服务器")
+            .navigationTitle(L10n.t("chat.targetServerTitle", language))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, prompt: "搜索服务器")
+            .searchable(text: $search, prompt: Text(L10n.t("chat.picker.search", language)))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("清空") { selectedServerID = nil }
+                    Button(L10n.t("chat.clear", language)) { selectedServerID = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("chat.done", language)) { dismiss() }
                 }
             }
         }
@@ -1684,6 +1702,7 @@ struct AIServerPickerView: View {
 // MARK: - 命令确认弹窗（完整命令原文；破坏性命令标红 + 二次确认）
 
 struct AIConfirmSheetView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     var pending: AIChatEngine.PendingCommand
     var onResolve: (Bool) -> Void
     /// 破坏性命令第一下「执行」只进入待确认态，第二下红色按钮才真执行，防误触。
@@ -1693,14 +1712,14 @@ struct AIConfirmSheetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(pending.heading ?? (isDestructive
-                                ? "破坏性命令，确认在 \(pending.serverName) 上执行？"
-                                : "在 \(pending.serverName) 上执行命令？"),
+            Label(pending.heading ?? L10n.tf(isDestructive
+                                ? "chat.confirm.destructiveTitle" : "chat.confirm.title",
+                                language, pending.serverName),
                   systemImage: isDestructive ? "exclamationmark.triangle.fill"
                                 : (pending.isMCP ? "puzzlepiece.extension" : "terminal"))
                 .font(.headline)
                 .foregroundStyle(isDestructive ? GlassTheme.statusRed : Color.primary)
-            Text(pending.detail ?? "工具：\(pending.toolName) · 确认前看清完整命令，拒绝不会执行。")
+            Text(pending.detail ?? L10n.tf("chat.confirm.detail", language, pending.toolName))
                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
             if isDestructive {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1709,7 +1728,7 @@ struct AIConfirmSheetView: View {
                             .font(.footnote.bold())
                             .foregroundStyle(GlassTheme.statusRed)
                     }
-                    Text("这类操作可能删数据、停服务或断网，且通常不可恢复。需要点两次执行才会真的运行。")
+                    Text(L10n.t("chat.confirm.destructiveNote", language))
                         .font(.footnote)
                         .foregroundStyle(GlassTheme.statusRed)
                 }
@@ -1732,21 +1751,21 @@ struct AIConfirmSheetView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(isDestructive ? GlassTheme.statusRed.opacity(0.7) : Color.clear, lineWidth: 1.5))
             HStack(spacing: 8) {
-                AICopyButton(text: pending.command, label: pending.isMCP ? "复制参数" : "复制命令")
+                AICopyButton(text: pending.command, label: L10n.t(pending.isMCP ? "chat.confirm.copyParams" : "chat.confirm.copyCommand", language))
                 Spacer()
             }
             HStack(spacing: 12) {
                 Button(role: .cancel) {
                     onResolve(false)
                 } label: {
-                    Text("拒绝").frame(maxWidth: .infinity)
+                    Text(L10n.t("chat.confirm.reject", language)).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass)
                 if isDestructive && !armed {
                     Button {
                         armed = true
                     } label: {
-                        Text("我看清了，继续").frame(maxWidth: .infinity)
+                        Text(L10n.t("chat.confirm.understood", language)).frame(maxWidth: .infinity)
                     }
                     // 实色底保证白字对比：橙 5.02:1、红 6.47:1、深紫 8.10:1
                     .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
@@ -1755,9 +1774,9 @@ struct AIConfirmSheetView: View {
                     Button(role: isDestructive ? .destructive : nil) {
                         onResolve(true)
                     } label: {
-                        Text(isDestructive
-                             ? (pending.isMCP ? "再次确认，调用破坏性工具" : "再次确认，执行破坏性命令")
-                             : (pending.isMCP ? "调用" : "执行"))
+                        Text(L10n.t(isDestructive
+                             ? (pending.isMCP ? "chat.confirm.againMCP" : "chat.confirm.againCommand")
+                             : (pending.isMCP ? "chat.confirm.call" : "chat.confirm.execute"), language))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(

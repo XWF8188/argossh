@@ -14,7 +14,7 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         case .siliconFlow: return "SiliconFlow"
         case .anthropic: return "Anthropic"
         case .zhipu: return "Zhipu GLM"
-        case .custom: return "自定义"
+        case .custom: return L10n.c("model.customProvider")
         }
     }
     var defaultBaseURL: String {
@@ -71,6 +71,20 @@ struct AIProviderConfig: Identifiable, Codable, Equatable {
     var models: [String]
     var selectedModel: String
     var protocolKind: AIProtocolKind = .openAIChat
+    /// 本服务商单独 User Agent。空 = 用聊天设置全局 UA（再空 = App 默认）。
+    /// 随服务商配置存本机并进备份（ai.providers.v1 已在备份白名单）。
+    var customUserAgent: String = ""
+
+    /// 实际发送的 UA：服务商单独 > 全局自定义 > App 默认。
+    func effectiveUserAgent(settings: AIChatSettings, appVersion: String) -> String {
+        let own = customUserAgent.trimmingCharacters(in: .whitespaces)
+        if !own.isEmpty { return own }
+        if settings.userAgentMode == "自定义" {
+            let global = settings.customUserAgent.trimmingCharacters(in: .whitespaces)
+            if !global.isEmpty { return global }
+        }
+        return "ArgoSSH/\(appVersion) (iOS)"
+    }
 
     static func preset(_ kind: AIProviderKind) -> AIProviderConfig {
         AIProviderConfig(kind: kind, name: kind.title, baseURL: kind.defaultBaseURL,
@@ -86,6 +100,20 @@ struct AIProviderConfig: Identifiable, Codable, Equatable {
     }
 }
 
+extension AIProviderConfig {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decode(AIProviderKind.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        baseURL = try c.decode(String.self, forKey: .baseURL)
+        models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
+        selectedModel = try c.decodeIfPresent(String.self, forKey: .selectedModel) ?? ""
+        protocolKind = try c.decodeIfPresent(AIProtocolKind.self, forKey: .protocolKind) ?? kind.defaultProtocol
+        customUserAgent = try c.decodeIfPresent(String.self, forKey: .customUserAgent) ?? ""
+    }
+}
+
 // MARK: - 聊天设置
 
 enum AIReasoningEffort: String, Codable, CaseIterable, Identifiable {
@@ -93,8 +121,13 @@ enum AIReasoningEffort: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .off: return "关闭"; case .minimal: return "最小"; case .low: return "低"
-        case .medium: return "中"; case .high: return "高"; case .xhigh: return "超高"; case .max: return "最大值"
+        case .off: return L10n.c("model.reasoning.off")
+        case .minimal: return L10n.c("model.reasoning.minimal")
+        case .low: return L10n.c("model.reasoning.low")
+        case .medium: return L10n.c("model.reasoning.medium")
+        case .high: return L10n.c("model.reasoning.high")
+        case .xhigh: return L10n.c("model.reasoning.xhigh")
+        case .max: return L10n.c("model.reasoning.max")
         }
     }
     var apiValue: String? { self == .off ? nil : rawValue }
@@ -121,16 +154,16 @@ enum AICommandConfirmMode: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .everyTime: return "每次确认"
-        case .oncePerTurn: return "每轮对话确认一次"
-        case .destructiveOnly: return "仅破坏性确认"
+        case .everyTime: return L10n.c("model.confirm.everyTime")
+        case .oncePerTurn: return L10n.c("model.confirm.oncePerTurn")
+        case .destructiveOnly: return L10n.c("model.confirm.destructiveOnly")
         }
     }
     var detail: String {
         switch self {
-        case .everyTime: return "每条普通命令与每次 MCP 调用前均弹窗确认。"
-        case .oncePerTurn: return "本轮首次确认后，后续自动执行（MCP 单独计数）。新消息重新确认。"
-        case .destructiveOnly: return "普通命令与 MCP 调用直接执行，仅破坏性命令弹窗确认。"
+        case .everyTime: return L10n.c("model.confirm.everyTimeDetail")
+        case .oncePerTurn: return L10n.c("model.confirm.oncePerTurnDetail")
+        case .destructiveOnly: return L10n.c("model.confirm.destructiveOnlyDetail")
         }
     }
 }
@@ -428,9 +461,9 @@ enum AISwipeHomeLogic {
 /// 服务器已删的用发送时存的名字快照并标「已删除」（旧数据没快照的
 /// 标「已删除的服务器」），没选过服务器的归「单独聊天」组。
 enum AIHistoryGrouping {
-    static let standaloneTitle = "单独聊天"
-    static let deletedUnknownTitle = "已删除的服务器"
-    static let unnamedServerTitle = "未命名服务器"
+    static var standaloneTitle: String { L10n.c("model.history.standalone") }
+    static var deletedUnknownTitle: String { L10n.c("model.history.deletedUnknown") }
+    static var unnamedServerTitle: String { L10n.c("model.history.unnamed") }
 
     /// 一行/一组要显示的服务器标签。
     struct ServerTag: Equatable {
@@ -461,7 +494,7 @@ enum AIHistoryGrouping {
         let snapshot = conversation.serverName?
             .trimmingCharacters(in: .whitespaces) ?? ""
         if !snapshot.isEmpty {
-            return ServerTag(text: "\(snapshot)（已删除）",
+            return ServerTag(text: L10n.cf("model.history.deletedSuffix", snapshot),
                              isStandalone: false, isDeleted: true)
         }
         return ServerTag(text: deletedUnknownTitle, isStandalone: false, isDeleted: true)
@@ -520,9 +553,7 @@ struct AIMemoryEntry: Identifiable, Codable, Equatable {
 enum AIMemoryLogic {
     /// 面板/命令说明（动态）：说清开和关分别意味着什么。
     static func description(enabled: Bool) -> String {
-        enabled
-            ? "记忆已开启：本对话会读取记忆库，AI 也能把值得长期记住的事写入记忆。轻点关闭。"
-            : "记忆已关闭：本对话不读取也不写入记忆。轻点开启。"
+        enabled ? L10n.c("model.memory.onDesc") : L10n.c("model.memory.offDesc")
     }
 
     /// 开启时注入系统提示词的记忆段；关闭或无条目返回 nil（不读取）。
@@ -576,7 +607,8 @@ enum AICompactLogic {
     /// 压缩成功后替换历史：一条摘要消息继续聊。
     static func replacedMessages(summary: String) -> [AIMessage] {
         [AIMessage(role: .assistant,
-                   content: "📦 对话已压缩成摘要，后续基于摘要继续：\n\n\(summary.trimmingCharacters(in: .whitespacesAndNewlines))")]
+                   content: L10n.cf("model.compact.replaced",
+                                    summary.trimmingCharacters(in: .whitespacesAndNewlines)))]
     }
 }
 
@@ -598,27 +630,27 @@ struct AISkill: Identifiable, Codable, Equatable {
     static func validationError(name: String, description: String, instructions: String,
                                 existing: [AISkill], excludingID: UUID? = nil) -> String? {
         let n = name.trimmingCharacters(in: .whitespaces)
-        if n.isEmpty { return "技能名称不能为空。" }
-        if !isValidName(n) { return "名称只能用小写字母、数字和连字符，如 deploy-check。" }
+        if n.isEmpty { return L10n.c("model.skill.nameEmpty") }
+        if !isValidName(n) { return L10n.c("model.skill.nameInvalid") }
         if existing.contains(where: { $0.id != excludingID
             && $0.name.lowercased() == n.lowercased() }) {
-            return "已有名为「\(n)」的技能，换个名称（同名不会覆盖）。"
+            return L10n.cf("model.skill.nameDuplicate", n)
         }
         if description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "描述不能为空：说明用途和触发时机。"
+            return L10n.c("model.skill.descEmpty")
         }
         if instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "指令不能为空。"
+            return L10n.c("model.skill.instructionsEmpty")
         }
         return nil
     }
 
     /// 内置技能清单（技能页可开关，不能删除/覆盖；升级时按名称刷新文案、保留开关状态）
-    static let builtIns: [AISkill] = [.skillCreator, .callMuse]
+    static var builtIns: [AISkill] { [.skillCreator, .callMuse] }
 
-    static let callMuse = AISkill(
+    static var callMuse: AISkill { AISkill(
         name: "call-muse",
-        description: "呼叫 Muse：把任务通过 MCP 工具 send_task_to_muse 发给 Muse，再用 check_task_result 查结果。用户说「让 Muse 做/问 Muse/呼叫 Muse/交给 Muse」时使用。",
+        description: L10n.c("model.skill.callMuseDesc"),
         instructions: """
         当用户想让 Muse 做事、问 Muse、呼叫 Muse，或任务超出本聊天能力（需要 Muse 的记忆、文件、项目与工具）时，用 MCP 工具转交，不要假装自己就是 Muse：
         1. 在可用工具里找名称包含 send_task_to_muse 的工具（实际工具名带 mcp_ 前缀和服务器名）。找不到时如实告诉用户：还没接上 Muse 的 MCP 服务器，需要先到「设置 → MCP」添加并启用（地址和令牌用她自己配置的那套），不要向用户索要令牌，也不要编造已发送。
@@ -627,13 +659,13 @@ struct AISkill: Identifiable, Codable, Equatable {
         4. 用户问进展或结果时，找名称包含 check_task_result 的工具，用任务 ID 查询。还在处理就如实说处理中，不要连环轮询刷屏；有结果就忠实转述，并分清哪些是 Muse 的回复、哪些是你自己的补充。
         5. 计划模式下不能调用任何 MCP 工具，只能先出计划并说明切回正常模式才能发送。涉及花钱、对外发消息、删除或不可逆操作时，在任务文本里写明需要 Wen 本人确认，不要替她拍板。
         """,
-        isBuiltIn: true, isEnabled: true)
+        isBuiltIn: true, isEnabled: true) }
 
-    static let skillCreator = AISkill(
+    static var skillCreator: AISkill { AISkill(
         name: "skill-creator",
-        description: "Create new skills or improve existing ones. Use this skill whenever the user wants to create or edit a skill.",
+        description: L10n.c("model.skill.creatorDesc"),
         instructions: "当用户想新建或改进技能时：先问清用途与触发场景，拟好技能名称（小写字母、数字、连字符）、一句话描述和完整指令文本，向用户确认后调用 create_skill 工具直接落库（同名自建技能会更新，内置技能不能覆盖），不要让用户去「技能」页手动粘贴。指令要具体、可执行、带边界条件；指令里不要写密码/token 等凭据。",
-        isBuiltIn: true, isEnabled: true)
+        isBuiltIn: true, isEnabled: true) }
 }
 
 // MARK: - 快捷提问
@@ -642,12 +674,18 @@ struct AIQuickPrompt: Identifiable {
     let id = UUID()
     let icon: String
     let text: String
-    static let all: [AIQuickPrompt] = [
-        .init(icon: "internaldrive", text: "检查磁盘使用情况并找出最大的目录"),
-        .init(icon: "gauge.with.dots.needle.67percent", text: "为什么现在负载很高？"),
-        .init(icon: "shippingbox", text: "列出运行中的 Docker 容器及其内存占用"),
-        .init(icon: "doc.text.magnifyingglass", text: "显示 nginx 错误日志的最后 50 行"),
-    ]
+    static var all: [AIQuickPrompt] {
+        [
+            AIQuickPrompt(id: UUID(uuidString: "A11CE000-0000-4000-8000-000000000001")!,
+                          icon: "internaldrive", text: L10n.c("model.quick.disk")),
+            AIQuickPrompt(id: UUID(uuidString: "A11CE000-0000-4000-8000-000000000002")!,
+                          icon: "gauge.with.dots.needle.67percent", text: L10n.c("model.quick.load")),
+            AIQuickPrompt(id: UUID(uuidString: "A11CE000-0000-4000-8000-000000000003")!,
+                          icon: "shippingbox", text: L10n.c("model.quick.docker")),
+            AIQuickPrompt(id: UUID(uuidString: "A11CE000-0000-4000-8000-000000000004")!,
+                          icon: "doc.text.magnifyingglass", text: L10n.c("model.quick.nginxLog")),
+        ]
+    }
 }
 
 // MARK: - 斜杠命令
@@ -670,7 +708,7 @@ enum AISlashCommand: Equatable {
             .trimmingCharacters(in: .whitespaces)
         func noArg(_ command: AISlashCommand) -> AISlashCommand {
             rest.isEmpty ? command
-                : .invalid("/\(cmd) 不带参数，你写了「\(rest)」，没有执行。")
+                : .invalid(L10n.cf("model.slash.noArg", cmd, rest))
         }
         switch cmd {
         case "help", "帮助": return noArg(.help)
@@ -682,7 +720,7 @@ enum AISlashCommand: Equatable {
             case "": return .memory(nil)
             case "on", "开": return .memory(true)
             case "off", "关": return .memory(false)
-            default: return .invalid("/memory 参数只能是 on/off（开/关），你写了「\(rest)」，记忆状态没有改变。")
+            default: return .invalid(L10n.cf("model.slash.memoryInvalid", rest))
             }
         case "thinking", "思考":
             switch rest.lowercased() {
@@ -695,14 +733,14 @@ enum AISlashCommand: Equatable {
             case "xhigh", "超高": return .thinking(.xhigh)
             case "max", "最大", "最大值": return .thinking(.max)
             case "on", "开": return .thinking(.high)
-            default: return .invalid("/thinking 参数只能是 关/低/中/高/超高/最大，你写了「\(rest)」，推理强度没有改变。")
+            default: return .invalid(L10n.cf("model.slash.thinkingInvalid", rest))
             }
         case "plan", "计划":
             switch rest.lowercased() {
             case "": return .plan(nil)
             case "on", "开": return .plan(true)
             case "off", "关": return .plan(false)
-            default: return .invalid("/plan 参数只能是 on/off（开/关），你写了「\(rest)」，计划模式没有改变。")
+            default: return .invalid(L10n.cf("model.slash.planInvalid", rest))
             }
         case "usage", "用量": return noArg(.usage)
         case "model", "模型": return noArg(.model)
@@ -711,23 +749,14 @@ enum AISlashCommand: Equatable {
         case "skill":
             let sub = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard let name = sub.first, !name.isEmpty else {
-                return .invalid("/skill 后面要写技能名称，如 /skill skill-creator 帮我做个巡检技能。")
+                return .invalid(L10n.c("model.slash.skillNameMissing"))
             }
             return .skill(name: name, rest: sub.count > 1 ? sub[1] : "")
         default: return nil   // 未知 /xxx 与 /路径 一律当普通消息发送
         }
     }
 
-    static let helpText = """
-    可用斜杠命令：
-    /clear 清空本次对话的全部消息，用量同时清零
-    /compact 把对话历史压缩成摘要，省 Token 继续聊
-    /memory 开关长期记忆（本对话读取/写入记忆库）
-    /thinking 开关深度思考，可加 低/中/高/超高/最大（如 /thinking 高）
-    /new 新聊天 · /plan 开关计划模式（只出方案不执行）
-    /model 模型设置 · /server 选择目标服务器 · /skills 技能
-    /skill <名称> <问题> 用已启用的指定技能提问 · /usage 查看 Token 用量
-    """
+    static var helpText: String { L10n.c("model.slash.help") }
 }
 
 // MARK: - 服务商保存校验 / 模型列表合并（纯逻辑）
@@ -736,21 +765,21 @@ enum AIProviderValidation {
     /// 保存前校验，返回错误文案（nil=可保存）。不校验 API Key 是否有效（那是测试连接的事）。
     static func error(name: String, baseURL: String, models: [String],
                       selectedModel: String, kind: AIProviderKind) -> String? {
-        if kind.isOAuth { return "OpenAI (OAuth) 暂未接入，不能保存为可用服务商，请改用 API Key 服务商。" }
-        if name.trimmingCharacters(in: .whitespaces).isEmpty { return "名称不能为空。" }
+        if kind.isOAuth { return L10n.c("model.provider.oauthUnavailable") }
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return L10n.c("model.provider.nameEmpty") }
         let urlText = baseURL.trimmingCharacters(in: .whitespaces)
         guard let url = URL(string: urlText),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host, !host.isEmpty else {
-            return "Base URL 不合法：要以 http:// 或 https:// 开头并带主机名，如 https://api.openai.com/v1。"
+            return L10n.c("model.provider.baseURLInvalid")
         }
         let cleaned = AIModelList.dedup(models)
-        if cleaned.isEmpty { return "还没有模型：先同步模型列表或手动添加一个，再保存。" }
+        if cleaned.isEmpty { return L10n.c("model.provider.noModels") }
         if selectedModel.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "还没选使用中的模型，点一个模型设为使用中再保存。"
+            return L10n.c("model.provider.noSelectedModel")
         }
         if !cleaned.contains(selectedModel) {
-            return "使用中的模型「\(selectedModel)」不在模型列表里，重新选一个再保存。"
+            return L10n.cf("model.provider.selectedNotInList", selectedModel)
         }
         return nil
     }
@@ -835,47 +864,47 @@ enum DangerCommandGuard {
                                               ".", "..", "/etc", "/usr", "/var", "/boot"]
                 if flags.contains("r"), flags.contains("f"),
                    targets.contains(where: { dangerous.contains($0) }) {
-                    return "递归强制删除根目录/家目录"
+                    return L10n.c("model.danger.rmRootHome")
                 }
                 if targets.contains(where: { $0 == "/" || $0 == "/*" }),
                    flags.contains("r") {
-                    return "递归删除根目录"
+                    return L10n.c("model.danger.rmRoot")
                 }
             }
             if cmd == "iptables" || cmd == "ip6tables" {
                 // normalized 已小写：原文 -F 变 -f，--flush 归一为 -F，两者都查
                 if rest.contains("-F") || rest.contains("-f") {
-                    return "清空防火墙规则"
+                    return L10n.c("model.danger.flushFirewall")
                 }
             }
             if ["mke2fs", "mkswap", "wipefs", "blkdiscard"].contains(cmd)
                 || cmd.hasPrefix("mkfs") {
-                return "格式化/擦除文件系统"
+                return L10n.c("model.danger.formatFS")
             }
             if cmd == "dd", rest.contains(where: {
                 $0.hasPrefix("of=/dev/") && isBlockDevice(String($0.dropFirst(3)))
             }) {
-                return "dd 直写磁盘设备"
+                return L10n.c("model.danger.ddDisk")
             }
         }
         let patterns: [(String, String)] = [
-            (#">\s*/dev/(sd|nvme|vd|hd|mmcblk|xvd|loop|ram|nbd)"#, "重定向写磁盘设备"),
-            (#":\(\)\s*\{\s*:\|:"#, "fork 炸弹"),
-            (#"\b(shutdown|poweroff|halt)\b"#, "关机"),
-            (#"\breboot\b"#, "重启服务器"),
-            (#"\binit\s+[06]\b"#, "关机/重启"),
-            (#"\bsystemctl\s+(poweroff|reboot|halt)\b"#, "关机/重启"),
-            (#"chmod\s+(-r\s+)?777\s+/(\s|$)"#, "给根目录 777 权限"),
-            (#"\b(userdel|deluser)\b.*\broot\b"#, "删除 root 用户"),
-            (#">\s*/etc/(passwd|shadow|sudoers)"#, "覆写系统账号文件"),
-            (#"\bnft\s+flush\s+ruleset\b"#, "清空防火墙规则"),
+            (#">\s*/dev/(sd|nvme|vd|hd|mmcblk|xvd|loop|ram|nbd)"#, L10n.c("model.danger.redirectDisk")),
+            (#":\(\)\s*\{\s*:\|:"#, L10n.c("model.danger.forkBomb")),
+            (#"\b(shutdown|poweroff|halt)\b"#, L10n.c("model.danger.shutdown")),
+            (#"\breboot\b"#, L10n.c("model.danger.reboot")),
+            (#"\binit\s+[06]\b"#, L10n.c("model.danger.shutdownReboot")),
+            (#"\bsystemctl\s+(poweroff|reboot|halt)\b"#, L10n.c("model.danger.shutdownReboot")),
+            (#"chmod\s+(-r\s+)?777\s+/(\s|$)"#, L10n.c("model.danger.chmod777Root")),
+            (#"\b(userdel|deluser)\b.*\broot\b"#, L10n.c("model.danger.deleteRootUser")),
+            (#">\s*/etc/(passwd|shadow|sudoers)"#, L10n.c("model.danger.overwriteAccountFiles")),
+            (#"\bnft\s+flush\s+ruleset\b"#, L10n.c("model.danger.flushFirewall")),
             // 下载直接执行：管道给 shell/python/perl/ruby/node、进程替换、eval/source
-            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b"#, "下载脚本直接管道执行"),
-            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b"#, "下载脚本直接管道执行"),
-            (#"\b(ba|z|da)?sh\s+<\(\s*(curl|wget)"#, "下载脚本直接执行（进程替换）"),
-            (#"\b(source|\.)\s+<\(\s*(curl|wget)"#, "下载脚本直接执行（进程替换）"),
-            (#"\beval\b[^|;]*\$\(\s*(curl|wget)"#, "执行远程下载的代码"),
-            (#"\b(python3?|perl|ruby|node)\s+<\(\s*(curl|wget)"#, "下载脚本直接执行（进程替换）"),
+            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b"#, L10n.c("model.danger.downloadPipeExec")),
+            (#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|perl|ruby|node)\b"#, L10n.c("model.danger.downloadPipeExec")),
+            (#"\b(ba|z|da)?sh\s+<\(\s*(curl|wget)"#, L10n.c("model.danger.downloadExecSubst")),
+            (#"\b(source|\.)\s+<\(\s*(curl|wget)"#, L10n.c("model.danger.downloadExecSubst")),
+            (#"\beval\b[^|;]*\$\(\s*(curl|wget)"#, L10n.c("model.danger.downloadExecEval")),
+            (#"\b(python3?|perl|ruby|node)\s+<\(\s*(curl|wget)"#, L10n.c("model.danger.downloadExecSubst")),
         ]
         for (pattern, reason) in patterns {
             if c.range(of: pattern, options: .regularExpression) != nil {
@@ -976,7 +1005,7 @@ enum AIPlanGuard {
     static func toolsEnabled(planMode: Bool, hasServer: Bool) -> Bool {
         hasServer && !planMode
     }
-    static let blockedMessage = "计划模式下不执行任何工具（服务器/浏览器/记忆/技能/MCP），只出方案。关掉计划模式后再让我执行。"
+    static var blockedMessage: String { L10n.c("model.planBlocked") }
 }
 
 // MARK: - 切后台断流重试决策
@@ -1036,9 +1065,7 @@ enum AIRetryPolicy {
     static func friendlyMessage(errorCode: Int?, original: String,
                                 appWasBackgrounded: Bool) -> String {
         if isNetworkError(code: errorCode) {
-            return appWasBackgrounded
-                ? "切后台时网络连接中断了。已执行的服务器命令不会重跑，点「重试」让 AI 接着刚才的结果继续。"
-                : "网络连接中断了，检查网络后点「重试」。已执行的服务器命令不会重跑。"
+            return L10n.c(appWasBackgrounded ? "model.retry.background" : "model.retry.network")
         }
         return original
     }
@@ -1100,9 +1127,9 @@ enum AIToolCardLogic {
     /// 工具名 → 卡片标题
     static func scriptTitle(toolName: String?) -> String {
         switch toolName {
-        case "inspect_server": return "巡检脚本"
-        case "browser_open": return "打开网页"
-        default: return "运行脚本"
+        case "inspect_server": return L10n.c("model.toolCard.inspect")
+        case "browser_open": return L10n.c("model.toolCard.browser")
+        default: return L10n.c("model.toolCard.script")
         }
     }
 
@@ -1114,6 +1141,8 @@ enum AIToolCardLogic {
                         "计划模式下不执行", "MCP 工具调用失败", "MCP 服务器已停用",
                         "未知工具"]
         if prefixes.contains(where: { result.hasPrefix($0) }) { return true }
+        // Plan 拦截文案已本地化，按当前语言前缀再判一次
+        if result.hasPrefix(L10n.c("model.planBlocked")) { return true }
         return result.contains("\n[失败]") || result.hasPrefix("[失败]")
     }
 }

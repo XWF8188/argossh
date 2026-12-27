@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - 模型设置（独立设置页）
 
 struct AIModelSettingsView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @State private var editing: AIProviderConfig?
     @State private var addingKind: AIProviderKind?
@@ -13,7 +14,7 @@ struct AIModelSettingsView: View {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 if ai.providers.isEmpty {
                     GlassCard {
-                        Text("还没有服务商，点右上角 + 添加。API Key 只存手机 Keychain。")
+                        Text(L10n.t("aiset.emptyProviders", language))
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
                 }
@@ -38,7 +39,7 @@ struct AIModelSettingsView: View {
                                     Image(systemName: "square.and.pencil")
                                 }
                                 .buttonStyle(.glass)
-                                .accessibilityLabel("编辑服务商")
+                                .accessibilityLabel(L10n.t("aiset.editProvider", language))
                             }
                             GlassDivider()
                             ForEach(provider.models, id: \.self) { model in
@@ -53,7 +54,7 @@ struct AIModelSettingsView: View {
                                         Text(model).foregroundStyle(.primary).lineLimit(1)
                                         Spacer()
                                         if isActive(provider, model) {
-                                            Text("使用中").font(.caption)
+                                            Text(L10n.t("aiset.inUse", language)).font(.caption)
                                                 .foregroundStyle(GlassTheme.accent)
                                         }
                                     }
@@ -63,7 +64,7 @@ struct AIModelSettingsView: View {
                                 .padding(.vertical, 4)
                             }
                             if provider.models.isEmpty {
-                                Text("还没有模型，编辑服务商后同步模型列表或手动添加。")
+                                Text(L10n.t("aiset.noModels", language))
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             }
                         }
@@ -74,13 +75,13 @@ struct AIModelSettingsView: View {
             .padding(.vertical, GlassTheme.cardSpacing)
         }
         .glassPage()
-        .navigationTitle("模型设置")
+        .navigationTitle(L10n.t("settings.model", language))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     ForEach(AIProviderKind.allCases) { kind in
-                        Button(kind.isOAuth ? "\(kind.title)（暂未接入）" : kind.title) {
+                        Button(kind.isOAuth ? L10n.tf("aiset.notYetIntegrated", language, kind.title) : kind.title) {
                             if kind.isOAuth {
                                 showOAuthNote = true
                             } else {
@@ -99,10 +100,10 @@ struct AIModelSettingsView: View {
         .sheet(item: $addingKind) { kind in
             AIProviderEditView(provider: .preset(kind), isNew: true)
         }
-        .alert("OpenAI (OAuth) 暂未接入", isPresented: $showOAuthNote) {
-            Button("知道了", role: .cancel) {}
+        .alert(L10n.t("aiset.oauthTitle", language), isPresented: $showOAuthNote) {
+            Button(L10n.t("aiset.gotIt", language), role: .cancel) {}
         } message: {
-            Text("OAuth 需要 ChatGPT 账号授权流程，目前不可用，不会假装已连接。请改用 OpenAI 等 API Key 服务商。")
+            Text(L10n.t("aiset.oauthBody", language))
         }
     }
 
@@ -112,6 +113,7 @@ struct AIModelSettingsView: View {
 }
 
 struct AIProviderEditView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State var provider: AIProviderConfig
@@ -127,37 +129,44 @@ struct AIProviderEditView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: "服务商") {
+                    GlassCard(title: L10n.t("aiset.provider", language)) {
                         VStack(spacing: 10) {
-                            TextField("名称", text: $provider.name).glassField()
-                            Picker("协议", selection: $provider.protocolKind) {
+                            TextField(L10n.t("aiset.name", language), text: $provider.name).glassField()
+                            Picker(L10n.t("deploy.protocol", language), selection: $provider.protocolKind) {
                                 ForEach(AIProtocolKind.allCases) { proto in
                                     Text(proto.title).tag(proto)
                                 }
                             }
                             HStack(spacing: 8) {
                                 if showAPIKey {
-                                    TextField("API Key（只存 Keychain）", text: $apiKey)
+                                    TextField(L10n.t("aiset.apiKeyPlaceholder", language), text: $apiKey)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                         .glassField()
                                 } else {
-                                    SecureField("API Key（只存 Keychain）", text: $apiKey)
+                                    SecureField(L10n.t("aiset.apiKeyPlaceholder", language), text: $apiKey)
                                         .glassField()
                                 }
                                 Button { showAPIKey.toggle() } label: {
                                     Image(systemName: showAPIKey ? "eye.slash" : "eye")
                                 }
                                 .buttonStyle(.glass)
-                                .accessibilityLabel(showAPIKey ? "隐藏 API Key" : "显示 API Key")
+                                .accessibilityLabel(L10n.t(showAPIKey ? "aiset.hideApiKey" : "aiset.showApiKey", language))
                             }
                             TextField("Base URL", text: $provider.baseURL)
                                 .keyboardType(.URL)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
+                            TextField(L10n.t("aiset.uaPlaceholder", language), text: $provider.customUserAgent)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .glassField()
+                            Text(L10n.t("aiset.uaNote", language))
+                                .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("接口地址预览").font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                                Text(L10n.t("aiset.endpointPreview", language)).font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                 Text(verbatim: provider.chatEndpointPreview)
                                     .font(.caption.monospaced()).lineLimit(2)
                                 Text(verbatim: provider.endpoint("models")?.absoluteString ?? "")
@@ -166,7 +175,7 @@ struct AIProviderEditView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    GlassCard(title: "模型") {
+                    GlassCard(title: L10n.t("aiset.models", language)) {
                         VStack(spacing: 8) {
                             ForEach(provider.models, id: \.self) { model in
                                 HStack {
@@ -177,7 +186,7 @@ struct AIProviderEditView: View {
                                         .onTapGesture { provider.selectedModel = model }
                                     Spacer()
                                     if provider.selectedModel == model {
-                                        Text("使用中").font(.caption).foregroundStyle(GlassTheme.accent)
+                                        Text(L10n.t("aiset.inUse", language)).font(.caption).foregroundStyle(GlassTheme.accent)
                                     }
                                     Button(role: .destructive) {
                                         provider.models.removeAll { $0 == model }
@@ -190,7 +199,7 @@ struct AIProviderEditView: View {
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .glassField()
-                                Button("添加") {
+                                Button(L10n.t("aiset.add", language)) {
                                     let m = newModel.trimmingCharacters(in: .whitespaces)
                                     guard !m.isEmpty, !provider.models.contains(m) else { return }
                                     provider.models.append(m)
@@ -203,14 +212,14 @@ struct AIProviderEditView: View {
                                 Button {
                                     Task { await syncModels() }
                                 } label: {
-                                    Label("从提供商同步模型", systemImage: "arrow.triangle.2.circlepath")
+                                    Label(L10n.t("aiset.syncModels", language), systemImage: "arrow.triangle.2.circlepath")
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(busy)
                                 Button {
                                     Task { await test() }
                                 } label: {
-                                    Label("测试连接", systemImage: "bolt.horizontal.circle")
+                                    Label(L10n.t("aiset.testConnection", language), systemImage: "bolt.horizontal.circle")
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(busy)
@@ -224,7 +233,7 @@ struct AIProviderEditView: View {
                     }
                     if !isNew {
                         Button(role: .destructive) { confirmDelete = true } label: {
-                            Label("删除服务商", systemImage: "trash")
+                            Label(L10n.t("aiset.deleteProvider", language), systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
@@ -238,20 +247,20 @@ struct AIProviderEditView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("common.cancel", language)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    Button(L10n.t("common.save", language)) { save() }
                 }
             }
-            .confirmationDialog("删除这个服务商？", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
+            .confirmationDialog(L10n.t("aiset.deleteProviderTitle", language), isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button(L10n.t("common.delete", language), role: .destructive) {
                     ai.deleteProvider(provider)
                     dismiss()
                 }
-                Button("取消", role: .cancel) {}
+                Button(L10n.t("common.cancel", language), role: .cancel) {}
             } message: {
-                Text("同时删掉 Keychain 里存的 API Key。")
+                Text(L10n.t("aiset.deleteProviderBody", language))
             }
             .onAppear {
                 if apiKey.isEmpty { apiKey = ai.apiKey(for: provider) }
@@ -275,11 +284,11 @@ struct AIProviderEditView: View {
                 provider.selectedModel = merged.first ?? ""
             }
             let manualKept = before.filter { !fetched.contains($0) }.count
-            status = "已拉取 \(fetched.count) 个模型（去重后列表共 \(merged.count) 个"
-                + (manualKept > 0 ? "，保留手动添加的 \(manualKept) 个" : "")
-                + "），点「保存」后生效。"
+            status = L10n.tf("aiset.syncResult", language, fetched.count, merged.count,
+                             manualKept > 0
+                                 ? L10n.tf("aiset.syncKeptManual", language, manualKept) : "")
         } catch {
-            status = "同步失败：\(error.localizedDescription)"
+            status = L10n.tf("aiset.syncFailed", language, error.localizedDescription)
         }
     }
 
@@ -288,7 +297,7 @@ struct AIProviderEditView: View {
         do {
             status = try await client().testConnection()
         } catch {
-            status = "连接失败：\(error.localizedDescription)"
+            status = L10n.tf("aiset.connectFailed", language, error.localizedDescription)
         }
     }
 
@@ -313,14 +322,15 @@ struct AIProviderEditView: View {
 // MARK: - 聊天设置
 
 struct AIChatSettingsView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @State private var socks5Password: String = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                section("系统提示词",
-                        "设定助手角色与规则，每次对话开始时发送。留空使用默认提示词。") {
+                section(L10n.t("aiset.systemPrompt", language),
+                        L10n.t("aiset.systemPromptNote", language)) {
                     GlassCard {
                         TextEditor(text: $ai.settings.systemPrompt)
                             .frame(minHeight: 90)
@@ -329,11 +339,11 @@ struct AIChatSettingsView: View {
                     }
                 }
 
-                section("温度",
-                        "控制回复随机性：越低越稳定，越高越发散。关闭时使用服务商默认值；Anthropic 深度思考时不生效。") {
+                section(L10n.t("aiset.temperature", language),
+                        L10n.t("aiset.temperatureNote", language)) {
                     GlassCard {
                         VStack(spacing: 12) {
-                            Toggle("启用温度", isOn: $ai.settings.temperatureEnabled)
+                            Toggle(L10n.t("aiset.enableTemperature", language), isOn: $ai.settings.temperatureEnabled)
                                 .tint(GlassTheme.accent)
                             if ai.settings.temperatureEnabled {
                                 HStack {
@@ -346,11 +356,11 @@ struct AIChatSettingsView: View {
                     }
                 }
 
-                section("最大输出",
-                        "限制单次回复长度，过小会截断长回复。Anthropic「无限制」按 16384 发送。") {
+                section(L10n.t("aiset.maxOutput", language),
+                        L10n.t("aiset.maxOutputNote", language)) {
                     GlassCard {
-                        Picker("最大输出", selection: $ai.settings.maxOutputTokens) {
-                            Text("无限制").tag(0)
+                        Picker(L10n.t("aiset.maxOutput", language), selection: $ai.settings.maxOutputTokens) {
+                            Text(L10n.t("aiset.unlimited", language)).tag(0)
                             Text("500").tag(500)
                             Text("2000").tag(2000)
                             Text("8000").tag(8000)
@@ -358,10 +368,10 @@ struct AIChatSettingsView: View {
                     }
                 }
 
-                section("推理强度",
-                        "强度越高，思考越久、通常越准，但更慢且更耗 Token。不支持思考的模型可能报错。") {
+                section(L10n.t("aiset.reasoning", language),
+                        L10n.t("aiset.reasoningNote", language)) {
                     GlassCard {
-                        Picker("推理强度", selection: $ai.settings.reasoningEffort) {
+                        Picker(L10n.t("aiset.reasoning", language), selection: $ai.settings.reasoningEffort) {
                             ForEach(AIReasoningEffort.allCases) { e in
                                 Text(e.title).tag(e)
                             }
@@ -369,22 +379,22 @@ struct AIChatSettingsView: View {
                     }
                 }
 
-                section("回复语言",
-                        "设定回复语言。「自动」跟随提问语言。") {
+                section(L10n.t("aiset.replyLanguage", language),
+                        L10n.t("aiset.replyLanguageNote", language)) {
                     GlassCard {
-                        Picker("回复语言", selection: $ai.settings.replyLanguage) {
+                        Picker(L10n.t("aiset.replyLanguage", language), selection: $ai.settings.replyLanguage) {
                             ForEach(AIChatSettings.languageOptions, id: \.self) { lang in
-                                Text(lang).tag(lang)
+                                Text(replyLanguageTitle(lang)).tag(lang)
                             }
                         }
                     }
                 }
 
-                section("服务器技能",
-                        "允许助手在所选服务器执行命令。只读巡检免确认，破坏性命令二次确认，危险命令拦截。") {
+                section(L10n.t("aiset.serverSkill", language),
+                        L10n.t("aiset.serverSkillNote", language)) {
                     GlassCard {
                         VStack(spacing: 12) {
-                            Picker("确认服务器命令", selection: $ai.settings.confirmMode) {
+                            Picker(L10n.t("aiset.confirmCommands", language), selection: $ai.settings.confirmMode) {
                                 ForEach(AICommandConfirmMode.allCases) { mode in
                                     Text(mode.title).tag(mode)
                                 }
@@ -399,27 +409,27 @@ struct AIChatSettingsView: View {
                     }
                 }
 
-                section("执行超时",
-                        "单条命令的最长等待时间。超时后 App 停止等待，服务器端命令可能仍在运行。") {
+                section(L10n.t("aiset.timeout", language),
+                        L10n.t("aiset.timeoutNote", language)) {
                     GlassCard {
-                        Picker("超时", selection: $ai.settings.commandTimeoutSeconds) {
+                        Picker(L10n.t("aiset.timeoutTitle", language), selection: $ai.settings.commandTimeoutSeconds) {
                             ForEach(AIChatSettings.timeoutOptions, id: \.self) { seconds in
-                                Text("\(seconds / 60) 分钟").tag(seconds)
+                                Text(L10n.tf("aiset.minutes", language, seconds / 60)).tag(seconds)
                             }
                         }
                     }
                 }
 
-                section("浏览器技能",
-                        "允许助手打开网页读取正文，结果脱敏返回。默认关闭。") {
+                section(L10n.t("aiset.browserSkill", language),
+                        L10n.t("aiset.browserSkillNote", language)) {
                     GlassCard {
-                        Toggle("启用浏览器技能", isOn: $ai.settings.browserSkillEnabled)
+                        Toggle(L10n.t("aiset.enableBrowserSkill", language), isOn: $ai.settings.browserSkillEnabled)
                             .tint(GlassTheme.accent)
                     }
                 }
 
-                section("用户技能",
-                        "管理自定义技能。启用的技能在每次对话中提供给助手，也可输入 / 调用。") {
+                section(L10n.t("aiset.userSkills", language),
+                        L10n.t("aiset.userSkillsNote", language)) {
                     GlassCard {
                         NavigationLink {
                             AISkillsView()
@@ -427,22 +437,24 @@ struct AIChatSettingsView: View {
                             HStack {
                                 Image(systemName: "wand.and.stars")
                                     .foregroundStyle(GlassTheme.accent)
-                                Text("用户技能")
+                                Text(L10n.t("aiset.userSkills", language))
                                 Spacer()
-                                Text("已启用 \(ai.enabledSkills.count)/\(ai.skills.count)")
+                                Text(L10n.tf("aiset.enabledCount", language, ai.enabledSkills.count, ai.skills.count))
                                     .foregroundStyle(GlassTheme.readableSecondary)
                                 Image(systemName: "chevron.right")
                                     .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                             }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .foregroundStyle(.primary)
                     }
                 }
 
-                section("工具轮数",
-                        "每条消息允许的最大工具调用轮数，达到后助手会暂停。发送新消息即可继续。") {
+                section(L10n.t("aiset.toolRounds", language),
+                        L10n.t("aiset.toolRoundsNote", language)) {
                     GlassCard {
-                        Picker("轮数", selection: $ai.settings.maxToolRounds) {
+                        Picker(L10n.t("aiset.rounds", language), selection: $ai.settings.maxToolRounds) {
                             ForEach(AIChatSettings.toolRoundOptions, id: \.self) { rounds in
                                 Text("\(rounds)").tag(rounds)
                             }
@@ -451,15 +463,15 @@ struct AIChatSettingsView: View {
                 }
 
                 section("User Agent",
-                        "随每个 AI 请求发送。模型不可用时可尝试修改。") {
+                        L10n.t("aiset.uaNoteGlobal", language)) {
                     GlassCard {
                         VStack(spacing: 10) {
                             Picker("User Agent", selection: $ai.settings.userAgentMode) {
-                                Text("默认").tag("默认")
-                                Text("自定义").tag("自定义")
+                                Text(L10n.t("aiset.uaDefault", language)).tag("默认")
+                                Text(L10n.t("aiset.uaCustom", language)).tag("自定义")
                             }
                             if ai.settings.userAgentMode == "自定义" {
-                                TextField("自定义 User Agent", text: $ai.settings.customUserAgent)
+                                TextField(L10n.t("aiset.uaCustomPlaceholder", language), text: $ai.settings.customUserAgent)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .glassField()
@@ -468,11 +480,11 @@ struct AIChatSettingsView: View {
                     }
                 }
 
-                section("网络",
-                        "用于聊天与模型列表请求，浏览器不使用。密码仅存 Keychain。") {
+                section(L10n.t("aiset.network", language),
+                        L10n.t("aiset.networkNote", language)) {
                     GlassCard {
                         VStack(spacing: 10) {
-                            Toggle("使用 SOCKS5 代理", isOn: Binding(
+                            Toggle(L10n.t("aiset.useSocks5", language), isOn: Binding(
                                 get: { ai.settings.socks5Selection != "无" },
                                 set: { ai.settings.socks5Selection = $0 ? "自定义 SOCKS5" : "无" }
                             ))
@@ -481,13 +493,13 @@ struct AIChatSettingsView: View {
                                 ai.settings.socks5Enabled = selection != "无"
                             }
                             if ai.settings.socks5Selection != "无" {
-                                TextField("代理主机", text: $ai.settings.socks5Host)
+                                TextField(L10n.t("aiset.proxyHost", language), text: $ai.settings.socks5Host)
                                     .keyboardType(.URL)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .glassField()
                                 HStack {
-                                    Text("端口")
+                                    Text(L10n.t("aiset.port", language))
                                     Spacer()
                                     TextField("1080", value: $ai.settings.socks5Port, format: .number)
                                         .keyboardType(.numberPad)
@@ -495,18 +507,18 @@ struct AIChatSettingsView: View {
                                         .frame(width: 110)
                                         .glassField()
                                 }
-                                TextField("用户名（可空）", text: $ai.settings.socks5Username)
+                                TextField(L10n.t("aiset.usernameOptional", language), text: $ai.settings.socks5Username)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .glassField()
-                                SecureField("密码（可空）", text: $socks5Password).glassField()
+                                SecureField(L10n.t("aiset.passwordOptional", language), text: $socks5Password).glassField()
                                 if ai.settings.socks5Host.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    Label("代理主机为空：请求会被阻止，不会改走直连。填主机或关掉 SOCKS5。",
+                                    Label(L10n.t("aiset.proxyHostEmpty", language),
                                           systemImage: "exclamationmark.triangle")
                                         .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 } else if !(1...65535).contains(ai.settings.socks5Port) {
-                                    Label("端口要在 1–65535 之间，否则请求会被阻止。",
+                                    Label(L10n.t("aiset.proxyPortRange", language),
                                           systemImage: "exclamationmark.triangle")
                                         .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -520,7 +532,7 @@ struct AIChatSettingsView: View {
             .padding(.vertical, GlassTheme.cardSpacing)
         }
         .glassPage()
-        .navigationTitle("聊天设置")
+        .navigationTitle(L10n.t("settings.chat", language))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { socks5Password = ai.socks5Password }
         .onDisappear {
@@ -528,6 +540,21 @@ struct AIChatSettingsView: View {
             ai.saveSettings()
         }
         .onChange(of: ai.settings) { _, _ in ai.saveSettings() }
+    }
+
+    /// 回复语言存值是中文哨兵（发给模型/兼容旧数据），只译显示名。
+    private func replyLanguageTitle(_ value: String) -> String {
+        switch value {
+        case "自动": return L10n.t("aiset.replyLang.auto", language)
+        case "英语": return L10n.t("aiset.replyLang.english", language)
+        case "中文": return L10n.t("aiset.replyLang.chinese", language)
+        case "日语": return L10n.t("aiset.replyLang.japanese", language)
+        case "韩语": return L10n.t("aiset.replyLang.korean", language)
+        case "西班牙语": return L10n.t("aiset.replyLang.spanish", language)
+        case "法语": return L10n.t("aiset.replyLang.french", language)
+        case "德语": return L10n.t("aiset.replyLang.german", language)
+        default: return value
+        }
     }
 
     /// 照参考图布局：分区标题（卡外）+ 控件卡 + 下方灰色功能解释。
@@ -550,6 +577,7 @@ struct AIChatSettingsView: View {
 // MARK: - 技能
 
 struct AISkillsView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @State private var editing: AISkill?
     @State private var isAdding = false
@@ -567,16 +595,16 @@ struct AISkillsView: View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
-                    Label("启用的技能在每次对话中提供给助手，也可通过 /skill 名称调用；禁用的技能不可调用。",
+                    Label(L10n.t("aiset.skillsIntro", language),
                           systemImage: "sparkles")
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                 }
-                Text("已启用 \(ai.enabledSkills.count)/\(ai.skills.count)")
+                Text(L10n.tf("aiset.enabledCount", language, ai.enabledSkills.count, ai.skills.count))
                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if filteredSkills.isEmpty {
                     GlassCard {
-                        Text("没有匹配的技能。")
+                        Text(L10n.t("aiset.noMatchingSkills", language))
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
                 }
@@ -589,7 +617,7 @@ struct AISkillsView: View {
                                 HStack(spacing: 6) {
                                     Text(skill.name).font(.headline)
                                     if skill.isBuiltIn {
-                                        Text("内置 · 不可编辑").font(.caption2)
+                                        Text(L10n.t("aiset.builtInBadge", language)).font(.caption2)
                                             .padding(.horizontal, 6).padding(.vertical, 2)
                                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                                     }
@@ -615,9 +643,9 @@ struct AISkillsView: View {
             .padding(.vertical, GlassTheme.cardSpacing)
         }
         .glassPage()
-        .navigationTitle("技能")
+        .navigationTitle(L10n.t("settings.skills", language))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, prompt: "搜索技能")
+        .searchable(text: $search, prompt: L10n.t("aiset.searchSkills", language))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { isAdding = true } label: { Image(systemName: "plus") }
@@ -633,6 +661,7 @@ struct AISkillsView: View {
 }
 
 struct AISkillEditView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State var skill: AISkill
@@ -648,14 +677,14 @@ struct AISkillEditView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: "技能") {
+                    GlassCard(title: L10n.t("settings.skills", language)) {
                         VStack(spacing: 10) {
-                            TextField("名称（小写字母、数字、连字符），如 deploy-check", text: $skill.name)
+                            TextField(L10n.t("aiset.skillNamePlaceholder", language), text: $skill.name)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
-                            TextField("描述：说明用途和触发时机", text: $skill.description).glassField()
-                            Toggle("启用", isOn: $skill.isEnabled).tint(GlassTheme.accent)
+                            TextField(L10n.t("aiset.skillDescPlaceholder", language), text: $skill.description).glassField()
+                            Toggle(L10n.t("aiset.enable", language), isOn: $skill.isEnabled).tint(GlassTheme.accent)
                         }
                     }
                     if let error = validationError {
@@ -664,7 +693,7 @@ struct AISkillEditView: View {
                                 .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                         }
                     }
-                    GlassCard(title: "指令（Markdown）", footer: "启用后会拼进系统提示词；聊天里 /skill 名称 也可单独调用。") {
+                    GlassCard(title: L10n.t("aiset.instructions", language), footer: L10n.t("aiset.instructionsFooter", language)) {
                         TextEditor(text: $skill.instructions)
                             .frame(minHeight: 160)
                             .scrollContentBackground(.hidden)
@@ -675,7 +704,7 @@ struct AISkillEditView: View {
                             ai.deleteSkill(skill)
                             dismiss()
                         } label: {
-                            Label("删除技能", systemImage: "trash").frame(maxWidth: .infinity)
+                            Label(L10n.t("aiset.deleteSkill", language), systemImage: "trash").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
                     }
@@ -684,14 +713,14 @@ struct AISkillEditView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle(isNew ? "新建技能" : "编辑技能")
+            .navigationTitle(L10n.t(isNew ? "aiset.newSkill" : "aiset.editSkill", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("common.cancel", language)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button(L10n.t("common.save", language)) {
                         if ai.upsertSkill(skill) == nil { dismiss() }
                     }
                     .disabled(validationError != nil)

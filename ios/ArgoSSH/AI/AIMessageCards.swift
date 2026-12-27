@@ -4,6 +4,7 @@ import UIKit
 // MARK: - 思考卡（灰色斜体小字，可折叠，默认折叠）
 
 struct AIReasoningView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     var text: String
     var isStreaming: Bool = false
     @State private var expanded = AIToolCardLogic.defaultExpanded
@@ -19,9 +20,9 @@ struct AIReasoningView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "brain")
                             .font(.caption)
-                        Text(isStreaming ? "思考中…" : "思考过程")
+                        Text(L10n.t(isStreaming ? "chat.thinking" : "cards.reasoning", language))
                             .font(.caption.bold())
-                        Text("· \(AIToolCardLogic.lineCount(text)) 行")
+                        Text(L10n.tf("cards.lines", language, AIToolCardLogic.lineCount(text)))
                             .font(.caption)
                         Spacer()
                     }
@@ -29,7 +30,7 @@ struct AIReasoningView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                AICopyButton(text: text, label: isStreaming ? "复制已生成" : "整篇复制")
+                AICopyButton(text: text, label: L10n.t(isStreaming ? "cards.copyGenerated" : "cards.copyFull", language))
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                 } label: {
@@ -38,7 +39,7 @@ struct AIReasoningView: View {
                         .foregroundStyle(GlassTheme.readableSecondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "折叠思考过程" : "展开思考过程")
+                .accessibilityLabel(L10n.t(expanded ? "cards.reasoning.collapse" : "cards.reasoning.expand", language))
             }
             if expanded {
                 AISelectableText(text: text, font: AIFont.footnoteItalic(),
@@ -76,6 +77,7 @@ struct AIToolCardsView: View {
 /// 「运行脚本 x.xs」卡：绿色终端图标+成功勾，折叠显示脚本前两行，
 /// 展开显示「脚本」区 + 复制 + 等宽代码块。默认折叠。
 struct AIScriptCard: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     var toolName: String?
     /// MCP 工具来源（「MCP · 服务器名 / 工具名」），非 MCP 为 nil
     var sourceLabel: String? = nil
@@ -127,8 +129,8 @@ struct AIScriptCard: View {
 
             if expanded {
                 HStack {
-                    Text(sourceLabel != nil ? "参数"
-                         : (toolName == "browser_open" ? "网址" : "脚本"))
+                    Text(L10n.t(sourceLabel != nil ? "cards.params"
+                         : (toolName == "browser_open" ? "cards.url" : "cards.script"), language))
                         .font(.caption.bold())
                         .foregroundStyle(GlassTheme.readableSecondary)
                     Spacer()
@@ -155,6 +157,7 @@ struct AIScriptCard: View {
 
 /// 「工具输出 · 行数」卡：左竖线，折叠/展开，复制按钮，等宽灰字。默认折叠。
 struct AIToolOutputCard: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     var output: String
     var succeeded: Bool
     @State private var expanded = AIToolCardLogic.defaultExpanded
@@ -172,7 +175,7 @@ struct AIToolOutputCard: View {
                         HStack(spacing: 6) {
                             Image(systemName: "list.bullet")
                                 .font(.caption.bold())
-                            Text("工具输出")
+                            Text(L10n.t("cards.toolOutput", language))
                                 .font(.subheadline.bold())
                             Text("· \(AIToolCardLogic.lineCount(output))")
                                 .font(.caption)
@@ -185,7 +188,7 @@ struct AIToolOutputCard: View {
                     .buttonStyle(.plain)
                     Spacer()
                     // 折叠时也可见：整篇复制工具输出全文（不是折叠预览那两行）
-                    AICopyButton(text: output, label: "整篇复制")
+                    AICopyButton(text: output, label: L10n.t("cards.copyFull", language))
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                     } label: {
@@ -194,7 +197,7 @@ struct AIToolOutputCard: View {
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(expanded ? "折叠工具输出" : "展开工具输出")
+                    .accessibilityLabel(L10n.t(expanded ? "cards.toolOutput.collapse" : "cards.toolOutput.expand", language))
                 }
                 AISelectableText(text: expanded ? output : AIToolCardLogic.preview(output),
                                  font: AIFont.monoCaption(),

@@ -19,16 +19,16 @@ struct ServerProfile: Identifiable, Equatable, Hashable {
         name.trimmingCharacters(in: .whitespaces).isEmpty ? host : name
     }
 
-    /// 表单校验，返回中文错误提示；nil 表示没问题。
+    /// 表单校验，返回当前语言的错误提示；nil 表示没问题。
     var validationError: String? {
         if host.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "主机不能为空，填 VPS 的 IP 或域名。"
+            return L10n.c("deploy.hostEmpty")
         }
         if username.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "用户名不能为空，一般是 root。"
+            return L10n.c("deploy.usernameEmpty")
         }
         if !(1...65535).contains(port) {
-            return "SSH 端口要在 1-65535 之间。"
+            return L10n.c("deploy.portRange")
         }
         return nil
     }

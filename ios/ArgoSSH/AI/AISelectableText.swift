@@ -67,7 +67,7 @@ struct AISelectableText: UIViewRepresentable {
                 return UIMenu(children: suggestedActions)
             }
             let selectAll = UIAction(
-                title: "全选",
+                title: L10n.c("cards.selectAll"),
                 image: UIImage(systemName: "textformat.abc.dottedunderline")) { _ in
                 textView.becomeFirstResponder()
                 textView.selectAll(nil)

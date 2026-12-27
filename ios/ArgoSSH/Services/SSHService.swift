@@ -176,7 +176,7 @@ enum SSHService {
             priority: server.authPriority
         )
         guard !credentials.orderedKinds.isEmpty else {
-            throw SSHCredentialError(message: "这台服务器还没存登录凭据。回服务器列表点编辑，填 SSH 密码或粘贴私钥（可两个都填）再来。")
+            throw SSHCredentialError(message: L10n.c("svc.noCredentials"))
         }
         return credentials
     }
@@ -186,7 +186,7 @@ enum SSHService {
         do {
             return run(server: server, credentials: try credentials(for: server), command: command)
         } catch {
-            let message = (error as? LocalizedError)?.errorDescription ?? "登录凭据读取失败。"
+            let message = (error as? LocalizedError)?.errorDescription ?? L10n.c("svc.credentialsReadFailed")
             return AsyncStream { continuation in
                 continuation.yield(.failed(message))
                 continuation.finish()
@@ -212,12 +212,12 @@ enum SSHService {
                             passphrase: credentials.privateKeyPassphrase)
                     } catch {
                         keyProblem = (error as? LocalizedError)?.errorDescription
-                            ?? "私钥解析失败。"
+                            ?? L10n.c("svc.keyParseFailed")
                     }
                 }
                 let hasPassword = !(credentials.password ?? "").isEmpty
                 if parsedKey == nil, keyProblem != nil, !hasPassword {
-                    continuation.yield(.failed(keyProblem ?? "私钥解析失败。"))
+                    continuation.yield(.failed(keyProblem ?? L10n.c("svc.keyParseFailed")))
                     continuation.finish()
                     return
                 }
@@ -249,33 +249,33 @@ enum SSHService {
                 var client: SSHClient?
                 do {
                     if let keyProblem {
-                        continuation.yield(.notice("保存的私钥用不了（\(keyProblem)），本次改用密码登录。回编辑页检查私钥。"))
+                        continuation.yield(.notice(L10n.cf("svc.keyUnusableUsePassword", keyProblem)))
                     } else if credentials.orderedKinds.count > 1 {
                         let first = credentials.orderedKinds[0].displayName
                         let second = credentials.orderedKinds[1].displayName
-                        continuation.yield(.notice("登录方式：\(first)优先，失败自动回退\(second)。"))
+                        continuation.yield(.notice(L10n.cf("svc.loginOrder", first, second)))
                     }
-                    continuation.yield(.notice("正在连接 \(server.host):\(server.port) …"))
+                    continuation.yield(.notice(L10n.cf("svc.connecting", server.host, server.port)))
                     let connected = try await SSHClient.connect(to: settings)
                     client = connected
 
                     switch delegate.outcome {
                     case .firstSeen(let fingerprint):
-                        continuation.yield(.notice("首次连接，已记录服务器指纹 \(fingerprint)，以后指纹变了会拒绝连接。"))
+                        continuation.yield(.notice(L10n.cf("svc.firstSeenFingerprintLong", fingerprint)))
                     case .matched(let fingerprint):
-                        continuation.yield(.notice("服务器指纹核对通过 \(fingerprint)"))
+                        continuation.yield(.notice(L10n.cf("svc.fingerprintOK", fingerprint)))
                     case .mismatched, .none:
                         break
                     }
                     let attempted = authDelegate.attemptedKinds
                     if attempted.count > 1, let used = attempted.last {
-                        let failed = attempted.dropLast().map(\.displayName).joined(separator: "、")
-                        continuation.yield(.notice("\(failed)登录未成功，已回退\(used.displayName)登录。"))
+                        let failed = attempted.dropLast().map(\.displayName).joined(separator: L10n.c("svc.listSeparator"))
+                        continuation.yield(.notice(L10n.cf("svc.authFallback", failed, used.displayName)))
                     } else if let used = attempted.last, credentials.orderedKinds.count > 1 {
-                        continuation.yield(.notice("已用\(used.displayName)登录。"))
+                        continuation.yield(.notice(L10n.cf("svc.loggedInWith", used.displayName)))
                     }
 
-                    continuation.yield(.notice("已连接，开始执行…"))
+                    continuation.yield(.notice(L10n.c("svc.connectedExecuting")))
                     let wrapped = "bash -c \(CommandBuilder.shellQuoted(command))"
                     let stream = try await connected.executeCommandStream(wrapped)
                     for try await event in stream {
@@ -290,7 +290,7 @@ enum SSHService {
                     }
                     continuation.yield(.finished)
                 } catch is CancellationError {
-                    continuation.yield(.failed("已断开。注意：服务器上的脚本可能还在继续跑，断开只是关掉这边的连接。"))
+                    continuation.yield(.failed(L10n.c("svc.disconnectedScriptMayRun")))
                 } catch {
                     continuation.yield(.failed(friendlyMessage(
                         for: error, delegate: delegate, server: server,
@@ -373,12 +373,12 @@ enum SSHService {
                             passphrase: credentials.privateKeyPassphrase)
                     } catch {
                         keyProblem = (error as? LocalizedError)?.errorDescription
-                            ?? "私钥解析失败。"
+                            ?? L10n.c("svc.keyParseFailed")
                     }
                 }
                 let hasPassword = !(credentials.password ?? "").isEmpty
                 if parsedKey == nil, keyProblem != nil, !hasPassword {
-                    onEnd(keyProblem ?? "私钥解析失败。")
+                    onEnd(keyProblem ?? L10n.c("svc.keyParseFailed"))
                     return
                 }
                 let hostDelegate = TOFUHostKeyDelegate(host: server.host, port: server.port)
@@ -401,13 +401,13 @@ enum SSHService {
                 ])
                 settings.algorithms = algorithms
                 if let keyProblem {
-                    onNotice("保存的私钥用不了（\(keyProblem)），本次改用密码登录。")
+                    onNotice(L10n.cf("svc.keyUnusableUsePasswordShort", keyProblem))
                 }
-                onNotice("正在连接 \(server.host):\(server.port) …")
+                onNotice(L10n.cf("svc.connecting", server.host, server.port))
                 let connected = try await SSHClient.connect(to: settings)
                 client = connected
                 if case .firstSeen(let fingerprint) = hostDelegate.outcome {
-                    onNotice("首次连接，已记录服务器指纹 \(fingerprint)。")
+                    onNotice(L10n.cf("svc.firstSeenFingerprintShort", fingerprint))
                 }
                 let request = SSHChannelRequestEvent.PseudoTerminalRequest(
                     wantReply: true,
@@ -420,7 +420,7 @@ enum SSHService {
                 )
                 try await connected.withPTY(request) { inbound, outbound in
                     connection.attach(writer: outbound)
-                    onNotice("已连接")
+                    onNotice(L10n.c("svc.connected"))
                     for try await output in inbound {
                         try Task.checkCancellation()
                         switch output {
@@ -431,7 +431,7 @@ enum SSHService {
                 }
                 onEnd(nil)
             } catch is CancellationError {
-                onEnd("已断开连接。")
+                onEnd(L10n.c("svc.disconnected"))
             } catch {
                 if let delegate {
                     onEnd(friendlyMessage(
@@ -439,7 +439,7 @@ enum SSHService {
                         authDelegate: authDelegate, keyProblem: keyProblem))
                 } else {
                     onEnd((error as? LocalizedError)?.errorDescription
-                        ?? "连接失败：\(String(reflecting: error))")
+                        ?? L10n.cf("svc.connectFailed", String(reflecting: error)))
                 }
             }
             if let client {
@@ -466,7 +466,7 @@ enum SSHService {
         }
         let status = ServerStatus.parse(output)
         if status.memTotalKB == 0, status.osName.isEmpty {
-            throw StatusError(message: "没读到服务器状态，可能是系统不支持 /proc（只支持 Linux）。")
+            throw StatusError(message: L10n.c("svc.statusUnreadable"))
         }
         return status
     }
@@ -476,18 +476,13 @@ enum SSHService {
                                 authDelegate: SSHFallbackAuthDelegate? = nil,
                                 keyProblem: String? = nil) -> String {
         if case .mismatched(let stored, let presented) = delegate.outcome {
-            return """
-            服务器指纹变了，已拒绝连接。
-            之前记录的指纹：\(stored)
-            这次出示的指纹：\(presented)
-            如果是你重装了系统或换了机器，这是正常的：在服务器列表里删掉这台重新添加，就会重新记录指纹。如果不是你操作的，先别连，检查一下 IP 是不是填错或服务器被动过。
-            """
+            return L10n.cf("svc.fingerprintChanged", stored, presented)
         }
         if error is HostKeyMismatchError {
-            return "服务器指纹和之前记录的不一致，已拒绝连接。确认是重装系统后，在服务器列表删掉重加即可重新记录。"
+            return L10n.c("svc.fingerprintMismatch")
         }
         if let failed = error as? SSHClient.CommandFailed {
-            return "命令执行完了，但脚本返回了错误码 \(failed.exitCode)。看上面的日志最后几行，一般会写明原因（比如端口被占用、下载失败）。"
+            return L10n.cf("svc.commandExitCode", failed.exitCode)
         }
 
         let text = String(describing: error).lowercased()
@@ -496,21 +491,21 @@ enum SSHService {
             return authFailureMessage(authDelegate: authDelegate, keyProblem: keyProblem)
         }
         if text.contains("connecttimeout") || text.contains("timed out") || text.contains("timeout") {
-            return "连接超时：20 秒没连上。检查 IP 和 SSH 端口对不对、服务器开没开机、防火墙有没有放行这个端口。"
+            return L10n.c("svc.timeout")
         }
         if text.contains("connection refused") || text.contains("econnrefused") {
-            return "连接被拒绝：这个端口上没有 SSH 服务。检查 SSH 端口填对没有（不一定是 22）。"
+            return L10n.c("svc.refused")
         }
         if text.contains("unknown host") || text.contains("nodename") || text.contains("dns") || text.contains("name resolution") {
-            return "域名解析失败：主机名写错了，或者手机当前网络解析不了。换成 IP 试试。"
+            return L10n.c("svc.dnsFailed")
         }
         if text.contains("invalidhostkey") {
-            return "服务器指纹校验没通过，已拒绝连接。确认是重装系统后，在服务器列表删掉重加即可重新记录。"
+            return L10n.c("svc.fingerprintVerifyFailed")
         }
         if text.contains("channel") {
-            return "SSH 通道打开失败，可能是服务器限制了会话数或算法不兼容。稍等一会儿重试，还不行把日志截图发我看。"
+            return L10n.c("svc.channelFailed")
         }
-        return "连接或执行失败：\(String(reflecting: error))。检查网络和服务器状态后重试。"
+        return L10n.cf("svc.connectOrExecFailed", String(reflecting: error))
     }
 
     /// 登录失败文案：说清试了哪几种、哪种被服务器关着、下一步查什么。
@@ -520,26 +515,26 @@ enum SSHService {
         let skipped = authDelegate?.skippedKinds ?? []
         var parts: [String] = []
         if attempted.count > 1 {
-            parts.append("登录失败：私钥和密码都被服务器拒绝了。")
+            parts.append(L10n.c("svc.authBothRejected"))
         } else if attempted == [.privateKey] {
-            parts.append("登录失败：私钥被服务器拒绝。确认对应公钥已加入服务器该用户的 authorized_keys，用户名填对，服务器允许 publickey 登录。")
+            parts.append(L10n.c("svc.authKeyRejected"))
         } else if attempted == [.password] {
-            parts.append("登录失败：密码被服务器拒绝。检查用户名和密码，服务器是否允许密码登录。")
+            parts.append(L10n.c("svc.authPasswordRejected"))
         } else {
-            parts.append("登录失败：保存的凭据没能登进去。")
+            parts.append(L10n.c("svc.authGeneric"))
         }
         if skipped.contains(.privateKey) {
-            parts.append("服务器没有提供私钥（publickey）登录方式。")
+            parts.append(L10n.c("svc.noPublickeyOffered"))
         }
         if skipped.contains(.password) {
-            parts.append("服务器没有提供密码登录方式（可能只开密钥登录）。")
+            parts.append(L10n.c("svc.noPasswordOffered"))
         }
         if let keyProblem {
-            parts.append("另外，保存的私钥本身用不了：\(keyProblem)")
+            parts.append(L10n.cf("svc.keyAlsoUnusable", keyProblem))
         }
         if attempted.count > 1 {
-            parts.append("检查用户名、公钥是否已加入 authorized_keys、密码是否正确。")
+            parts.append(L10n.c("svc.authCheckHint"))
         }
-        return parts.joined()
+        return parts.joined(separator: " ")
     }
 }

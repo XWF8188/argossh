@@ -1,0 +1,6 @@
+"服务器状态" = "Serverstatus";
+"填写服务器地址与 SSH 端口，小组件定时探测在线状态。" = "Serveradresse und SSH-Port eintragen; das Widget prüft regelmäßig den Online-Status.";
+"名称" = "Name";
+"地址" = "Adresse";
+"SSH 端口" = "SSH-Port";
+"探测服务器 SSH 端口在线状态与延迟，约 15 分钟刷新。" = "Prüft Online-Status und Latenz des SSH-Ports, Aktualisierung etwa alle 15 Minuten.";

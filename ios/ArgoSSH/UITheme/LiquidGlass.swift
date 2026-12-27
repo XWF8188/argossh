@@ -286,7 +286,7 @@ struct LiquidGlassSlideToConfirm: View {
         }
         .accessibilityElement()
         .accessibilityLabel(label)
-        .accessibilityHint("向右拖动到底部以确认")
+        .accessibilityHint(L10n.c("common.slideToConfirm"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             confirm()
@@ -411,8 +411,8 @@ struct LiquidGlassToggle: View {
         .contentShape(Capsule())
         .onTapGesture { toggle() }
         .accessibilityElement()
-        .accessibilityLabel("开关")
-        .accessibilityValue(isOn ? "开" : "关")
+        .accessibilityLabel(L10n.c("common.switch"))
+        .accessibilityValue(L10n.c(isOn ? "common.on" : "common.off"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { toggle() }
     }

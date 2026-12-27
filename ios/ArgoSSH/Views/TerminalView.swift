@@ -29,7 +29,7 @@ final class PTYTerminalSession: ObservableObject {
         serverID = server.id
         emulator.resize(cols: cols, rows: rows)
         state = .connecting
-        feedNotice("正在连接 \(server.displayName)…")
+        feedNotice(L10n.cf("term.connecting", server.displayName))
         connection = SSHService.openTerminal(
             server: server, cols: cols, rows: rows,
             onData: { [weak self] data in
@@ -40,7 +40,7 @@ final class PTYTerminalSession: ObservableObject {
             },
             onNotice: { [weak self] notice in
                 Task { @MainActor [weak self] in
-                    if notice == "已连接" {
+                    if notice == L10n.c("svc.connected") {
                         self?.state = .connected
                     } else {
                         self?.feedNotice(notice)
@@ -49,8 +49,8 @@ final class PTYTerminalSession: ObservableObject {
             },
             onEnd: { [weak self] message in
                 Task { @MainActor [weak self] in
-                    self?.state = .ended(message ?? "连接已结束（shell 已退出）。")
-                    self?.feedNotice(message ?? "连接已结束（shell 已退出）。点右上角重连。")
+                    self?.state = .ended(message ?? L10n.c("term.ended"))
+                    self?.feedNotice(message ?? L10n.c("term.endedReconnect"))
                 }
             })
     }
@@ -110,6 +110,8 @@ struct TerminalTextView: UIViewRepresentable {
             red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255, alpha: 1)
         textView.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         textView.textColor = .white
+        // 深色终端上选区高亮与手柄用亮紫，系统默认色太暗看不清阴影
+        textView.tintColor = UIColor(red: 0x9D / 255, green: 0x8C / 255, blue: 1, alpha: 1)
         textView.autocorrectionType = .no
         textView.autocapitalizationType = .none
         textView.smartQuotesType = .no
@@ -218,13 +220,18 @@ enum TerminalRenderer {
             for cell in cells {
                 let font = UIFont.monospacedSystemFont(
                     ofSize: 13, weight: cell.bold ? .bold : .regular)
+                var attributes: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: uiColor(cell.fg),
+                ]
+                // 默认背景不写 backgroundColor 属性：不透明背景会盖住
+                // UITextView 选区高亮，导致选择只有手柄没有阴影。
+                // 只有 ANSI 显式背景色（如 vim/top 高亮行）才写。
+                if cell.bg != .background {
+                    attributes[.backgroundColor] = uiColor(cell.bg)
+                }
                 result.append(NSAttributedString(
-                    string: String(cell.char),
-                    attributes: [
-                        .font: font,
-                        .foregroundColor: uiColor(cell.fg),
-                        .backgroundColor: uiColor(cell.bg),
-                    ]))
+                    string: String(cell.char), attributes: attributes))
             }
             if index < lines.count - 1 {
                 result.append(NSAttributedString(string: "\n"))
@@ -240,6 +247,7 @@ enum TerminalRenderer {
 }
 
 struct TerminalView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @StateObject private var store = ServerStore()
     @StateObject private var session = PTYTerminalSession()
     @State private var selectedID: UUID?
@@ -261,7 +269,7 @@ struct TerminalView: View {
             topBar
             if server == nil {
                 Spacer()
-                Text("还没有服务器，先在服务器页添加。")
+                Text(L10n.t("term.noServer", language))
                     .foregroundStyle(.secondary)
                 Spacer()
             } else {
@@ -275,7 +283,7 @@ struct TerminalView: View {
             }
         }
         .background(Color(red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255))
-        .navigationTitle("终端")
+        .navigationTitle(L10n.t("term.title", language))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -284,7 +292,7 @@ struct TerminalView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .accessibilityLabel("重新连接")
+                .accessibilityLabel(L10n.t("term.reconnect", language))
             }
         }
         .sheet(isPresented: $showingSnippets) {
@@ -317,7 +325,7 @@ struct TerminalView: View {
                         Circle()
                             .fill(session.state == .connected ? Color.green : Color.orange)
                             .frame(width: 8, height: 8)
-                        Text(server?.displayName ?? "选择服务器")
+                        Text(server?.displayName ?? L10n.t("term.selectServer", language))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                         Image(systemName: "chevron.up.chevron.down")
@@ -346,9 +354,9 @@ struct TerminalView: View {
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Color.white.opacity(0.12), in: Capsule())
             }
-            .accessibilityLabel("命令片段")
+            .accessibilityLabel(L10n.t("term.snippets", language))
             if session.state == .connected {
-                Button("断开") { session.disconnect() }
+                Button(L10n.t("term.disconnect", language)) { session.disconnect() }
                     .font(.caption)
                     .foregroundStyle(.red)
             }
@@ -361,7 +369,7 @@ struct TerminalView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 key("Esc") { session.send(Data([0x1B])) }
-                key("粘贴") {
+                key(L10n.t("term.paste", language)) {
                     if let text = UIPasteboard.general.string {
                         session.send(text: text)
                     }
@@ -378,7 +386,7 @@ struct TerminalView: View {
                 key("↑") { session.send(text: "\u{1B}[A") }
                 key("↓") { session.send(text: "\u{1B}[B") }
                 key("→") { session.send(text: "\u{1B}[C") }
-                key("清屏") { session.send(Data([0x0C])) }
+                key(L10n.t("term.clear", language)) { session.send(Data([0x0C])) }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

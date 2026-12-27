@@ -1,0 +1,6 @@
+"服务器状态" = "Estado del servidor";
+"填写服务器地址与 SSH 端口，小组件定时探测在线状态。" = "Introduce la dirección del servidor y el puerto SSH; el widget comprueba periódicamente el estado en línea.";
+"名称" = "Nombre";
+"地址" = "Dirección";
+"SSH 端口" = "Puerto SSH";
+"探测服务器 SSH 端口在线状态与延迟，约 15 分钟刷新。" = "Comprueba el estado en línea y la latencia del puerto SSH, con actualización cada 15 minutos aprox.";

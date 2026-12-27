@@ -72,6 +72,7 @@ struct CommandSnippetListView: View {
     var onInsert: (CommandSnippet, Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @State private var editing: CommandSnippet?
     @State private var adding = false
     @State private var search = ""
@@ -89,9 +90,9 @@ struct CommandSnippetListView: View {
             Group {
                 if store.snippets.isEmpty {
                     ContentUnavailableView(
-                        "还没有命令片段",
+                        L10n.t("snip.emptyTitle", language),
                         systemImage: "chevron.left.forwardslash.chevron.right",
-                        description: Text("点右上角 + 添加常用命令，之后在终端里点按插入。"))
+                        description: Text(L10n.t("snip.emptyDesc", language)))
                 } else {
                     List {
                         ForEach(visible) { snippet in
@@ -114,24 +115,24 @@ struct CommandSnippetListView: View {
                                 Button {
                                     onInsert(snippet, false)
                                     dismiss()
-                                } label: { Label("插入终端", systemImage: "text.insert") }
+                                } label: { Label(L10n.t("snip.insert", language), systemImage: "text.insert") }
                                 Button {
                                     onInsert(snippet, true)
                                     dismiss()
-                                } label: { Label("插入并执行", systemImage: "play.fill") }
+                                } label: { Label(L10n.t("snip.insertRun", language), systemImage: "play.fill") }
                                 Button { editing = snippet } label: {
-                                    Label("编辑", systemImage: "pencil")
+                                    Label(L10n.t("snip.edit", language), systemImage: "pencil")
                                 }
                                 Button(role: .destructive) {
                                     store.delete(snippet)
-                                } label: { Label("删除", systemImage: "trash") }
+                                } label: { Label(L10n.t("snip.delete", language), systemImage: "trash") }
                             }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) { store.delete(snippet) } label: {
-                                    Label("删除", systemImage: "trash")
+                                    Label(L10n.t("snip.delete", language), systemImage: "trash")
                                 }
                                 Button { editing = snippet } label: {
-                                    Label("编辑", systemImage: "pencil")
+                                    Label(L10n.t("snip.edit", language), systemImage: "pencil")
                                 }
                             }
                         }
@@ -139,26 +140,26 @@ struct CommandSnippetListView: View {
                             if search.isEmpty { store.move(from: source, to: destination) }
                         }
                     }
-                    .searchable(text: $search, prompt: "搜索片段")
+                    .searchable(text: $search, prompt: L10n.t("snip.search", language))
                 }
             }
-            .navigationTitle("命令片段")
+            .navigationTitle(L10n.t("snip.title", language))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !store.snippets.isEmpty { EditButton() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("新增命令片段")
+                        .accessibilityLabel(L10n.t("snip.add", language))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("snip.done", language)) { dismiss() }
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 Text(isConnected
-                     ? "点按插入终端（不自动回车，检查后再按回车）；长按可直接执行。"
-                     : "终端未连接，插入不会发送。先连接服务器再插入。")
+                     ? L10n.t("snip.hintConnected", language)
+                     : L10n.t("snip.hintDisconnected", language))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(10)
@@ -185,6 +186,7 @@ struct CommandSnippetEditor: View {
     @State var command: String
     var onSave: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
 
     private var valid: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -194,10 +196,10 @@ struct CommandSnippetEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("标题") {
-                    TextField("例如：查看节点信息", text: $title)
+                Section(L10n.t("snip.titleSection", language)) {
+                    TextField(L10n.t("snip.titlePlaceholder", language), text: $title)
                 }
-                Section("命令") {
+                Section(L10n.t("snip.commandSection", language)) {
                     TextEditor(text: $command)
                         .font(.body.monospaced())
                         .frame(minHeight: 120)
@@ -205,19 +207,19 @@ struct CommandSnippetEditor: View {
                         .textInputAutocapitalization(.never)
                 }
                 Section {
-                    Text("片段只存本机并随备份迁移。命令里不要写密码、令牌等凭据。")
+                    Text(L10n.t("snip.editorNote", language))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("命令片段")
+            .navigationTitle(L10n.t("snip.title", language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("snip.cancel", language)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button(L10n.t("snip.save", language)) {
                         onSave(title, command)
                         dismiss()
                     }
