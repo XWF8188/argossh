@@ -105,8 +105,8 @@ extension AIProviderConfig {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         kind = try c.decode(AIProviderKind.self, forKey: .kind)
-        name = try c.decode(String.self, forKey: .name)
-        baseURL = try c.decode(String.self, forKey: .baseURL)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? kind.title
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? kind.defaultBaseURL
         models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
         selectedModel = try c.decodeIfPresent(String.self, forKey: .selectedModel) ?? ""
         protocolKind = try c.decodeIfPresent(AIProtocolKind.self, forKey: .protocolKind) ?? kind.defaultProtocol
@@ -1068,20 +1068,6 @@ enum AIRetryPolicy {
             return L10n.c(appWasBackgrounded ? "model.retry.background" : "model.retry.network")
         }
         return original
-    }
-}
-
-
-extension AIProviderConfig {
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        kind = try c.decode(AIProviderKind.self, forKey: .kind)
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? kind.title
-        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? kind.defaultBaseURL
-        models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
-        selectedModel = try c.decodeIfPresent(String.self, forKey: .selectedModel) ?? ""
-        protocolKind = try c.decodeIfPresent(AIProtocolKind.self, forKey: .protocolKind) ?? kind.defaultProtocol
     }
 }
 
