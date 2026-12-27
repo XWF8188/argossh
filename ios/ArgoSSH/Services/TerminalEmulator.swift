@@ -63,14 +63,14 @@ final class TerminalEmulator {
     init(cols: Int = 80, rows: Int = 24) {
         self.cols = max(10, cols)
         self.rows = max(4, rows)
-        self.screen = Array(repeating: Array(repeating: .blank, count: self.cols), count: self.rows)
+        self.screen = Array(repeating: Array(repeating: TerminalCell.blank, count: self.cols), count: self.rows)
         self.scrollBottom = self.rows - 1
     }
 
     func resize(cols newCols: Int, rows newRows: Int) {
         let c = max(10, newCols), r = max(4, newRows)
         guard c != cols || r != rows else { return }
-        var next = Array(repeating: Array(repeating: .blank, count: c), count: r)
+        var next = Array(repeating: Array(repeating: TerminalCell.blank, count: c), count: r)
         for row in 0..<min(r, rows) {
             for col in 0..<min(c, cols) { next[row][col] = screen[row][col] }
         }
@@ -171,7 +171,7 @@ final class TerminalEmulator {
                     scrollback.removeFirst(scrollback.count - scrollbackLimit)
                 }
             }
-            screen.insert(Array(repeating: .blank, count: cols), at: scrollBottom)
+            screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollBottom)
         } else if cursorRow < rows - 1 {
             cursorRow += 1
         }
@@ -208,10 +208,10 @@ final class TerminalEmulator {
         case UInt8(ascii: "M"): // RI 反向换行
             if cursorRow == scrollTop {
                 screen.remove(at: scrollBottom)
-                screen.insert(Array(repeating: .blank, count: cols), at: scrollTop)
+                screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollTop)
             } else if cursorRow > 0 { cursorRow -= 1 }
         case UInt8(ascii: "c"): // RIS 全复位
-            screen = Array(repeating: Array(repeating: .blank, count: cols), count: rows)
+            screen = Array(repeating: Array(repeating: TerminalCell.blank, count: cols), count: rows)
             cursorRow = 0; cursorCol = 0
             fg = .foreground; bg = .background; bold = false; inverse = false
         default:
@@ -268,12 +268,12 @@ final class TerminalEmulator {
         case "L":
             for _ in 0..<p(0, 1) where cursorRow <= scrollBottom {
                 screen.remove(at: scrollBottom)
-                screen.insert(Array(repeating: .blank, count: cols), at: cursorRow)
+                screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: cursorRow)
             }
         case "M":
             for _ in 0..<p(0, 1) where cursorRow <= scrollBottom {
                 screen.remove(at: cursorRow)
-                screen.insert(Array(repeating: .blank, count: cols), at: scrollBottom)
+                screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollBottom)
             }
         case "P":
             let count = p(0, 1)
@@ -291,12 +291,12 @@ final class TerminalEmulator {
             for _ in 0..<p(0, 1) {
                 let removed = screen.remove(at: scrollTop)
                 if scrollTop == 0 && savedScreen == nil { scrollback.append(removed) }
-                screen.insert(Array(repeating: .blank, count: cols), at: scrollBottom)
+                screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollBottom)
             }
         case "T":
             for _ in 0..<p(0, 1) {
                 screen.remove(at: scrollBottom)
-                screen.insert(Array(repeating: .blank, count: cols), at: scrollTop)
+                screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollTop)
             }
         case "X":
             clearRange(row: cursorRow, from: cursorCol,
@@ -319,7 +319,7 @@ final class TerminalEmulator {
                     if entering, savedScreen == nil {
                         savedScreen = screen
                         savedCursor = (cursorRow, cursorCol)
-                        screen = Array(repeating: Array(repeating: .blank, count: cols), count: rows)
+                        screen = Array(repeating: Array(repeating: TerminalCell.blank, count: cols), count: rows)
                         cursorRow = 0; cursorCol = 0
                     } else if !entering, let saved = savedScreen {
                         screen = saved
@@ -335,7 +335,7 @@ final class TerminalEmulator {
     }
 
     private func clearRow(_ row: Int) {
-        screen[row] = Array(repeating: .blank, count: cols)
+        screen[row] = Array(repeating: TerminalCell.blank, count: cols)
     }
 
     private func clearRange(row: Int, from: Int, to: Int) {
