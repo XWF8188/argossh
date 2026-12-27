@@ -31,6 +31,25 @@ targets:
     platform: iOS
     sources:
       - path: ArgoSSH
+    # ATS 例外（私网 http）是嵌套字典，INFOPLIST_KEY_ 传不了，
+    # 走 info 文件与 GENERATE_INFOPLIST_FILE 的键合并
+    info:
+      path: Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            10.0.0.0/8:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            172.16.0.0/12:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            192.168.0.0/16:
+              NSExceptionAllowsInsecureHTTPLoads: true
     dependencies:
       - target: ArgoSSHWidget
         embed: true
@@ -45,8 +64,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weibreeze.argossh
         PRODUCT_NAME: ArgoSSH
-        MARKETING_VERSION: "1.0.7"
-        CURRENT_PROJECT_VERSION: "8"
+        MARKETING_VERSION: "1.0.8"
+        CURRENT_PROJECT_VERSION: "9"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -59,6 +78,7 @@ targets:
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "选择照片或视频作为 AI 聊天附件"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "语音输入：把你说的话转成文字填入 AI 聊天输入框"
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "语音输入：中文听写转文字，填入输入框后由你确认发送"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "连接局域网/Tailscale 私网内的 MCP 服务器（你自己添加的地址）"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -76,8 +96,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weibreeze.argossh.widget
         PRODUCT_NAME: ArgoSSHWidget
-        MARKETING_VERSION: "1.0.7"
-        CURRENT_PROJECT_VERSION: "8"
+        MARKETING_VERSION: "1.0.8"
+        CURRENT_PROJECT_VERSION: "9"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO

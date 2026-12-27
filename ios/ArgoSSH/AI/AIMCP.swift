@@ -40,6 +40,51 @@ enum AIMCPValidation {
         loopbackHosts.contains(normalizedHost(host))
     }
 
+    /// 私网 IPv4：10/8、172.16/12、192.168/16 与 Tailscale 的 100.64/10。
+    /// 只认严格四段十进制（每段 0–255、无前导零），整数/十六进制等
+    /// 变体写法一律不算私网，避免绕过校验后被系统按别的地址解析。
+    static func isPrivateIPv4Host(_ host: String) -> Bool {
+        let parts = normalizedHost(host).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        var octets: [Int] = []
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3,
+                  part.allSatisfy({ $0.isNumber }),
+                  !(part.count > 1 && part.hasPrefix("0")),
+                  let value = Int(part), value <= 255 else { return false }
+            octets.append(value)
+        }
+        switch (octets[0], octets[1]) {
+        case (10, _), (192, 168): return true
+        case (172, 16...31), (100, 64...127): return true
+        default: return false
+        }
+    }
+
+    /// Tailscale MagicDNS 名字（*.ts.net，必须带子域名，裸 ts.net 不算）。
+    static func isTailscaleMagicDNSHost(_ host: String) -> Bool {
+        let h = normalizedHost(host)
+        return h.hasSuffix(".ts.net") && h.count > ".ts.net".count
+    }
+
+    /// 私网主机（私网 IP 或 MagicDNS）：http 未加密，靠私网隔离+令牌鉴权。
+    static func isPrivateNetworkHost(_ host: String) -> Bool {
+        isPrivateIPv4Host(host) || isTailscaleMagicDNSHost(host)
+    }
+
+    /// 允许 http 的主机：本机回环 + 私网；公网必须 https。
+    static func allowsHTTPHost(_ host: String) -> Bool {
+        isLoopbackHost(host) || isPrivateNetworkHost(host)
+    }
+
+    /// 该地址是否走「私网 http」（UI 明示未加密用；本机回环不算）。
+    static func usesPrivateHTTP(url: String) -> Bool {
+        guard let parsed = URL(string: url.trimmingCharacters(in: .whitespaces)),
+              parsed.scheme?.lowercased() == "http",
+              let host = parsed.host else { return false }
+        return isPrivateNetworkHost(host)
+    }
+
     /// 主机名归一化：小写、去 IPv6 方括号、去尾随点。
     static func normalizedHost(_ host: String) -> String {
         var h = host.trimmingCharacters(in: .whitespaces).lowercased()
@@ -49,20 +94,22 @@ enum AIMCPValidation {
     }
 
     /// 地址本身的安全校验（保存与连接共用），返回错误文案（nil=可用）：
-    /// 强制 https，仅回环地址（127.0.0.1 / localhost / ::1）允许 http；
-    /// 拒绝 URL 内嵌账号密码（令牌只能填令牌栏、只存 Keychain）。
+    /// 公网强制 https；http 只允许本机回环与私网（10/8、172.16/12、
+    /// 192.168/16、Tailscale 100.64/10 与 *.ts.net），私网 http 未加密，
+    /// 靠私网隔离+令牌鉴权（UI 明示）。拒绝 URL 内嵌账号密码
+    /// （令牌只能填令牌栏、只存 Keychain）。
     static func endpointError(url: String) -> String? {
         let urlText = url.trimmingCharacters(in: .whitespaces)
         guard let parsed = URL(string: urlText),
               let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = parsed.host, !host.isEmpty else {
-            return "地址不合法：要以 https:// 开头并带主机名，如 https://example.com/mcp（http 只允许本机回环地址 127.0.0.1、localhost、::1）。"
+            return "地址不合法：要以 https:// 开头并带主机名，如 https://example.com/mcp（http 只允许本机与私网地址）。"
         }
         if parsed.user != nil || parsed.password != nil {
             return "地址不能内嵌账号密码（如 https://user:pass@…）：令牌请填下面的令牌栏，只存 Keychain，不写进地址。"
         }
-        if scheme == "http", !isLoopbackHost(host) {
-            return "http 只允许本机回环地址（127.0.0.1、localhost、::1）；「\(host)」是公网/局域网地址，必须用 https，否则令牌和工具参数会明文传输。"
+        if scheme == "http", !allowsHTTPHost(host) {
+            return "「\(host)」是公网地址，必须用 https；http 只允许本机（127.0.0.1、localhost、::1）与私网（10.x、172.16–31.x、192.168.x、Tailscale 100.64–127.x 与 *.ts.net），否则令牌和工具参数会明文传输。"
         }
         return nil
     }
@@ -566,10 +613,11 @@ final class AIMCPClient {
     }
 
     private func makeRequest(body: Data) throws -> URLRequest {
-        // 连接前同样强制地址规则：旧配置里 http 公网/内嵌账号密码直接拒绝连接，
+        // 连接前同样强制地址规则：旧配置里 http 公网/内嵌账号密码直接拒绝连接
+        // （私网 http 放行，未加密靠私网+令牌，UI 已明示），
         // 不把令牌发到明文链路或非确切地址上。
         if let error = AIMCPValidation.endpointError(url: server.url) {
-            throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合规，已拒绝连接：\(error)请到 MCP 设置改成 https 地址（http 只允许 127.0.0.1、localhost、::1）。")
+            throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合规，已拒绝连接：\(error)请到 MCP 设置改地址（公网用 https，http 只允许本机与私网）。")
         }
         guard let url = server.endpointURL else {
             throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合法：\(server.url)")
@@ -637,9 +685,11 @@ final class AIMCPClient {
             return "找不到 MCP 服务器「\(serverName)」的主机名，检查地址拼写与网络。"
         case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
             return "连不上 MCP 服务器「\(serverName)」（\(error.localizedDescription)），检查地址、端口与服务器是否在运行。"
+        case .appTransportSecurityRequiresSecureConnection:
+            return "iOS 系统拦截了 MCP 服务器「\(serverName)」的明文 http 连接。公网地址请改 https；私网地址请确认在私网/Tailscale 内，或改用 MagicDNS 名字（*.ts.net）。"
         case .secureConnectionFailed, .serverCertificateUntrusted,
              .serverCertificateHasBadDate, .serverCertificateNotYetValid:
-            return "MCP 服务器「\(serverName)」的 HTTPS 证书校验失败，自签证书当前版本不支持，请换正式证书（http 只允许本机回环地址 127.0.0.1、localhost、::1，不能拿 http 绕过公网证书问题）。"
+            return "MCP 服务器「\(serverName)」的 HTTPS 证书校验失败，自签证书当前版本不支持，请换正式证书（不能拿 http 绕过公网证书问题；http 只允许本机与私网地址）。"
         default:
             return "请求 MCP 服务器「\(serverName)」失败：\(error.localizedDescription)"
         }

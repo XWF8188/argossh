@@ -264,9 +264,12 @@ final class AIMCPTests: XCTestCase {
                                               existing: []))
         XCTAssertNotNil(AIMCPValidation.error(name: "a", url: "https://",
                                               existing: []))
-        XCTAssertNotNil(AIMCPValidation.error(name: "a", url: "http://192.168.1.10:8080/mcp",
+        XCTAssertNil(AIMCPValidation.error(name: "a", url: "http://192.168.1.10:8080/mcp",
+                                           existing: []),
+                     "私网 http 放行（Wen 批准，未加密靠私网+令牌）")
+        XCTAssertNotNil(AIMCPValidation.error(name: "a", url: "http://example.com/mcp",
                                               existing: []),
-                        "局域网 http 也不行，强制 https")
+                        "公网 http 仍拒绝")
         XCTAssertNil(AIMCPValidation.error(name: "a", url: "https://192.168.1.10:8080/mcp",
                                            existing: []))
         let existing = [server("Box")]
@@ -442,23 +445,41 @@ final class AIMCPTests: XCTestCase {
         XCTAssertNil(legacy.first?.toolListFingerprint, "旧签名仍可用")
     }
 
-    // MARK: - 地址强制 https / 回环例外 / 内嵌账号密码
+    // MARK: - 公网强制 https / 本机与私网 http / 内嵌账号密码
 
     func testValidationHTTPSAndLoopback() {
         for ok in ["https://example.com/mcp", "https://192.168.1.10:8443/mcp",
                    "http://127.0.0.1:8080/mcp", "http://localhost/mcp",
-                   "http://[::1]:8080/mcp", "http://LOCALHOST:9/mcp"] {
+                   "http://[::1]:8080/mcp", "http://LOCALHOST:9/mcp",
+                   // 私网 http（Wen 批准）：局域网三段 + Tailscale CGNAT + MagicDNS
+                   "http://192.168.1.10:8080/mcp", "http://10.0.0.5/mcp",
+                   "http://172.16.0.1/mcp", "http://172.31.255.254/mcp",
+                   "http://100.64.0.1:8765/mcp", "http://100.127.255.254/mcp",
+                   "http://myserver.tail00000.ts.net:8765/mcp",
+                   "http://HOST.TS.NET./mcp"] {
             XCTAssertNil(AIMCPValidation.endpointError(url: ok), ok)
         }
-        for bad in ["http://example.com/mcp", "http://192.168.1.10/mcp",
+        for bad in ["http://example.com/mcp", "http://8.8.8.8/mcp",
+                    "http://172.15.0.1/mcp", "http://172.32.0.1/mcp",
+                    "http://100.63.0.1/mcp", "http://100.128.0.1/mcp",
+                    "http://11.0.0.1/mcp", "http://193.168.1.1/mcp",
                     "http://127.0.0.2/mcp", "http://foo.localhost/mcp",
+                    "http://ts.net/mcp", "http://foo.ts.net.evil.com/mcp",
+                    "http://100.64.0.1.evil.com/mcp",
+                    "http://10.0.0.256/mcp",
                     "https://user:pass@example.com/mcp",
                     "https://user@example.com/mcp",
-                    "http://user:pass@127.0.0.1/mcp"] {
+                    "http://user:pass@127.0.0.1/mcp",
+                    "http://user:pass@192.168.1.10/mcp"] {
             XCTAssertNotNil(AIMCPValidation.endpointError(url: bad), bad)
         }
+        XCTAssertTrue(AIMCPValidation.usesPrivateHTTP(url: "http://100.100.1.2:8765/mcp"))
+        XCTAssertTrue(AIMCPValidation.usesPrivateHTTP(url: "http://a.b.ts.net/mcp"))
+        XCTAssertFalse(AIMCPValidation.usesPrivateHTTP(url: "http://127.0.0.1:6171/v1/mcp"),
+                       "本机回环不标私网未加密")
+        XCTAssertFalse(AIMCPValidation.usesPrivateHTTP(url: "https://192.168.1.10/mcp"))
         XCTAssertTrue(AIMCPValidation.endpointError(url: "http://example.com/mcp")?
-            .contains("127.0.0.1") == true, "错误文案明示回环例外")
+            .contains("私网") == true, "错误文案明示私网例外")
         XCTAssertTrue(AIMCPValidation.endpointError(
             url: "https://user:pass@example.com/mcp")?.contains("内嵌") == true)
     }

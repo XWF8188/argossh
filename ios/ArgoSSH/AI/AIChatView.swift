@@ -710,6 +710,7 @@ struct AIChatView: View {
     @EnvironmentObject private var serverStore: ServerStore
     @StateObject private var sessions: AIChatSessionManager
     @StateObject private var voice = AIVoiceInputController()
+    @State private var swipeHomeOffset: CGFloat = 0
     @State private var input: String = ""
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
@@ -814,14 +815,37 @@ struct AIChatView: View {
                 // 左边缘右划回 AI 首页：simultaneous 不阻断纵向滚动与文本选择，
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
+                .offset(x: swipeHomeOffset)
+                .opacity(1 - min(Double(swipeHomeOffset) / 600, 0.35))
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 20)
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            // 跟手位移：左边缘起、横向占优才跟，带阻尼
+                            guard value.startLocation.x < AISwipeHomeLogic.edgeWidth,
+                                  value.translation.width > 0,
+                                  value.translation.width > abs(value.translation.height)
+                            else { return }
+                            let w = value.translation.width
+                            swipeHomeOffset = w <= 120 ? w : 120 + (w - 120) * 0.35
+                        }
                         .onEnded { value in
                             if AISwipeHomeLogic.shouldGoHome(
                                 startX: value.startLocation.x,
                                 translationWidth: value.translation.width,
                                 translationHeight: value.translation.height) {
-                                goHome()
+                                // 过阈值：滑出后回首页，再无动画复位
+                                withAnimation(.easeOut(duration: 0.22)) {
+                                    swipeHomeOffset = 440
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
+                                    goHome()
+                                    swipeHomeOffset = 0
+                                }
+                            } else if swipeHomeOffset != 0 {
+                                // 未过阈值：弹簧回弹
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                    swipeHomeOffset = 0
+                                }
                             }
                         })
                 .onScrollGeometryChange(for: Double.self) { geo in

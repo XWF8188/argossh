@@ -11,7 +11,7 @@ struct AIMCPServersView: View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
-                    Text("为 AI 提供外部工具。启用后可在 AI 聊天中调用，调用前弹窗确认；发给服务器的参数先脱敏，结果脱敏后返回。计划模式不调用。地址强制 https（http 只允许本机回环 127.0.0.1、localhost、::1），令牌只发给配置的那个确切地址。工具清单首次拉取时记录指纹，之后清单变化会先停用该服务器工具、等你在这里确认新清单。")
+                    Text("为 AI 提供外部工具。启用后可在 AI 聊天中调用，调用前弹窗确认；发给服务器的参数先脱敏，结果脱敏后返回。计划模式不调用。公网地址强制 https；http 只允许本机与私网（局域网、Tailscale），私网 http 未加密，靠私网隔离与令牌鉴权。令牌只发给配置的那个确切地址。工具清单首次拉取时记录指纹，之后清单变化会先停用该服务器工具、等你在这里确认新清单。")
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -35,6 +35,11 @@ struct AIMCPServersView: View {
                                         .font(.caption)
                                         .foregroundStyle(GlassTheme.readableSecondary)
                                         .lineLimit(1).minimumScaleFactor(0.6)
+                                    if AIMCPValidation.usesPrivateHTTP(url: server.url) {
+                                        Text("私网 http（未加密，靠私网+令牌）")
+                                            .font(.caption2)
+                                            .foregroundStyle(GlassTheme.statusOrange)
+                                    }
                                     Text(server.isEnabled ? "已启用，工具可供 AI 调用" : "已停用，工具不可用")
                                         .font(.caption2)
                                         .foregroundStyle(GlassTheme.readableSecondary)
@@ -187,9 +192,15 @@ struct AIMCPServerEditView: View {
                                         tokenClearedNotice = true
                                     }
                                 }
-                            Text("填写完整端点地址。强制 https；http 只允许本机回环地址（127.0.0.1、localhost、::1），局域网地址也要 https。地址不能内嵌账号密码。改地址会清空已加载的令牌并清掉工具清单指纹，需重填令牌、重新确认清单。")
+                            Text("填写完整端点地址。公网必须 https；http 只允许本机（127.0.0.1、localhost、::1）与私网（10.x、172.16–31.x、192.168.x、Tailscale 100.64–127.x 与 *.ts.net）。地址不能内嵌账号密码。改地址会清空已加载的令牌并清掉工具清单指纹，需重填令牌、重新确认清单。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                            if AIMCPValidation.usesPrivateHTTP(url: server.url) {
+                                Label("私网 http 未加密：令牌与工具参数在私网内明文传输，靠私网隔离（Tailscale 隧道本身加密）与令牌鉴权。只填你自己可信的私网服务器。",
+                                      systemImage: "exclamationmark.triangle")
+                                    .font(.footnote).foregroundStyle(GlassTheme.statusOrange)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             HStack(spacing: 8) {
                                 if showToken {
                                     TextField("令牌（可空，只存 Keychain）", text: $token)

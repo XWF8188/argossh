@@ -132,6 +132,16 @@ struct GlassCard<Content: View>: View {
     private var isCollapsible: Bool { collapseKey != nil }
     private var showsContent: Bool { !isCollapsible || expanded }
 
+    private func toggleCollapse() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            expanded.toggle()
+        }
+        if let collapseKey {
+            UserDefaults.standard.set(
+                expanded, forKey: "settingsSectionExpanded.\(collapseKey)")
+        }
+    }
+
     private func collapseLabel(_ title: String) -> String {
         let key = expanded ? "settings.collapseSection" : "settings.expandSection"
         return title + "，" + L10n.t(key, language)
@@ -142,14 +152,7 @@ struct GlassCard<Content: View>: View {
             if let title {
                 if isCollapsible {
                     Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-                            expanded.toggle()
-                        }
-                        if let collapseKey {
-                            UserDefaults.standard.set(
-                                expanded,
-                                forKey: "settingsSectionExpanded.\(collapseKey)")
-                        }
+                        toggleCollapse()
                     } label: {
                         HStack(spacing: 8) {
                             Text(title)
@@ -160,7 +163,9 @@ struct GlassCard<Content: View>: View {
                                 .foregroundStyle(GlassTheme.readableSecondary)
                                 .rotationEffect(.degrees(expanded ? 0 : -90))
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // 热区至少 44pt 高：原来只有标题文字一行约 22pt，
+                        // 卡片上下内边距点不到，真机表现为按多次无效
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -184,6 +189,17 @@ struct GlassCard<Content: View>: View {
         .padding(GlassTheme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .themedGlassCard(cornerRadius: GlassTheme.cardRadius, shadow: shadow)
+        // 折叠时整卡可点（含内边距与玻璃面）：覆盖层在最上，
+        // 折叠状态无内部控件，不会挡任何操作；展开时不挂此层
+        .overlay {
+            if isCollapsible && !expanded {
+                Color.clear
+                    .contentShape(RoundedRectangle(
+                        cornerRadius: GlassTheme.cardRadius, style: .continuous))
+                    .onTapGesture { toggleCollapse() }
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 
