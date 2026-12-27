@@ -4,7 +4,7 @@ import XCTest
 final class BackupTests: XCTestCase {
     func testBackupKeyAllowlist() {
         for key in ["servers.v1", "ai.conversations.v1", "ai.memories.v1",
-                    "ai.mcpServers.v1", "terminal.history.v1",
+                    "ai.mcpServers.v1",
                     "deployPreset.v2.x", "hostkey.example.com:22",
                     "statusThresholds.cpu.yellow", "APP.glassIntensity",
                     "appearance", "appLanguage"] {

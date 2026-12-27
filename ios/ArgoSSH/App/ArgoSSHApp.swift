@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 
 @main
 struct ArgoSSHApp: App {
@@ -39,7 +40,7 @@ struct ArgoSSHApp: App {
                     AppPrivacyCover()
                 }
             }
-            .onAppear { lockManager.startUnlock() }
+            .onAppear { lockManager.startUnlock(); WidgetCenter.shared.reloadAllTimelines() }
             .preferredColorScheme(appearance.colorScheme)
             // 文字大小真缩放全 App（固定档位覆盖系统动态字体，见 AppTextSize 说明）
             .dynamicTypeSize(textSize.dynamicTypeSize)

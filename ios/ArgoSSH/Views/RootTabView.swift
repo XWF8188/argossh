@@ -33,14 +33,9 @@ struct RootTabView: View {
             .toolbar(.hidden, for: .tabBar)
             .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
             .tag(1)
-            NavigationStack {
-                TerminalView()
-            }
-            .tabItem { Label("终端", systemImage: "terminal") }
-            .tag(2)
             AppSettingsView()
                 .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
-                .tag(3)
+                .tag(2)
         }
         .overlay(alignment: .bottom) {
             if selectedTab == 1 {
@@ -109,8 +104,7 @@ struct RootTabView: View {
         HStack(spacing: 4) {
             tabBarItem(0, title: L10n.t("tab.servers", language), icon: "server.rack")
             tabBarItem(1, title: L10n.t("tab.ai", language), icon: "bubble.left.and.bubble.right")
-            tabBarItem(2, title: "终端", icon: "terminal")
-            tabBarItem(3, title: L10n.t("tab.settings", language), icon: "gearshape")
+            tabBarItem(2, title: L10n.t("tab.settings", language), icon: "gearshape")
         }
         .padding(6)
         .background(GlassTheme.barSurface.opacity(0.94), in: Capsule())

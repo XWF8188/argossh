@@ -5,7 +5,7 @@ import CommonCrypto
 import UniformTypeIdentifiers
 
 /// 备份与恢复：导出/导入 App 全部数据。
-/// 含：服务器配置、部署预设、主机指纹、终端历史、AI 服务商/设置/聊天历史/
+/// 含：服务器配置、部署预设、主机指纹、终端命令片段、AI 服务商/设置/聊天历史/
 /// 已发送消息/Open Chats、技能、记忆库、MCP 配置、阈值/外观/语言/文字大小等设置。
 /// 凭据（SSH 密码/私钥/口令、API Key、SOCKS5 密码、MCP 令牌）只进加密备份
 /// （PBKDF2-HMAC-SHA256 21 万轮 + AES-256-GCM，用户自设密码）；
@@ -54,8 +54,7 @@ enum BackupService {
         "ai.providers.v1", "ai.activeProviderID", "ai.settings.v1",
         "ai.conversations.v1", "ai.skills.v1", "ai.sentMessages.v1",
         "ai.memories.v1", "ai.mcpServers.v1", "ai.openChatIDs.v1",
-        "terminal.history.v1",
-        "appearance", "appLanguage", "appTextSize",
+        "appearance", "appLanguage", "appTextSize", "terminal.snippets.v1",
         "Feather.userInterfaceStyle",
     ]
     static let keyPrefixes = [
@@ -76,13 +75,13 @@ enum BackupService {
         "服务器配置（名称/地址/端口/用户名/登录优先顺序）",
         "部署预设（每台服务器的协议与参数）",
         "主机指纹记录（TOFU）",
-        "终端命令历史",
         "AI 服务商配置与当前使用中的服务商",
         "AI 聊天设置、聊天历史、已发送消息、打开中的会话",
         "技能（含自建）与启用状态",
         "记忆库",
         "MCP 服务器配置与工具清单指纹",
         "状态阈值、外观/液态玻璃、语言、文字大小、设置页折叠状态",
+        "终端命令片段",
     ]
     static let credentialManifestLine =
         "凭据：SSH 密码/私钥/私钥口令、API Key、SOCKS5 密码、MCP 令牌"

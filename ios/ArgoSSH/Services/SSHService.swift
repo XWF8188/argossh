@@ -313,6 +313,143 @@ enum SSHService {
         let message: String
     }
 
+    /// 真 PTY 交互终端连接（v1.1.1）：请求 PTY + shell 长连接，
+    /// 输入字节直达服务器 PTY（Ctrl+C 是真 SIGINT，vim/top 可用），
+    /// 窗口尺寸变化发 WindowChangeRequest。断开 = 取消任务关通道。
+    final class TerminalConnection: @unchecked Sendable {
+        private let lock = NSLock()
+        private var writer: TTYStdinWriter?
+        private var task: Task<Void, Never>?
+
+        fileprivate func attach(writer: TTYStdinWriter) {
+            lock.lock(); self.writer = writer; lock.unlock()
+        }
+
+        fileprivate func attach(task: Task<Void, Never>) {
+            lock.lock(); self.task = task; lock.unlock()
+        }
+
+        func send(_ data: Data) {
+            lock.lock(); let writer = self.writer; lock.unlock()
+            guard let writer, !data.isEmpty else { return }
+            Task { try? await writer.write(ByteBuffer(bytes: data)) }
+        }
+
+        func resize(cols: Int, rows: Int) {
+            lock.lock(); let writer = self.writer; lock.unlock()
+            guard let writer else { return }
+            Task {
+                try? await writer.changeSize(
+                    cols: cols, rows: rows, pixelWidth: 0, pixelHeight: 0)
+            }
+        }
+
+        func close() {
+            lock.lock(); let task = self.task; lock.unlock()
+            task?.cancel()
+        }
+    }
+
+    static func openTerminal(
+        server: ServerProfile, cols: Int, rows: Int,
+        onData: @escaping @Sendable (Data) -> Void,
+        onNotice: @escaping @Sendable (String) -> Void,
+        onEnd: @escaping @Sendable (String?) -> Void
+    ) -> TerminalConnection {
+        let connection = TerminalConnection()
+        let task = Task {
+            var client: SSHClient?
+            var delegate: TOFUHostKeyDelegate?
+            var authDelegate: SSHFallbackAuthDelegate?
+            var keyProblem: String?
+            do {
+                let credentials = try credentials(for: server)
+                var parsedKey: SSHPrivateKeyParser.Parsed?
+                if let privateKey = credentials.privateKey,
+                   !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    do {
+                        parsedKey = try SSHPrivateKeyParser.parse(
+                            privateKey: privateKey,
+                            passphrase: credentials.privateKeyPassphrase)
+                    } catch {
+                        keyProblem = (error as? LocalizedError)?.errorDescription
+                            ?? "私钥解析失败。"
+                    }
+                }
+                let hasPassword = !(credentials.password ?? "").isEmpty
+                if parsedKey == nil, keyProblem != nil, !hasPassword {
+                    onEnd(keyProblem ?? "私钥解析失败。")
+                    return
+                }
+                let hostDelegate = TOFUHostKeyDelegate(host: server.host, port: server.port)
+                delegate = hostDelegate
+                let fallback = SSHFallbackAuthDelegate(
+                    username: server.username, credentials: credentials, parsedKey: parsedKey)
+                authDelegate = fallback
+                var settings = SSHClientSettings(
+                    host: server.host,
+                    port: server.port,
+                    authenticationMethod: { .custom(fallback) },
+                    hostKeyValidator: .custom(hostDelegate)
+                )
+                settings.connectTimeout = .seconds(20)
+                var algorithms = SSHAlgorithms.all
+                algorithms.publicKeyAlgorihtms = .add([
+                    (Insecure.RSA.PublicKey.self, Insecure.RSA.Signature.self),
+                    (RSASHA256PublicKey.self, RSASHA256Signature.self),
+                    (RSASHA512PublicKey.self, RSASHA512Signature.self),
+                ])
+                settings.algorithms = algorithms
+                if let keyProblem {
+                    onNotice("保存的私钥用不了（\(keyProblem)），本次改用密码登录。")
+                }
+                onNotice("正在连接 \(server.host):\(server.port) …")
+                let connected = try await SSHClient.connect(to: settings)
+                client = connected
+                if case .firstSeen(let fingerprint) = hostDelegate.outcome {
+                    onNotice("首次连接，已记录服务器指纹 \(fingerprint)。")
+                }
+                let request = SSHChannelRequestEvent.PseudoTerminalRequest(
+                    wantReply: true,
+                    term: "xterm-256color",
+                    terminalCharacterWidth: cols,
+                    terminalRowHeight: rows,
+                    terminalPixelWidth: 0,
+                    terminalPixelHeight: 0,
+                    terminalModes: .init([.ECHO: 1])
+                )
+                try await connected.withPTY(request) { inbound, outbound in
+                    connection.attach(writer: outbound)
+                    onNotice("已连接")
+                    for try await output in inbound {
+                        try Task.checkCancellation()
+                        switch output {
+                        case .stdout(let buffer), .stderr(let buffer):
+                            onData(Data(buffer.readableBytesView))
+                        }
+                    }
+                }
+                onEnd(nil)
+            } catch is CancellationError {
+                onEnd("已断开连接。")
+            } catch {
+                if let delegate {
+                    onEnd(friendlyMessage(
+                        for: error, delegate: delegate, server: server,
+                        authDelegate: authDelegate, keyProblem: keyProblem))
+                } else {
+                    onEnd((error as? LocalizedError)?.errorDescription
+                        ?? "连接失败：\(String(reflecting: error))")
+                }
+            }
+            if let client {
+                try? await client.close()
+            }
+        }
+        connection.attach(task: task)
+        return connection
+    }
+
     /// 拉一台服务器的实时状态（CPU/内存/硬盘/网速/负载/运行时间）。
     /// 登录走与部署/AI 工具相同的双凭据回退认证。
     static func fetchStatus(server: ServerProfile) async throws -> ServerStatus {

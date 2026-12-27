@@ -1,5 +1,5 @@
 import AppIntents
-import Network
+import Darwin
 import SwiftUI
 import WidgetKit
 
@@ -14,14 +14,16 @@ struct ServerStatusIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "服务器状态"
     static var description = IntentDescription("填写服务器地址与 SSH 端口，小组件定时探测在线状态。")
 
+    // 参数全部可选：非可选参数在未存配置时可能让系统实例化 intent 失败，
+    // timeline 永不交付、桌面一直停在骨架占位（Wen 真机 v1.1.0）。
     @Parameter(title: "名称", default: "我的服务器")
-    var serverName: String
+    var serverName: String?
 
     @Parameter(title: "地址", default: "")
-    var host: String
+    var host: String?
 
     @Parameter(title: "SSH 端口", default: 22)
-    var port: Int
+    var port: Int?
 }
 
 struct ServerEntry: TimelineEntry {
@@ -43,13 +45,26 @@ struct ServerProvider: AppIntentTimelineProvider {
         // 快照必须立即返回：之前快照也做 TCP 探测（最长 3 秒），
         // 系统等不到就一直显示灰色骨架占位（Wen 真机截图白卡）。
         // 快照只回配置本身，真实探测在 timeline 里做。
-        ServerEntry(date: Date(), name: configuration.serverName,
-                    host: configuration.host.trimmingCharacters(in: .whitespaces),
-                    port: configuration.port, online: nil, latencyMs: nil)
+        ServerEntry(date: Date(), name: (configuration.serverName ?? "我的服务器"),
+                    host: (configuration.host ?? "").trimmingCharacters(in: .whitespaces),
+                    port: (configuration.port ?? 22), online: nil, latencyMs: nil)
     }
 
     func timeline(for configuration: ServerStatusIntent, in context: Context) async -> Timeline<ServerEntry> {
-        let current = await entry(for: configuration)
+        // 硬超时兜底：探测无论如何 4 秒内返回，timeline 必须交付，
+        // 否则系统一直显示骨架占位。
+        let current = await withTaskGroup(of: ServerEntry.self) { group in
+            group.addTask { await entry(for: configuration) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                return ServerEntry(date: Date(), name: (configuration.serverName ?? "我的服务器"),
+                                   host: (configuration.host ?? "").trimmingCharacters(in: .whitespaces),
+                                   port: (configuration.port ?? 22), online: nil, latencyMs: nil)
+            }
+            let first = await group.next()!
+            group.cancelAll()
+            return first
+        }
         // 约 15 分钟刷新一次（系统最终决定实际频率）
         let next = Calendar.current.date(byAdding: .minute, value: 15, to: Date())
             ?? Date().addingTimeInterval(900)
@@ -57,54 +72,67 @@ struct ServerProvider: AppIntentTimelineProvider {
     }
 
     private func entry(for configuration: ServerStatusIntent) async -> ServerEntry {
-        let host = configuration.host.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty, (1...65535).contains(configuration.port) else {
-            return ServerEntry(date: Date(), name: configuration.serverName,
-                               host: host, port: configuration.port,
+        let host = (configuration.host ?? "").trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, (1...65535).contains((configuration.port ?? 22)) else {
+            return ServerEntry(date: Date(), name: (configuration.serverName ?? "我的服务器"),
+                               host: host, port: (configuration.port ?? 22),
                                online: nil, latencyMs: nil)
         }
-        let result = await TCPProbe.probe(host: host, port: UInt16(configuration.port))
-        return ServerEntry(date: Date(), name: configuration.serverName,
-                           host: host, port: configuration.port,
+        let result = await TCPProbe.probe(host: host, port: UInt16((configuration.port ?? 22)))
+        return ServerEntry(date: Date(), name: (configuration.serverName ?? "我的服务器"),
+                           host: host, port: (configuration.port ?? 22),
                            online: result.online, latencyMs: result.latencyMs)
     }
 }
 
-/// TCP 连接探测：连上即在线并记录耗时，3 秒超时判离线。
+/// TCP 连接探测：POSIX 非阻塞 connect + poll，2 秒超时。
+/// 不用 Network 框架：小组件扩展里 NWConnection 行为不稳定，
+/// 曾导致 timeline 不交付、桌面停在骨架占位。
 enum TCPProbe {
     static func probe(host: String, port: UInt16) async -> (online: Bool, latencyMs: Int?) {
-        await withCheckedContinuation { continuation in
-            let connection = NWConnection(
-                host: NWEndpoint.Host(host),
-                port: NWEndpoint.Port(rawValue: port) ?? 22,
-                using: .tcp)
+        await Task.detached(priority: .utility) { () -> (Bool, Int?) in
             let started = Date()
-            let lock = NSLock()
-            var finished = false
-            func finish(_ online: Bool) {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !finished else { return }
-                finished = true
-                connection.cancel()
-                let ms = online ? Int(Date().timeIntervalSince(started) * 1000) : nil
-                continuation.resume(returning: (online, ms))
+            var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_STREAM,
+                                 ai_protocol: IPPROTO_TCP, ai_addrlen: 0, ai_canonname: nil,
+                                 ai_addr: nil, ai_next: nil)
+            var result: UnsafeMutablePointer<addrinfo>?
+            guard getaddrinfo(host, String(port), &hints, &result) == 0, let first = result else {
+                return (false, nil)
             }
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    finish(true)
-                case .failed, .cancelled:
-                    finish(false)
-                default:
-                    break
+            defer { freeaddrinfo(result) }
+            var node: UnsafeMutablePointer<addrinfo>? = first
+            while let current = node {
+                let fd = socket(current.pointee.ai_family, current.pointee.ai_socktype,
+                                current.pointee.ai_protocol)
+                if fd >= 0 {
+                    let flags = fcntl(fd, F_GETFL, 0)
+                    _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+                    let rc = connect(fd, current.pointee.ai_addr, current.pointee.ai_addrlen)
+                    if rc == 0 {
+                        close(fd)
+                        return (true, Int(Date().timeIntervalSince(started) * 1000))
+                    }
+                    if errno == EINPROGRESS {
+                        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        if poll(&pfd, 1, 2000) > 0 {
+                            var err: Int32 = 0
+                            var len = socklen_t(MemoryLayout<Int32>.size)
+                            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
+                            close(fd)
+                            if err == 0 {
+                                return (true, Int(Date().timeIntervalSince(started) * 1000))
+                            }
+                        } else {
+                            close(fd)
+                        }
+                    } else {
+                        close(fd)
+                    }
                 }
+                node = current.pointee.ai_next
             }
-            connection.start(queue: .global(qos: .utility))
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                finish(false)
-            }
-        }
+            return (false, nil)
+        }.value
     }
 }
 
@@ -176,7 +204,7 @@ struct ServerStatusWidgetView: View {
         switch entry.online {
         case .some(true): return "在线"
         case .some(false): return "离线"
-        case .none: return "未探测"
+        case .none: return "探测中…"
         }
     }
 }

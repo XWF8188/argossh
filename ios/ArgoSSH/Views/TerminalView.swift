@@ -1,114 +1,254 @@
 import SwiftUI
+import UIKit
 
-/// SSH 终端页（v1.1.0）：手动输入命令在所选服务器执行。
-/// 名实说明：每条命令单独 SSH 连接执行（非 PTY 长连接），
-/// 工作目录用 pwd 标记跨命令保持；Ctrl+C = 断开当前命令连接
-/// （服务器上进程可能继续），不是向 PTY 发 SIGINT。界面明示。
-/// 危险命令走与 AI 相同的 AIDestructiveGuard 红色二次确认，
-/// 不可逆黑名单命令直接拦截（与 AI 工具同一标准）。
+/// 真 PTY 交互终端（v1.1.1，参照 Termius）：全屏深色、登录 banner 与
+/// root@host:~# 提示符由服务器 shell 自己输出，键盘输入字节直达 PTY，
+/// Ctrl+C 真 SIGINT、vim/top 可用、窗口尺寸同步服务器。
+/// 长按选择复制（UITextView 原生选择+全选菜单）。
+/// 名实边界：真实 shell 不做危险命令拦截（与 Termius 一致，敲什么执行什么）；
+/// ANSI 解析见 TerminalEmulator（宽字符按 1 列、鼠标上报不支持）。
 @MainActor
-final class TerminalSession: ObservableObject {
-    @Published var output: String = ""
-    @Published var isRunning = false
-    @Published var cwd: String = "~"
-    @Published private(set) var history: [String] = []
-
-    private var task: Task<Void, Never>?
-    private let historyKey = "terminal.history.v1"
-    private static let pwdMarker = "__ARGOSSH_PWD__"
-
-    init() {
-        history = UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+final class PTYTerminalSession: ObservableObject {
+    enum State: Equatable {
+        case idle
+        case connecting
+        case connected
+        case ended(String)
     }
 
-    func clear() { output = "" }
+    @Published private(set) var state: State = .idle
+    @Published private(set) var version = 0
+    let emulator = TerminalEmulator(cols: 80, rows: 24)
 
-    func interrupt() {
-        guard isRunning else { return }
-        task?.cancel()
-        append("\n^C（已断开当前命令连接，服务器上进程可能还在跑）\n")
-    }
+    private var connection: SSHService.TerminalConnection?
+    private var pendingPublish = false
+    private(set) var serverID: UUID?
 
-    func run(command raw: String, server: ServerProfile) {
-        let command = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !command.isEmpty, !isRunning else { return }
-        if command == "clear" { clear(); record(command); return }
-        record(command)
-        append("\n\(server.username)@\(server.displayName):\(cwd)$ \(command)\n")
-        isRunning = true
-        // 跨命令保持工作目录：先 cd 到记录的 cwd，执行后打印 pwd 标记回收
-        let wrapped = "cd \(CommandBuilder.shellQuoted(cwd == "~" ? "$HOME" : cwd)) 2>/dev/null; "
-            + "{ \(command); }; echo \(Self.pwdMarker):$(pwd)"
-        // cd 目标含 $HOME 时不能加引号，单独处理
-        let finalCommand = cwd == "~"
-            ? "{ \(command); }; echo \(Self.pwdMarker):$(pwd)"
-            : wrapped
-        task = Task { [weak self] in
-            guard let self else { return }
-            var buffer = ""
-            for await event in SSHService.run(server: server, command: finalCommand) {
-                if Task.isCancelled { break }
-                switch event {
-                case .log(let text):
-                    buffer += text
-                    // 标记行不显示，回收 cwd
-                    if let range = buffer.range(of: "\(Self.pwdMarker):") {
-                        let before = String(buffer[..<range.lowerBound])
-                        let after = String(buffer[range.upperBound...])
-                        if let newline = after.firstIndex(of: "\n") {
-                            let newCwd = String(after[..<newline])
-                                .trimmingCharacters(in: .whitespaces)
-                            if !newCwd.isEmpty { self.cwd = newCwd }
-                            buffer = String(after[newline...].dropFirst())
-                        } else {
-                            buffer = ""
-                            self.cwd = after.trimmingCharacters(in: .whitespacesAndNewlines)
-                        }
-                        if !before.isEmpty { self.append(before) }
-                        if !buffer.isEmpty { self.append(buffer); buffer = "" }
-                    } else if buffer.count > 4096 {
-                        self.append(buffer); buffer = ""
-                    }
-                case .notice:
-                    break
-                case .finished:
-                    if !buffer.isEmpty { self.append(buffer); buffer = "" }
-                case .failed(let message):
-                    if !buffer.isEmpty { self.append(buffer); buffer = "" }
-                    self.append("[\(message)]\n")
+    func connect(server: ServerProfile, cols: Int, rows: Int) {
+        disconnect(silent: true)
+        serverID = server.id
+        emulator.resize(cols: cols, rows: rows)
+        state = .connecting
+        feedNotice("正在连接 \(server.displayName)…")
+        connection = SSHService.openTerminal(
+            server: server, cols: cols, rows: rows,
+            onData: { [weak self] data in
+                Task { @MainActor [weak self] in
+                    self?.emulator.feed(data)
+                    self?.schedulePublish()
                 }
+            },
+            onNotice: { [weak self] notice in
+                Task { @MainActor [weak self] in
+                    if notice == "已连接" {
+                        self?.state = .connected
+                    } else {
+                        self?.feedNotice(notice)
+                    }
+                }
+            },
+            onEnd: { [weak self] message in
+                Task { @MainActor [weak self] in
+                    self?.state = .ended(message ?? "连接已结束（shell 已退出）。")
+                    self?.feedNotice(message ?? "连接已结束（shell 已退出）。点右上角重连。")
+                }
+            })
+    }
+
+    func send(_ data: Data) {
+        guard state == .connected else { return }
+        connection?.send(data)
+    }
+
+    func send(text: String) {
+        send(Data(text.utf8))
+    }
+
+    func resize(cols: Int, rows: Int) {
+        emulator.resize(cols: cols, rows: rows)
+        connection?.resize(cols: cols, rows: rows)
+        schedulePublish()
+    }
+
+    func disconnect(silent: Bool = false) {
+        connection?.close()
+        connection = nil
+        if !silent { state = .idle }
+    }
+
+    private func feedNotice(_ text: String) {
+        emulator.feed(Data("\r\n[\(text)]\r\n".utf8))
+        schedulePublish()
+    }
+
+    private func schedulePublish() {
+        guard !pendingPublish else { return }
+        pendingPublish = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+            self?.pendingPublish = false
+            self?.version += 1
+        }
+    }
+}
+
+/// 可选择复制、键盘直达 PTY 的终端文本视图。
+struct TerminalTextView: UIViewRepresentable {
+    let session: PTYTerminalSession
+    @Binding var ctrlArmed: Bool
+    var onSizeChange: (Int, Int) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(session: session, ctrlArmed: $ctrlArmed, onSizeChange: onSizeChange)
+    }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.delegate = context.coordinator
+        textView.backgroundColor = UIColor(
+            red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255, alpha: 1)
+        textView.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        textView.textColor = .white
+        textView.autocorrectionType = .no
+        textView.autocapitalizationType = .none
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.keyboardType = .asciiCapable
+        textView.keyboardAppearance = .dark
+        textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        textView.alwaysBounceVertical = true
+        context.coordinator.textView = textView
+        DispatchQueue.main.async { textView.becomeFirstResponder() }
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.onSizeChange = onSizeChange
+        let size = textView.bounds.size
+        if size.width > 0, size.height > 0 {
+            let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+            let charWidth = ("M" as NSString).size(withAttributes: [.font: font]).width
+            let lineHeight = font.lineHeight * 1.15
+            let cols = max(20, Int((size.width - 16) / charWidth))
+            let rows = max(6, Int((size.height - 16) / lineHeight))
+            if cols != context.coordinator.lastCols || rows != context.coordinator.lastRows {
+                context.coordinator.lastCols = cols
+                context.coordinator.lastRows = rows
+                DispatchQueue.main.async { onSizeChange(cols, rows) }
             }
-            self.isRunning = false
+        }
+        let attributed = TerminalRenderer.attributedString(for: session.emulator)
+        guard attributed != textView.attributedText else { return }
+        let selection = textView.selectedRange
+        let hadSelection = selection.length > 0
+        textView.attributedText = attributed
+        if hadSelection {
+            let location = min(selection.location, max(0, attributed.length - selection.length))
+            textView.selectedRange = NSRange(location: location, length: selection.length)
+        } else {
+            let bottom = NSRange(location: max(0, attributed.length - 1), length: 0)
+            textView.scrollRangeToVisible(bottom)
         }
     }
 
-    private func append(_ text: String) {
-        output += text
-        // 输出上限防内存膨胀，保留尾部
-        if output.count > 200_000 {
-            output = String(output.suffix(150_000))
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let session: PTYTerminalSession
+        var ctrlArmed: Binding<Bool>
+        var onSizeChange: (Int, Int) -> Void
+        weak var textView: UITextView?
+        var lastCols = 0
+        var lastRows = 0
+
+        init(session: PTYTerminalSession, ctrlArmed: Binding<Bool>,
+             onSizeChange: @escaping (Int, Int) -> Void) {
+            self.session = session
+            self.ctrlArmed = ctrlArmed
+            self.onSizeChange = onSizeChange
+        }
+
+        func textView(_ textView: UITextView,
+                      shouldChangeTextIn range: NSRange,
+                      replacementText text: String) -> Bool {
+            if text.isEmpty {
+                // 退格
+                session.send(Data([0x7F]))
+                return false
+            }
+            if ctrlArmed.wrappedValue, text.count == 1,
+               let scalar = text.unicodeScalars.first {
+                let value = scalar.value
+                if (97...122).contains(value) {
+                    session.send(Data([UInt8(value - 96)]))
+                } else if (65...90).contains(value) {
+                    session.send(Data([UInt8(value - 64)]))
+                } else {
+                    session.send(text: text)
+                }
+                ctrlArmed.wrappedValue = false
+                return false
+            }
+            // 回车发 CR（PTY 行规程转 NL），其余原样
+            session.send(text: text.replacingOccurrences(of: "\n", with: "\r"))
+            return false
         }
     }
+}
 
-    private func record(_ command: String) {
-        history.removeAll { $0 == command }
-        history.insert(command, at: 0)
-        history = Array(history.prefix(100))
-        UserDefaults.standard.set(history, forKey: historyKey)
+enum TerminalRenderer {
+    static func attributedString(for emulator: TerminalEmulator) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let lines = emulator.displayLines
+        let cursorLine = emulator.cursorDisplayLine
+        for (index, line) in lines.enumerated() {
+            var cells = line
+            while cells.last?.char == " ", cells.last?.bg == .background,
+                  cells.count > 1 {
+                cells.removeLast()
+            }
+            if index == cursorLine {
+                while cells.count <= emulator.cursorColumn {
+                    cells.append(.blank)
+                }
+                var cursor = cells[emulator.cursorColumn]
+                if cursor.char == " " { cursor.char = "█" }
+                cursor.fg = TerminalColor(r: 0x8B, g: 0xFF, b: 0xB0)
+                cells[emulator.cursorColumn] = cursor
+            }
+            for cell in cells {
+                let font = UIFont.monospacedSystemFont(
+                    ofSize: 13, weight: cell.bold ? .bold : .regular)
+                result.append(NSAttributedString(
+                    string: String(cell.char),
+                    attributes: [
+                        .font: font,
+                        .foregroundColor: uiColor(cell.fg),
+                        .backgroundColor: uiColor(cell.bg),
+                    ]))
+            }
+            if index < lines.count - 1 {
+                result.append(NSAttributedString(string: "\n"))
+            }
+        }
+        return result
+    }
+
+    private static func uiColor(_ color: TerminalColor) -> UIColor {
+        UIColor(red: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255,
+                blue: CGFloat(color.b) / 255, alpha: 1)
     }
 }
 
 struct TerminalView: View {
     @StateObject private var store = ServerStore()
-    @StateObject private var session = TerminalSession()
+    @StateObject private var session = PTYTerminalSession()
     @State private var selectedID: UUID?
-    @State private var input: String = ""
-    @State private var historyIndex: Int?
-    @State private var pendingDangerous: String?
-    @State private var dangerStep = 0
-    @FocusState private var inputFocused: Bool
+    @State private var ctrlArmed = false
+    @StateObject private var snippets = CommandSnippetStore()
+    @State private var showingSnippets = false
+    @State private var cols = 80
+    @State private var rows = 24
 
-    /// 固定服务器（从部署页进入时传入）；nil = 终端标签页自选
     var fixedServer: ServerProfile?
 
     private var server: ServerProfile? {
@@ -117,163 +257,143 @@ struct TerminalView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            if fixedServer == nil {
-                serverPicker
+        VStack(spacing: 0) {
+            topBar
+            if server == nil {
+                Spacer()
+                Text("还没有服务器，先在服务器页添加。")
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                TerminalTextView(session: session, ctrlArmed: $ctrlArmed) { newCols, newRows in
+                    cols = newCols; rows = newRows
+                    if session.state == .connected || session.state == .connecting {
+                        session.resize(cols: newCols, rows: newRows)
+                    }
+                }
+                shortcutBar
             }
-            outputView
-            shortcutBar
-            inputBar
-            Text("每条命令单独连接执行，工作目录自动保持；Ctrl+C 断开当前命令。危险命令二次确认。")
-                .font(.caption2)
-                .foregroundStyle(GlassTheme.readableSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(GlassTheme.pagePadding)
-        .glassPage()
+        .background(Color(red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255))
         .navigationTitle("终端")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("危险命令确认", isPresented: Binding(
-            get: { pendingDangerous != nil },
-            set: { if !$0 { pendingDangerous = nil; dangerStep = 0 } }
-        )) {
-            if dangerStep == 0 {
-                Button("我看清了，继续", role: .destructive) { dangerStep = 1 }
-            } else {
-                Button("再次确认，执行", role: .destructive) {
-                    if let command = pendingDangerous, let server {
-                        session.run(command: command, server: server)
-                        input = ""
-                    }
-                    pendingDangerous = nil; dangerStep = 0
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    if let server { session.connect(server: server, cols: cols, rows: rows) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
+                .accessibilityLabel("重新连接")
             }
-            Button("取消", role: .cancel) { pendingDangerous = nil; dangerStep = 0 }
-        } message: {
-            Text(dangerMessage)
+        }
+        .sheet(isPresented: $showingSnippets) {
+            CommandSnippetListView(
+                store: snippets,
+                isConnected: session.state == .connected) { snippet, execute in
+                session.send(CommandSnippetStore.payload(
+                    command: snippet.command, execute: execute))
+            }
+        }
+        .onAppear {
+            if session.state == .idle, let server {
+                session.connect(server: server, cols: cols, rows: rows)
+            }
+        }
+        .onChange(of: selectedID) { _, _ in
+            if let server { session.connect(server: server, cols: cols, rows: rows) }
         }
     }
 
-    private var dangerMessage: String {
-        guard let command = pendingDangerous else { return "" }
-        let warnings = AIDestructiveGuard.warnings(for: command)
-        return "这条命令可能造成破坏：\n\(command)\n"
-            + warnings.map { "· \($0)" }.joined(separator: "\n")
-            + (dangerStep == 0 ? "\n确认要执行吗？" : "\n最后确认：真的执行？")
-    }
-
-    private var serverPicker: some View {
-        GlassCard {
-            if store.servers.isEmpty {
-                Text("还没有服务器，先在服务器页添加。")
-                    .foregroundStyle(GlassTheme.readableSecondary)
-            } else {
-                Picker("服务器", selection: Binding(
-                    get: { server?.id },
-                    set: { selectedID = $0 }
-                )) {
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            if fixedServer == nil, !store.servers.isEmpty {
+                Menu {
                     ForEach(store.servers) { item in
-                        Text("\(item.displayName)（\(item.username)@\(item.host):\(String(item.port))）")
-                            .tag(Optional(item.id))
+                        Button(item.displayName) { selectedID = item.id }
                     }
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(session.state == .connected ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(server?.displayName ?? "选择服务器")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(Color.white.opacity(0.12), in: Capsule())
                 }
-                .pickerStyle(.menu)
+            } else if let server {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(session.state == .connected ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(server.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Color.white.opacity(0.12), in: Capsule())
+            }
+            Spacer()
+            Button { showingSnippets = true } label: {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color.white.opacity(0.12), in: Capsule())
+            }
+            .accessibilityLabel("命令片段")
+            if session.state == .connected {
+                Button("断开") { session.disconnect() }
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
         }
-    }
-
-    private var outputView: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                Text(session.output.isEmpty
-                     ? "输入命令后回车执行，例如 ls、df -h、cat ~/agsbx/sh.txt"
-                     : session.output)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(session.output.isEmpty
-                        ? Color.white.opacity(0.55) : Color(red: 0.62, green: 0.95, blue: 0.68))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(12)
-                Color.clear.frame(height: 1).id("terminalBottom")
-            }
-            .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 16))
-            .onChange(of: session.output) { _, _ in
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo("terminalBottom", anchor: .bottom)
-                }
-            }
-        }
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private var shortcutBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                shortcut("Ctrl+C") { session.interrupt() }
-                shortcut("↑ 历史") { stepHistory(1) }
-                shortcut("↓ 历史") { stepHistory(-1) }
-                shortcut("清屏") { session.clear() }
-                ForEach(["ls -la", "pwd", "df -h", "free -m", "uptime",
-                         "cat ~/agsbx/sh.txt"], id: \.self) { cmd in
-                    shortcut(cmd) { input = cmd; submit() }
+            HStack(spacing: 6) {
+                key("Esc") { session.send(Data([0x1B])) }
+                key("粘贴") {
+                    if let text = UIPasteboard.general.string {
+                        session.send(text: text)
+                    }
                 }
+                key("Ctrl", highlighted: ctrlArmed) { ctrlArmed.toggle() }
+                key("Ctrl C") { session.send(Data([0x03])) }
+                key("Tab") { session.send(Data([0x09])) }
+                key("Shift Tab") { session.send(text: "\u{1B}[Z") }
+                key("/") { session.send(text: "/") }
+                key("-") { session.send(text: "-") }
+                key("|") { session.send(text: "|") }
+                key("~") { session.send(text: "~") }
+                key("←") { session.send(text: "\u{1B}[D") }
+                key("↑") { session.send(text: "\u{1B}[A") }
+                key("↓") { session.send(text: "\u{1B}[B") }
+                key("→") { session.send(text: "\u{1B}[C") }
+                key("清屏") { session.send(Data([0x0C])) }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
+        .background(Color.white.opacity(0.06))
     }
 
-    private func shortcut(_ title: String, action: @escaping () -> Void) -> some View {
+    private func key(_ title: String, highlighted: Bool = false,
+                     action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.caption.monospaced())
+            .foregroundStyle(highlighted ? Color.black : Color.white)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(GlassTheme.barSurface, in: Capsule())
+            .background(highlighted ? Color.green : Color.white.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 7))
             .buttonStyle(.plain)
-    }
-
-    private var inputBar: some View {
-        HStack(spacing: 8) {
-            TextField(session.isRunning ? "执行中…" : "输入命令", text: $input)
-                .font(.system(.body, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($inputFocused)
-                .onSubmit { submit() }
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(GlassTheme.barSurface, in: RoundedRectangle(cornerRadius: 12))
-            Button {
-                submit()
-            } label: {
-                Image(systemName: session.isRunning ? "hourglass" : "return")
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(GlassTheme.accent)
-            .disabled(session.isRunning || server == nil
-                      || input.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-    }
-
-    private func stepHistory(_ delta: Int) {
-        guard !session.history.isEmpty else { return }
-        let next: Int
-        if let historyIndex {
-            next = min(max(historyIndex + delta, -1), session.history.count - 1)
-        } else {
-            next = delta > 0 ? 0 : -1
-        }
-        historyIndex = next < 0 ? nil : next
-        input = next < 0 ? "" : session.history[next]
-    }
-
-    private func submit() {
-        let command = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !command.isEmpty, let server, !session.isRunning else { return }
-        historyIndex = nil
-        if AIDestructiveGuard.isDestructive(command) {
-            pendingDangerous = command
-            dangerStep = 0
-            return
-        }
-        session.run(command: command, server: server)
-        input = ""
     }
 }

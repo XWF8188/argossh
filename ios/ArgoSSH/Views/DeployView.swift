@@ -186,7 +186,7 @@ struct DeployView: View {
                 NavigationLink {
                     TerminalView(fixedServer: server)
                 } label: {
-                    Label("终端（手动敲命令）", systemImage: "terminal")
+                    Label("终端", systemImage: "terminal")
                         .foregroundStyle(GlassTheme.accent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
