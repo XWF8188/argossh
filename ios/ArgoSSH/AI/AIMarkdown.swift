@@ -203,8 +203,8 @@ enum AIInlineMarkdown {
             ?? AttributedString(text)
         for run in attr.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                attr[run.range].foregroundColor = Color(red: 0.72, green: 0.62, blue: 1.0)
-                attr[run.range].backgroundColor = GlassTheme.accent.opacity(0.22)
+                attr[run.range].foregroundColor = GlassTheme.statusPurple
+                attr[run.range].backgroundColor = GlassTheme.statusPurple.opacity(0.14)
                 attr[run.range].font = .system(.callout, design: .monospaced)
             }
         }
@@ -233,7 +233,7 @@ struct AICopyButton: View {
                 .font(.caption)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(copied ? .green : GlassTheme.accent)
+        .foregroundStyle(copied ? GlassTheme.statusGreen : GlassTheme.accent)
         .accessibilityLabel(copied ? "已复制" : label)
     }
 }

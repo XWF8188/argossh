@@ -755,6 +755,31 @@ final class BackdropImageCache {
     private var cache: [String: UIImage] = [:]
     private let lock = NSLock()
 
+    /// 内存占用估算（按位图 bytesPerRow×height），供设置页缓存统计。
+    var estimatedBytes: Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return cache.values.reduce(0) { $0 + Self.bitmapBytes($1) }
+    }
+
+    /// 清空内存缓存，返回释放的估算字节数；下次绘制会按需重新生成。
+    @discardableResult
+    func clear() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        let freed = cache.values.reduce(0) { $0 + Self.bitmapBytes($1) }
+        cache.removeAll()
+        return freed
+    }
+
+    private static func bitmapBytes(_ image: UIImage) -> Int64 {
+        if let cg = image.cgImage {
+            return Int64(cg.bytesPerRow * cg.height)
+        }
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        return Int64(pixels * 4)
+    }
+
     func warm(dark: Bool, accent: UIColor) {
         let base = UIColor(dark ? AppPalette.darkBackground : AppPalette.lightBackground)
             .resolvedColor(with: UITraitCollection.current)

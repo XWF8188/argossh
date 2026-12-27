@@ -40,7 +40,7 @@ struct AISelectableText: UIViewRepresentable {
         textView.textContainer.lineFragmentPadding = 0
         textView.dataDetectorTypes = []
         textView.linkTextAttributes = [
-            .foregroundColor: UIColor(red: 0.62, green: 0.50, blue: 1.0, alpha: 1),
+            .foregroundColor: GlassTheme.accentUIColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue,
         ]
         // 不抢外层滚动：拖动选择靠长按，普通滑动交给聊天 ScrollView
@@ -123,8 +123,8 @@ extension AIInlineMarkdown {
             if let intent, intent.contains(.code) {
                 attributes[.font] = UIFont.monospacedSystemFont(
                     ofSize: max(baseFont.pointSize - 1.5, 11), weight: .regular)
-                attributes[.foregroundColor] = UIColor(red: 0.72, green: 0.62, blue: 1.0, alpha: 1)
-                attributes[.backgroundColor] = UIColor(red: 0.55, green: 0.42, blue: 1.0, alpha: 0.22)
+                attributes[.foregroundColor] = GlassTheme.statusPurpleUIColor
+                attributes[.backgroundColor] = GlassTheme.statusPurpleBackgroundUIColor
             } else if let intent {
                 var traits: UIFontDescriptor.SymbolicTraits = []
                 if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }

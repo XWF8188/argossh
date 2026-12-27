@@ -12,15 +12,37 @@ struct ArgoSSHApp: App {
     }
     @StateObject private var serverStore = ServerStore()
     @StateObject private var aiStore = AIStore()
+    @StateObject private var lockManager = AppLockManager()
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @AppStorage("appTextSize") private var textSize: AppTextSize = .standard
+    @AppStorage("faceIDLockEnabled") private var faceIDEnabled = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            RootTabView()
-                .environmentObject(serverStore)
-                .environmentObject(aiStore)
-                .environment(ThemeManager.shared)
-                .preferredColorScheme(appearance.colorScheme)
+            ZStack {
+                RootTabView()
+                    .environmentObject(serverStore)
+                    .environmentObject(aiStore)
+                    .environment(ThemeManager.shared)
+                // 面容锁定全屏盖住内容；非活跃（切后台/弹窗）时先上隐私遮罩，
+                // 防 App 切换器快照泄露（仅开启面容解锁时）。
+                if lockManager.isLocked {
+                    AppLockView(lockManager: lockManager)
+                        .transition(.opacity)
+                } else if faceIDEnabled, scenePhase != .active {
+                    AppPrivacyCover()
+                }
+            }
+            .preferredColorScheme(appearance.colorScheme)
+            // 文字大小真缩放全 App（固定档位覆盖系统动态字体，见 AppTextSize 说明）
+            .dynamicTypeSize(textSize.dynamicTypeSize)
+            // 语言切换即时生效：locale 驱动系统控件/日期格式，文案走 L10n 查表
+            .environment(\.locale, Locale(identifier: language.localeID))
+            .onChange(of: scenePhase) { _, phase in
+                lockManager.handleScenePhase(phase)
+            }
         }
     }
 }

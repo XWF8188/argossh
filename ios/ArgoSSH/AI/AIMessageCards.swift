@@ -81,11 +81,11 @@ struct AIScriptCard: View {
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.green.opacity(0.85)))
+                                .fill(GlassTheme.solidGreen))
                         Image(systemName: succeeded
                               ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .font(.caption2)
-                            .foregroundStyle(succeeded ? .green : .red)
+                            .foregroundStyle(succeeded ? GlassTheme.statusGreen : GlassTheme.statusRed)
                             .background(Circle().fill(Color(.systemBackground)))
                             .offset(x: 4, y: 4)
                     }
@@ -144,7 +144,7 @@ struct AIToolOutputCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             RoundedRectangle(cornerRadius: 2)
-                .fill((succeeded ? Color.green : Color.red).opacity(0.55))
+                .fill((succeeded ? GlassTheme.statusGreen : GlassTheme.statusRed).opacity(0.55))
                 .frame(width: 3)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -181,7 +181,7 @@ struct AIToolOutputCard: View {
                 }
                 AISelectableText(text: expanded ? output : AIToolCardLogic.preview(output),
                                  font: AIFont.monoCaption(),
-                                 color: UIColor.label.withAlphaComponent(0.72),
+                                 color: UIColor(GlassTheme.readableSecondary),
                                  maxLines: expanded ? 0 : AIToolCardLogic.previewLineLimit)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

@@ -61,9 +61,12 @@ final class AIStore: ObservableObject {
     }
 
     func upsertConversation(_ conversation: AIConversation) {
+        // 落盘前清空助手占位（工具轮次正文为空的残留气泡不进历史）
+        var sanitized = conversation
+        sanitized.removeEmptyAssistantPlaceholders()
         // 空会话 / 只有本地命令提示的会话不入库（新聊天没发消息不进历史，
         // /clear 后也从历史移除；引擎内存里仍保留，下一条消息会重新入库）
-        if conversation.messages.allSatisfy(\.isLocalOnly) {
+        if sanitized.messages.allSatisfy(\.isLocalOnly) {
             if conversations.contains(where: { $0.id == conversation.id }) {
                 conversations.removeAll { $0.id == conversation.id }
                 openChatIDs.removeAll { $0 == conversation.id }
@@ -71,7 +74,7 @@ final class AIStore: ObservableObject {
             }
             return
         }
-        var c = conversation
+        var c = sanitized
         c.updatedAt = Date()
         if c.title == "新聊天", let first = c.messages.first(where: { $0.role == .user }) {
             c.title = String(first.content.prefix(24))
@@ -210,7 +213,12 @@ final class AIStore: ObservableObject {
         }
         if let data = defaults.data(forKey: "ai.conversations.v1"),
            let decoded = try? JSONDecoder().decode([AIConversation].self, from: data) {
-            conversations = decoded
+            // 加载时过滤历史空助手占位；清完只剩本地提示/空的会话不进历史列表
+            conversations = decoded.compactMap { conversation in
+                var c = conversation
+                c.removeEmptyAssistantPlaceholders()
+                return c.messages.allSatisfy(\.isLocalOnly) ? nil : c
+            }
         }
         if let data = defaults.data(forKey: "ai.skills.v1"),
            let decoded = try? JSONDecoder().decode([AISkill].self, from: data), !decoded.isEmpty {

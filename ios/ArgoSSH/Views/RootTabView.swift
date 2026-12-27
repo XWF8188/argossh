@@ -9,6 +9,7 @@ extension Notification.Name {
 struct RootTabView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @State private var selectedTab = 0
     /// AI 聊天页标签栏：进页即缩成贴底长条，点长条浮出完整标签栏；
     /// 展开后约 3.5 秒无操作自动再缩（点当前 AI 标签也可立即缩回）。
@@ -20,7 +21,7 @@ struct RootTabView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             ServerListView()
-                .tabItem { Label("服务器", systemImage: "server.rack") }
+                .tabItem { Label(L10n.t("tab.servers", language), systemImage: "server.rack") }
                 .tag(0)
             NavigationStack {
                 AIChatView()
@@ -30,10 +31,10 @@ struct RootTabView: View {
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
             .padding(.bottom, 30)
             .toolbar(.hidden, for: .tabBar)
-            .tabItem { Label("AI 聊天", systemImage: "bubble.left.and.bubble.right") }
+            .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
             .tag(1)
             AppSettingsView()
-                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
                 .tag(2)
         }
         .overlay(alignment: .bottom) {
@@ -95,15 +96,15 @@ struct RootTabView: View {
         }
         .buttonStyle(.plain)
         .padding(.bottom, 6)
-        .accessibilityLabel("展开标签栏")
+        .accessibilityLabel(L10n.t("tab.expand", language))
     }
 
     /// 展开状态：完整三标签，可切换；点当前 AI 标签立即缩回
     private var expandedTabBar: some View {
         HStack(spacing: 4) {
-            tabBarItem(0, title: "服务器", icon: "server.rack")
-            tabBarItem(1, title: "AI 聊天", icon: "bubble.left.and.bubble.right")
-            tabBarItem(2, title: "设置", icon: "gearshape")
+            tabBarItem(0, title: L10n.t("tab.servers", language), icon: "server.rack")
+            tabBarItem(1, title: L10n.t("tab.ai", language), icon: "bubble.left.and.bubble.right")
+            tabBarItem(2, title: L10n.t("tab.settings", language), icon: "gearshape")
         }
         .padding(6)
         .background(GlassTheme.barSurface.opacity(0.94), in: Capsule())
@@ -168,39 +169,42 @@ struct RootTabView: View {
 
 struct AppSettingsView: View {
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @Environment(ThemeManager.self) private var themeManager
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: "外观") {
-                        Picker("显示模式", selection: $appearance) {
+                    GlassCard(title: L10n.t("settings.appearance", language)) {
+                        Picker(L10n.t("settings.displayMode", language), selection: $appearance) {
                             ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                                Label(mode.title, systemImage: mode.icon).tag(mode)
+                                Label(L10n.t("appearance.\(mode.rawValue)", language),
+                                      systemImage: mode.icon).tag(mode)
                             }
                         }
                         .pickerStyle(.segmented)
-                        Toggle("液态玻璃", isOn: Binding(
+                        Toggle(L10n.t("settings.liquidGlass", language), isOn: Binding(
                             get: { themeManager.liquidGlassEnabled },
                             set: { themeManager.liquidGlassEnabled = $0 }
                         ))
                         HStack {
-                            Text("玻璃强度")
+                            Text(L10n.t("settings.glassIntensity", language))
                             Slider(value: Binding(
                                 get: { themeManager.glassIntensity },
                                 set: { themeManager.glassIntensity = $0 }
                             ), in: 0...1)
                         }
                     }
-                    GlassCard(title: "AI") {
-                        settingsLink("模型设置", icon: "cpu") { AIModelSettingsView() }
+                    AppExtrasSettingsSections()
+                    GlassCard(title: L10n.t("settings.ai", language)) {
+                        settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }
                         GlassDivider()
-                        settingsLink("聊天设置", icon: "bubble.left") { AIChatSettingsView() }
+                        settingsLink(L10n.t("settings.chat", language), icon: "bubble.left") { AIChatSettingsView() }
                         GlassDivider()
-                        settingsLink("技能", icon: "wand.and.stars") { AISkillsView() }
+                        settingsLink(L10n.t("settings.skills", language), icon: "wand.and.stars") { AISkillsView() }
                         GlassDivider()
-                        settingsLink("记忆库", icon: "brain") { AIMemoryLibraryView() }
+                        settingsLink(L10n.t("settings.memory", language), icon: "brain") { AIMemoryLibraryView() }
                     }
                     Text(versionText)
                         .font(.caption)
@@ -211,7 +215,7 @@ struct AppSettingsView: View {
                 .padding(GlassTheme.pagePadding)
             }
             .glassPage()
-            .navigationTitle("设置")
+            .navigationTitle(L10n.t("tab.settings", language))
         }
     }
 

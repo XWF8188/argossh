@@ -42,9 +42,9 @@ struct AIOpenChatsView: View {
                                         .padding(.horizontal, 8).padding(.vertical, 3)
                                         .background(Capsule().fill(
                                             badgeText == "待确认"
-                                                ? Color.orange.opacity(0.25)
-                                                : GlassTheme.accent.opacity(0.2)))
-                                        .foregroundStyle(badgeText == "待确认" ? .orange : GlassTheme.accent)
+                                                ? GlassTheme.statusOrange.opacity(0.14)
+                                                : GlassTheme.accent.opacity(0.12)))
+                                        .foregroundStyle(badgeText == "待确认" ? GlassTheme.statusOrange : GlassTheme.accent)
                                 }
                                 if conversation.id == currentID {
                                     Text("当前").font(.caption).foregroundStyle(GlassTheme.accent)
@@ -259,7 +259,7 @@ struct AISkillPanelView: View {
                                 Spacer()
                                 Text(skill.isEnabled ? "已启用" : "已禁用，不能调用")
                                     .font(.caption)
-                                    .foregroundStyle(skill.isEnabled ? GlassTheme.readableSecondary : Color.orange)
+                                    .foregroundStyle(skill.isEnabled ? GlassTheme.readableSecondary : GlassTheme.statusOrange)
                             }
                             .opacity(skill.isEnabled ? 1 : 0.55)
                             .contentShape(Rectangle())
@@ -484,7 +484,7 @@ struct AIBrowserView: View {
                 .padding(.top, 10)
                 if let addressError {
                     Label(addressError, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.red)
+                        .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, GlassTheme.pagePadding)
                         .padding(.top, 6)
@@ -540,7 +540,7 @@ struct AIBrowserView: View {
                             .frame(width: 92, height: 92)
                             .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
                                 .fill(LinearGradient(
-                                    colors: [.blue, .cyan],
+                                    colors: [Color(hex: "#0B63CE"), Color(hex: "#0B6E8C")],
                                     startPoint: .topLeading, endPoint: .bottomTrailing)))
                         Text("暂无浏览器标签页").font(.title3.bold())
                         Text("在此打开网址，或让 AI 调用 browser_open。")

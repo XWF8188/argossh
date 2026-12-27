@@ -261,7 +261,9 @@ final class AIChatEngine: ObservableObject {
                     // 本地命令消息不进模型历史；其余全角色（含用户消息与附件文本）
                     // 发出前脱敏，已知凭据精确打码
                     let historyForModel = conversation.messages.dropLast()
-                        .filter { !$0.isLocalOnly }
+                        // 本地提示不进历史；正文为空的助手消息（只有思考/占位）
+                        // 也不发回模型，免得空 content 被接口拒或占上下文
+                        .filter { !$0.isLocalOnly && !($0.role == .assistant && !$0.hasVisibleContent) }
                         .map { message -> AIMessage in
                             var copy = message
                             copy.content = AISecretRedactor.redacted(message.content,
@@ -347,8 +349,24 @@ final class AIChatEngine: ObservableObject {
                     return
                 }
                 if !sawUsageThisRound { lastUsageMissing = true }
-                if assistantText.isEmpty, reasoningText.isEmpty, toolCalls.isEmpty {
-                    conversation.messages.remove(at: assistantIndex)
+                // 空正文不留占位气泡：工具轮次模型常只回工具调用（正文为空
+                // 或纯空白），旧逻辑只在正文/思考/工具全空时才删，占位就
+                // 残留成只有复制按钮的空卡并落盘。只有思考时保留思考卡，
+                // 正文清空、渲染层不画空正文卡。
+                let bodyEmpty = assistantText
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let reasoningEmpty = reasoningText
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if bodyEmpty, reasoningEmpty {
+                    if conversation.messages.indices.contains(assistantIndex) {
+                        conversation.messages.remove(at: assistantIndex)
+                    }
+                } else if conversation.messages.indices.contains(assistantIndex) {
+                    if bodyEmpty {
+                        conversation.messages[assistantIndex].content = ""
+                    }
+                    conversation.messages[assistantIndex].reasoning =
+                        reasoningEmpty ? nil : reasoningText
                 }
                 ai.upsertConversation(conversation)
 
@@ -648,7 +666,7 @@ struct AIChatView: View {
                             GlassCard {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Label(error, systemImage: "exclamationmark.triangle")
-                                        .font(.footnote).foregroundStyle(.red)
+                                        .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                     if engine.canRetry && !engine.isStreaming {
                                         Button {
                                             engine.retry()
@@ -752,7 +770,7 @@ struct AIChatView: View {
             if engine.planMode {
                 Label("计划模式：只出方案，不执行任何服务器命令", systemImage: "list.bullet.clipboard")
                     .font(.footnote.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(GlassTheme.onAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .background(GlassTheme.accent.opacity(0.85))
@@ -1035,34 +1053,31 @@ struct AIChatView: View {
                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                     }
                     AISelectableText(text: message.content, font: AIFont.body(),
-                                     color: .white)
+                                     color: UIColor(GlassTheme.onAccent))
                     .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .fill(GlassTheme.accent.opacity(0.85)))
                 }
             }
         case .assistant:
+            // 渲染层防御：正文为空（纯空白也算）不画正文卡、不出复制按钮；
+            // 只有思考时只留思考卡；全空占位什么都不画（流式等待有下方
+            // 「思考中…」指示，不靠空卡占位）。
             VStack(alignment: .leading, spacing: 8) {
-                if let reasoning = message.reasoning, !reasoning.isEmpty {
+                if message.hasVisibleReasoning, let reasoning = message.reasoning {
                     AIReasoningView(
                         text: reasoning,
                         isStreaming: engine.isStreaming
                             && engine.conversation.messages.last?.id == message.id)
                 }
-                if !message.content.isEmpty || message.reasoning == nil {
+                if message.hasVisibleContent {
                     // 聊天卡关双层大模糊阴影：滚动时逐卡合成是拖影来源之一
                     GlassCard(shadow: false) {
                         VStack(alignment: .leading, spacing: 8) {
-                            if message.content.isEmpty {
-                                Text("…").foregroundStyle(GlassTheme.readableSecondary)
-                            } else {
-                                AIMarkdownView(text: message.content).equatable()
-                            }
-                            if !message.content.isEmpty {
-                                HStack {
-                                    Spacer()
-                                    AICopyButton(text: message.content)
-                                }
+                            AIMarkdownView(text: message.content).equatable()
+                            HStack {
+                                Spacer()
+                                AICopyButton(text: message.content)
                             }
                         }
                     }
@@ -1100,7 +1115,7 @@ struct AIChatView: View {
             if voice.isRecording {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(GlassTheme.statusRed)
                         .symbolEffect(.variableColor.iterative, isActive: true)
                     Text("中文听写中…说完再点麦克风停止，文字可编辑，不会自动发送")
                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
@@ -1116,7 +1131,7 @@ struct AIChatView: View {
                 } label: {
                     Image(systemName: voice.isRecording ? "mic.fill" : "mic")
                         .font(.title3)
-                        .foregroundStyle(voice.isRecording ? .red : Color.primary)
+                        .foregroundStyle(voice.isRecording ? GlassTheme.statusRed : Color.primary)
                         .scaleEffect(voice.isRecording ? 1.15 : 1)
                         .animation(voice.isRecording
                                    ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
@@ -1174,7 +1189,7 @@ struct AIChatView: View {
                     engine.planMode.toggle()
                 } label: {
                     Label("计划", systemImage: "list.bullet.clipboard")
-                        .foregroundStyle(engine.planMode ? .white : Color.primary)
+                        .foregroundStyle(engine.planMode ? GlassTheme.onAccent : Color.primary)
                 }
                 .buttonStyle(.glass)
                 .background(engine.planMode
@@ -1474,7 +1489,7 @@ struct AIConfirmSheetView: View {
                                 : "在 \(pending.serverName) 上执行命令？",
                   systemImage: isDestructive ? "exclamationmark.triangle.fill" : "terminal")
                 .font(.headline)
-                .foregroundStyle(isDestructive ? .red : Color.primary)
+                .foregroundStyle(isDestructive ? GlassTheme.statusRed : Color.primary)
             Text("工具：\(pending.toolName) · 确认前看清完整命令，拒绝不会执行。")
                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
             if isDestructive {
@@ -1482,18 +1497,18 @@ struct AIConfirmSheetView: View {
                     ForEach(pending.destructiveWarnings, id: \.self) { warning in
                         Label(warning, systemImage: "exclamationmark.octagon.fill")
                             .font(.footnote.bold())
-                            .foregroundStyle(.red)
+                            .foregroundStyle(GlassTheme.statusRed)
                     }
                     Text("这类操作可能删数据、停服务或断网，且通常不可恢复。需要点两次执行才会真的运行。")
                         .font(.footnote)
-                        .foregroundStyle(.red.opacity(0.85))
+                        .foregroundStyle(GlassTheme.statusRed)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.red.opacity(0.12)))
+                    .fill(GlassTheme.statusRed.opacity(0.12)))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.red.opacity(0.55), lineWidth: 1))
+                    .stroke(GlassTheme.statusRed.opacity(0.55), lineWidth: 1))
             }
             ScrollView {
                 AISelectableText(text: pending.command, font: AIFont.monoCallout(),
@@ -1505,7 +1520,7 @@ struct AIConfirmSheetView: View {
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color(red: 0.07, green: 0.07, blue: 0.12)))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(isDestructive ? Color.red.opacity(0.7) : Color.clear, lineWidth: 1.5))
+                .stroke(isDestructive ? GlassTheme.statusRed.opacity(0.7) : Color.clear, lineWidth: 1.5))
             HStack(spacing: 8) {
                 AICopyButton(text: pending.command, label: "复制命令")
                 Spacer()
@@ -1523,8 +1538,9 @@ struct AIConfirmSheetView: View {
                     } label: {
                         Text("我看清了，继续").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(.orange)
+                    // 实色底保证白字对比：橙 5.02:1、红 6.47:1、深紫 8.10:1
+                    .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
+                                                         foreground: .white))
                 } else {
                     Button(role: isDestructive ? .destructive : nil) {
                         onResolve(true)
@@ -1532,8 +1548,9 @@ struct AIConfirmSheetView: View {
                         Text(isDestructive ? "再次确认，执行破坏性命令" : "执行")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(isDestructive ? .red : GlassTheme.accent)
+                    .buttonStyle(SolidCapsuleButtonStyle(
+                        fill: isDestructive ? GlassTheme.solidRed : GlassTheme.deployPurple,
+                        foreground: .white))
                 }
             }
             Spacer(minLength: 0)

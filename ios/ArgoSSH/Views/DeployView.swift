@@ -177,9 +177,11 @@ struct DeployView: View {
                     AIChatView(preselectedServer: server)
                 } label: {
                     Label("问 AI（已选这台为目标服务器）", systemImage: "sparkles")
+                        .foregroundStyle(GlassTheme.accent)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glass)
                 .tint(GlassTheme.accent)
             }
         }
@@ -547,7 +549,7 @@ struct DeployView: View {
                     if config.oap {
                         Text("警告：oap 会清空服务器的防火墙规则、开放全部端口。只在端口连不上时开一次，开完记得关掉这个开关。")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(GlassTheme.statusRed)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -584,9 +586,10 @@ struct DeployView: View {
                         confirmResetParams = true
                     } label: {
                         Label("重置", systemImage: "arrow.counterclockwise")
+                            .foregroundStyle(GlassTheme.statusOrange)
                     }
                     .buttonStyle(.glass)
-                    .tint(.orange)
+                    .tint(GlassTheme.statusOrange)
                 }
                 TextField("部署命令", text: $commandDraft, axis: .vertical)
                     .font(.system(.footnote, design: .monospaced))
@@ -600,7 +603,7 @@ struct DeployView: View {
                             .fill(Color(red: 0.07, green: 0.07, blue: 0.12))
                     )
                     .foregroundStyle(Color.white.opacity(0.92))
-                    .tint(.cyan)
+                    .tint(GlassTheme.codeCyan)
 
                 if commandDraft != effectiveCommand {
                     HStack(spacing: 10) {
@@ -609,10 +612,9 @@ struct DeployView: View {
                         } label: {
                             Label("解析并应用", systemImage: "wand.and.stars")
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
                         }
-                        .buttonStyle(.glassProminent)
-                        .tint(GlassTheme.accent)
+                        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
+                                                             foreground: .white))
 
                         Button {
                             commandDraft = effectiveCommand
@@ -629,7 +631,7 @@ struct DeployView: View {
                 if let parseMessage {
                     Label(parseMessage, systemImage: "checkmark.circle")
                         .font(.footnote)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(GlassTheme.statusGreen)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -638,7 +640,7 @@ struct DeployView: View {
                         ForEach(problems, id: \.self) { problem in
                             Label(problem, systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(GlassTheme.statusOrange)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -661,10 +663,9 @@ struct DeployView: View {
                         Label("一键部署", systemImage: "bolt.fill")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(GlassTheme.accent)
+                    .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
+                                                         foreground: GlassTheme.deployGreenText))
                     .disabled(!problems.isEmpty)
                 }
             }
@@ -696,10 +697,9 @@ struct DeployView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
                     }
-                    .buttonStyle(.glass)
-                    .tint(.orange)
+                    .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
+                                                         foreground: .white))
                     .disabled(!problems.isEmpty)
                 }
 
@@ -711,12 +711,12 @@ struct DeployView: View {
                         destructive: true
                     )
                 } label: {
-                    Label("卸载 argosbx（del）", systemImage: "trash")
+                    Label("卸载 argosbx（del）", systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
                 }
-                .buttonStyle(.glass)
-                .tint(.red)
+                .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidRed,
+                                                     foreground: .white))
             }
         }
     }

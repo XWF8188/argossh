@@ -887,6 +887,33 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertEqual(AIVoiceLogic.nextState(.recording, .failed), .idle)
     }
 
+    func testEmptyAssistantPlaceholderFiltering() {
+        // 工具轮次残留：正文为空/纯空白且无思考 = 占位，要清掉
+        XCTAssertTrue(AIMessage(role: .assistant, content: "").isEmptyAssistantPlaceholder)
+        XCTAssertTrue(AIMessage(role: .assistant, content: " \n ").isEmptyAssistantPlaceholder)
+        XCTAssertTrue(AIMessage(role: .assistant, content: "", reasoning: "  ")
+            .isEmptyAssistantPlaceholder)
+        // 只有思考保留思考卡；有正文、用户/工具消息都不算占位
+        XCTAssertFalse(AIMessage(role: .assistant, content: "", reasoning: "想了一下")
+            .isEmptyAssistantPlaceholder)
+        XCTAssertFalse(AIMessage(role: .assistant, content: "好了").isEmptyAssistantPlaceholder)
+        XCTAssertFalse(AIMessage(role: .user, content: "").isEmptyAssistantPlaceholder)
+        XCTAssertFalse(AIMessage(role: .tool, content: "").isEmptyAssistantPlaceholder)
+
+        var conversation = AIConversation(messages: [
+            AIMessage(role: .user, content: "查一下"),
+            AIMessage(role: .assistant, content: "\n"),
+            AIMessage(role: .assistant, content: "  ", reasoning: "思考过程"),
+            AIMessage(role: .tool, content: "输出", toolName: "inspect_server"),
+            AIMessage(role: .assistant, content: "结论", reasoning: " "),
+        ])
+        conversation.removeEmptyAssistantPlaceholders()
+        XCTAssertEqual(conversation.messages.count, 4)
+        XCTAssertEqual(conversation.messages[1].content, "")
+        XCTAssertEqual(conversation.messages[1].reasoning, "思考过程")
+        XCTAssertNil(conversation.messages[3].reasoning)
+    }
+
     func testVoiceMergedInput() {
         XCTAssertEqual(AIVoiceLogic.mergedInput(base: "", transcript: "查磁盘"), "查磁盘")
         XCTAssertEqual(AIVoiceLogic.mergedInput(base: "帮我", transcript: "查磁盘"),

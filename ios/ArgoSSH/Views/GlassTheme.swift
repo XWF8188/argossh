@@ -42,20 +42,45 @@ enum GlassTheme {
     static let cardPadding: CGFloat = 16
     /// 人体工程学色彩（WCAG 对比度审计后）：日间加深、夜间柔化降饱和，
     /// 卡面各强度下正文 ≥4.5:1；主文字不用纯黑/纯白防眩光。
-    static func adaptive(light: String, dark: String) -> Color {
-        Color(uiColor: UIColor { traits in
+    static func uiColor(light: String, dark: String, alpha: CGFloat = 1) -> UIColor {
+        UIColor { traits in
             UIColor(Color(hex: traits.userInterfaceStyle == .dark ? dark : light))
-        })
+                .withAlphaComponent(alpha)
+        }
+    }
+    static func adaptive(light: String, dark: String) -> Color {
+        Color(uiColor: uiColor(light: light, dark: dark))
     }
     static let accent = adaptive(light: "#5B3DF0", dark: "#9D8CFF")
+    static let accentUIColor = uiColor(light: "#5B3DF0", dark: "#9D8CFF")
+    /// 压在 accent 实色/0.85 底上的文字：日间白字、夜间深字，
+    /// 两边对底色都 ≥4.7:1（夜间白字压浅紫只有约 3.5:1，不达标）。
+    static let onAccent = adaptive(light: "#FFFFFF", dark: "#1C1E24")
     static let readablePrimary = adaptive(light: "#1C1E24", dark: "#E8EAEE")
     static let readableSecondary = adaptive(light: "#55565C", dark: "#C7CBD1")
     static let statusBlue = adaptive(light: "#0B63CE", dark: "#5EA8FF")
     static let statusCyan = adaptive(light: "#0B6E8C", dark: "#6FD3E7")
     static let statusPurple = adaptive(light: "#8E44AD", dark: "#C792EA")
+    static let statusPurpleUIColor = uiColor(light: "#8E44AD", dark: "#C792EA")
+    /// 行内代码底：statusPurple 文字压 0.14 同色底，日夜都 ≥4.5:1。
+    static let statusPurpleBackgroundUIColor = uiColor(light: "#8E44AD", dark: "#C792EA", alpha: 0.14)
     static let statusPink = adaptive(light: "#C2185B", dark: "#FF7A9C")
-    static let statusOrange = adaptive(light: "#9A5400", dark: "#FFB25E")
-    static let statusRed = adaptive(light: "#C62828", dark: "#FF7A70")
+    // 橙/红日间再加深一档：压同色 0.12–0.18 浅底（警告框/状态条）时仍 ≥4.5:1
+    static let statusOrange = adaptive(light: "#8A4B00", dark: "#FFB25E")
+    static let statusRed = adaptive(light: "#B71C1C", dark: "#FF7A70")
+    static let statusGreen = adaptive(light: "#146C2E", dark: "#66D98A")
+    /// 实色按钮底（日夜同色，保证文字对比不随玻璃材质漂移）：
+    /// 一键部署深紫底 + 浅绿字 6.21:1；橙底/红底/绿底 + 白字 5.02/6.47/5.95:1。
+    static let deployPurple = Color(hex: "#4A2ED0")
+    static let deployGreenText = Color(hex: "#A7F3B0")
+    static let solidOrange = Color(hex: "#B45309")
+    static let solidRed = Color(hex: "#B91C1C")
+    static let solidGreen = Color(hex: "#177245")
+    /// 实色按钮禁用态：灰底 + 次级文字，日夜都 ≥5.3:1，不靠整体透明度变灰。
+    static let solidButtonDisabledFill = adaptive(light: "#D8DCE2", dark: "#2A3542")
+    static let solidButtonDisabledText = adaptive(light: "#55565C", dark: "#C7CBD1")
+    /// 深色代码/命令框（日夜同为深底）上的光标色，固定浅青保证看得见。
+    static let codeCyan = Color(hex: "#6FD3E7")
     /// 浮层栏面（标签长条/展开栏）：近实色填充不用 backdrop 模糊，
     /// 展开/缩回动画与滚动合成时不逐帧重采样背景，避免卡顿。
     static let barSurface = adaptive(light: "#F7F9FB", dark: "#16222E")
@@ -139,5 +164,38 @@ struct GlassDivider: View {
         Rectangle()
             .fill(Color.primary.opacity(0.08))
             .frame(height: 1)
+    }
+}
+
+/// 实色胶囊按钮：自定义背景保证底色/字色真生效（玻璃 prominent 的
+/// tint 会被材质冲淡、夜间浅紫底白字不达标）。禁用态换灰底灰字，
+/// 不用整体 opacity 把文字一起冲淡。标签自己负责 frame(maxWidth:)。
+struct SolidCapsuleButtonStyle: ButtonStyle {
+    var fill: Color
+    var foreground: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        SolidCapsuleButtonBody(configuration: configuration,
+                               fill: fill, foreground: foreground)
+    }
+
+    private struct SolidCapsuleButtonBody: View {
+        let configuration: Configuration
+        let fill: Color
+        let foreground: Color
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isEnabled ? foreground : GlassTheme.solidButtonDisabledText)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isEnabled ? fill : GlassTheme.solidButtonDisabledFill)
+                )
+                .contentShape(Capsule(style: .continuous))
+                .opacity(configuration.isPressed ? 0.82 : 1)
+        }
     }
 }

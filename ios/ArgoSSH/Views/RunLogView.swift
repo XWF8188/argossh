@@ -35,12 +35,12 @@ struct RunLogView: View {
                         systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
                     )
                     .font(.footnote)
-                    .foregroundStyle(statusIsError ? .red : .green)
+                    .foregroundStyle(statusIsError ? GlassTheme.statusRed : GlassTheme.statusGreen)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .glassEffect(
-                        .regular.tint((statusIsError ? Color.red : Color.green).opacity(0.18)),
+                        .regular.tint((statusIsError ? GlassTheme.statusRed : GlassTheme.statusGreen).opacity(0.18)),
                         in: .rect(cornerRadius: 18)
                     )
                 }

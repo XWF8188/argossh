@@ -278,6 +278,21 @@ struct AIMessage: Identifiable, Codable, Equatable {
 }
 
 extension AIMessage {
+    /// 正文是否有可见内容（纯空白不算：工具轮次模型常只回空白+工具调用）。
+    var hasVisibleContent: Bool {
+        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    /// 思考过程是否有可见内容。
+    var hasVisibleReasoning: Bool {
+        !(reasoning?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+    /// 空助手占位：正文和思考都为空（工具轮次残留）。这种消息不渲染、
+    /// 不落盘；只有思考、正文为空的保留思考卡，不算占位。
+    var isEmptyAssistantPlaceholder: Bool {
+        role == .assistant && !hasVisibleContent && !hasVisibleReasoning
+            && attachments.isEmpty
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -344,6 +359,19 @@ struct AIConversation: Identifiable, Codable, Equatable {
 }
 
 extension AIConversation {
+    /// 清掉空助手占位（历史数据/工具轮次残留），并归一化：
+    /// 只有思考的消息正文清空、纯空白思考置空。落盘与加载都过一遍。
+    mutating func removeEmptyAssistantPlaceholders() {
+        messages = messages
+            .filter { !$0.isEmptyAssistantPlaceholder }
+            .map { message in
+                var m = message
+                if m.role == .assistant, !m.hasVisibleContent { m.content = "" }
+                if !m.hasVisibleReasoning { m.reasoning = nil }
+                return m
+            }
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()

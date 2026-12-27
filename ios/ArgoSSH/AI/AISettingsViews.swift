@@ -503,12 +503,12 @@ struct AIChatSettingsView: View {
                                 if ai.settings.socks5Host.trimmingCharacters(in: .whitespaces).isEmpty {
                                     Label("代理主机为空：请求会被阻止，不会改走直连。填主机或关掉 SOCKS5。",
                                           systemImage: "exclamationmark.triangle")
-                                        .font(.footnote).foregroundStyle(.red)
+                                        .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 } else if !(1...65535).contains(ai.settings.socks5Port) {
                                     Label("端口要在 1–65535 之间，否则请求会被阻止。",
                                           systemImage: "exclamationmark.triangle")
-                                        .font(.footnote).foregroundStyle(.red)
+                                        .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
@@ -654,7 +654,7 @@ struct AISkillEditView: View {
                     if let error = validationError {
                         GlassCard {
                             Label(error, systemImage: "exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(.red)
+                                .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                         }
                     }
                     GlassCard(title: "指令（Markdown）", footer: "启用后会拼进系统提示词；聊天里 /skill 名称 也可单独调用。") {

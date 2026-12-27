@@ -3,6 +3,7 @@ import SwiftUI
 struct ServerListView: View {
     @EnvironmentObject private var store: ServerStore
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @State private var editingServer: ServerProfile?
     @State private var isAdding = false
     @State private var refreshToken = 0
@@ -32,9 +33,10 @@ struct ServerListView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Picker("显示模式", selection: $appearance) {
+                        Picker(L10n.t("settings.displayMode", language), selection: $appearance) {
                             ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                                Label(mode.title, systemImage: mode.icon).tag(mode)
+                                Label(L10n.t("appearance.\(mode.rawValue)", language),
+                                      systemImage: mode.icon).tag(mode)
                             }
                         }
                     } label: {
@@ -47,7 +49,7 @@ struct ServerListView: View {
                     } label: {
                         Image(systemName: isReordering ? "checkmark" : "arrow.up.arrow.down")
                     }
-                    .accessibilityLabel(isReordering ? "完成排序" : "服务器排序")
+                    .accessibilityLabel(L10n.t(isReordering ? "servers.sortDone" : "servers.sort", language))
                     .disabled(store.servers.count < 2)
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -65,23 +67,23 @@ struct ServerListView: View {
                 ServerEditView(server: server, isNew: false)
             }
             .confirmationDialog(
-                "删除这台 VPS？",
+                L10n.t("servers.deleteTitle", language),
                 isPresented: Binding(
                     get: { pendingDelete != nil },
                     set: { if !$0 { pendingDelete = nil } }
                 ),
                 titleVisibility: .visible
             ) {
-                Button("删除", role: .destructive) {
+                Button(L10n.t("common.delete", language), role: .destructive) {
                     if let server = pendingDelete {
                         store.delete(server)
                         PresetStore.delete(serverID: server.id)
                     }
                     pendingDelete = nil
                 }
-                Button("取消", role: .cancel) { pendingDelete = nil }
+                Button(L10n.t("common.cancel", language), role: .cancel) { pendingDelete = nil }
             } message: {
-                Text("只删 App 里保存的这台服务器和它的 SSH 密码，不影响 VPS 本身和上面已部署的节点。")
+                Text(L10n.t("servers.deleteMsg", language))
             }
         }
     }
@@ -92,9 +94,9 @@ struct ServerListView: View {
                 Image(systemName: "server.rack")
                     .font(.largeTitle)
                     .foregroundStyle(GlassTheme.accent)
-                Text("还没有服务器")
+                Text(L10n.t("servers.empty", language))
                     .font(.headline)
-                Text("点右上角 + 添加你的 VPS，\n之后选协议一键部署就行。")
+                Text(L10n.t("servers.emptyHint", language))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(GlassTheme.readableSecondary)
             }
@@ -127,7 +129,7 @@ struct ServerListView: View {
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.footnote.bold())
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(GlassTheme.readableSecondary)
                     }
                     .contentShape(Rectangle())
                 }
@@ -142,7 +144,7 @@ struct ServerListView: View {
                     }
                     .buttonStyle(.glass)
                     .disabled(index == 0)
-                    .accessibilityLabel("上移")
+                    .accessibilityLabel(L10n.t("servers.moveUp", language))
                     Button {
                         withAnimation { store.move(server, by: 1) }
                     } label: {
@@ -150,7 +152,7 @@ struct ServerListView: View {
                     }
                     .buttonStyle(.glass)
                     .disabled(index == store.servers.count - 1)
-                    .accessibilityLabel("下移")
+                    .accessibilityLabel(L10n.t("servers.moveDown", language))
                 }
 
                 Button {
@@ -159,16 +161,16 @@ struct ServerListView: View {
                     Image(systemName: "pencil")
                 }
                 .buttonStyle(.glass)
-                .accessibilityLabel("编辑服务器")
+                .accessibilityLabel(L10n.t("servers.edit", language))
 
                 Button(role: .destructive) {
                     pendingDelete = server
                 } label: {
                     Image(systemName: "trash")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(GlassTheme.statusRed)
                 }
                 .buttonStyle(.glass)
-                .accessibilityLabel("删除服务器")
+                .accessibilityLabel(L10n.t("servers.delete", language))
             }
 
             GlassDivider()
@@ -181,12 +183,12 @@ struct ServerListView: View {
             Button {
                 editingServer = server
             } label: {
-                Label("编辑", systemImage: "pencil")
+                Label(L10n.t("common.edit", language), systemImage: "pencil")
             }
             Button(role: .destructive) {
                 pendingDelete = server
             } label: {
-                Label("删除", systemImage: "trash")
+                Label(L10n.t("common.delete", language), systemImage: "trash")
             }
         }
     }
@@ -195,6 +197,7 @@ struct ServerListView: View {
 struct ServerEditView: View {
     @EnvironmentObject private var store: ServerStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
 
     @State private var draft: ServerProfile
     @State private var portText: String
@@ -216,17 +219,17 @@ struct ServerEditView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: "服务器") {
+                    GlassCard(title: L10n.t("tab.servers", language)) {
                         VStack(spacing: 10) {
-                            TextField("名称（随便起，如 韩国机）", text: $draft.name)
+                            TextField(L10n.t("server.namePlaceholder", language), text: $draft.name)
                                 .glassField()
-                            TextField("主机 IP 或域名", text: $draft.host)
+                            TextField(L10n.t("server.hostPlaceholder", language), text: $draft.host)
                                 .keyboardType(.URL)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
                             HStack {
-                                Text("SSH 端口")
+                                Text(L10n.t("server.sshPort", language))
                                 Spacer()
                                 TextField("22", text: $portText)
                                     .keyboardType(.numberPad)
@@ -238,20 +241,20 @@ struct ServerEditView: View {
                     }
 
                     GlassCard(
-                        title: "登录",
-                        footer: "密码只存在手机 Keychain 里，不上传。v1 只支持密码登录，私钥登录后续版本再加。"
+                        title: L10n.t("server.login", language),
+                        footer: L10n.t("server.loginFooter", language)
                     ) {
                         VStack(spacing: 10) {
-                            TextField("用户名", text: $draft.username)
+                            TextField(L10n.t("server.username", language), text: $draft.username)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
                             HStack(spacing: 8) {
                                 Group {
                                     if showPassword {
-                                        TextField("SSH 密码", text: $password)
+                                        TextField(L10n.t("server.sshPassword", language), text: $password)
                                     } else {
-                                        SecureField("SSH 密码", text: $password)
+                                        SecureField(L10n.t("server.sshPassword", language), text: $password)
                                     }
                                 }
                                 .textInputAutocapitalization(.never)
@@ -263,7 +266,7 @@ struct ServerEditView: View {
                                         .foregroundStyle(GlassTheme.readableSecondary)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(showPassword ? "隐藏密码" : "显示密码")
+                                .accessibilityLabel(L10n.t(showPassword ? "server.hidePassword" : "server.showPassword", language))
                             }
                             .glassField()
                         }
@@ -273,18 +276,18 @@ struct ServerEditView: View {
                         Button(role: .destructive) {
                             showDeleteConfirm = true
                         } label: {
-                            Label("删除这台 VPS", systemImage: "trash")
+                            Label(L10n.t("servers.deleteThis", language), systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
                         .buttonStyle(.glass)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(GlassTheme.statusRed)
                     }
 
                     if let errorMessage {
                         GlassCard {
                             Label(errorMessage, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.red)
+                                .foregroundStyle(GlassTheme.statusRed)
                         }
                     }
                 }
@@ -292,24 +295,24 @@ struct ServerEditView: View {
                 .padding(.vertical, GlassTheme.cardSpacing)
             }
             .glassPage()
-            .navigationTitle(isNew ? "添加服务器" : "编辑服务器")
+            .navigationTitle(L10n.t(isNew ? "servers.add" : "servers.edit", language))
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog("删除这台 VPS？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
+            .confirmationDialog(L10n.t("servers.deleteTitle", language), isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button(L10n.t("common.delete", language), role: .destructive) {
                     store.delete(draft)
                     PresetStore.delete(serverID: draft.id)
                     dismiss()
                 }
-                Button("取消", role: .cancel) {}
+                Button(L10n.t("common.cancel", language), role: .cancel) {}
             } message: {
-                Text("只删 App 里保存的这台服务器和它的 SSH 密码，不影响 VPS 本身和上面已部署的节点。")
+                Text(L10n.t("servers.deleteMsg", language))
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("common.cancel", language)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    Button(L10n.t("common.save", language)) { save() }
                 }
             }
         }
@@ -320,7 +323,7 @@ struct ServerEditView: View {
         server.host = server.host.trimmingCharacters(in: .whitespaces)
         server.username = server.username.trimmingCharacters(in: .whitespaces)
         guard let port = Int(portText.trimmingCharacters(in: .whitespaces)) else {
-            errorMessage = "SSH 端口要填数字，一般是 22。"
+            errorMessage = L10n.t("server.portError", language)
             return
         }
         server.port = port
@@ -329,7 +332,7 @@ struct ServerEditView: View {
             return
         }
         if password.isEmpty {
-            errorMessage = "密码不能为空，这个版本靠密码登录。"
+            errorMessage = L10n.t("server.passwordError", language)
             return
         }
         if isNew {
