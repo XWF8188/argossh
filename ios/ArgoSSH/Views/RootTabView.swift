@@ -7,7 +7,7 @@ extension Notification.Name {
 }
 
 
-/// 服务器/设置页标签栏滚动判定（纯逻辑，可单测）：
+/// 服务器/部署/设置页标签栏滚动判定（纯逻辑，可单测）：
 /// 上划（offset 增大）累计超过阈值缩成长条；下滑累计超过较小阈值、
 /// 或划到顶/底恢复完整栏。anchor 记录本方向极值，净位移判定防抖；
 /// 非手势滚动（程序/布局变化）只同步 anchor，不翻转。
@@ -49,7 +49,7 @@ enum TabBarScrollLogic {
 }
 
 /// 滚动传感器：引用类型，逐帧采样只改自身字段不触发视图重绘；
-/// 仅状态翻转时回调根视图（一次动画）。服务器/设置两页共用一个，
+/// 仅状态翻转时回调根视图（一次动画）。服务器/部署/设置页共用一个，
 /// 切标签时根视图 reset 同步展开状态。
 final class TabBarScrollSensor {
     private(set) var expanded = true
@@ -87,7 +87,7 @@ private struct TabBarScrollSample: Equatable {
 }
 
 extension View {
-    /// 给根页 ScrollView 挂标签栏滚动感知（服务器/设置页用）
+    /// 给 ScrollView 挂标签栏滚动感知（服务器/部署/设置页用）
     func tabBarScrollSensor(_ sensor: TabBarScrollSensor) -> some View {
         onScrollGeometryChange(for: TabBarScrollSample.self) { geo in
             TabBarScrollSample(
@@ -128,7 +128,7 @@ struct RootTabView: View {
     @State private var selectedTab = 0
     /// 自定义标签栏（系统栏全隐藏，tabBarMinimizeBehavior 只能缩圆图标，
     /// 达不到长条效果）：AI 页进页即缩长条、点按展开、3.5 秒自动再缩；
-    /// 服务器/设置页默认完整栏，上划缩长条，下滑或划到顶/底恢复，
+    /// 服务器/部署/设置页默认完整栏，上划缩长条，下滑或划到顶/底恢复，
     /// 点长条展开（无自动计时）。点当前标签立即缩回（三页一致）。
     @State private var tabExpanded = true
     @State private var aiTabCollapseTask: Task<Void, Never>?
@@ -212,7 +212,7 @@ struct RootTabView: View {
         .onAppear {
             syncTheme()
             scrollSensor.onFlip = { expanded in
-                // 传感器只在服务器/设置页翻转；AI 页不响应
+                // 传感器只在服务器/部署/设置页翻转；AI 页不响应
                 if selectedTab != 1 { tabExpanded = expanded }
             }
         }
@@ -296,7 +296,7 @@ struct RootTabView: View {
         tabExpanded = true
         scrollSensor.reset(expanded: true)
         aiTabCollapseTask?.cancel()
-        // 只有 AI 页展开后自动再缩；服务器/设置页等下一次上划
+        // 只有 AI 页展开后自动再缩；服务器/部署/设置页等下一次上划
         if selectedTab == 1 {
             aiTabCollapseTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
@@ -356,7 +356,7 @@ struct AppSettingsView: View {
                     StatusThresholdSettingsSection()
                     AppExtrasSettingsSections()
                     BackupSettingsSection()
-                    WidgetSettingsSection()
+                    AppLogSettingsSection()
                     GlassCard(title: L10n.t("settings.ai", language),
                               collapseKey: "ai") {
                         settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }

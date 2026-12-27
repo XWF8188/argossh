@@ -1,2 +1,0 @@
-"服务器状态" = "Estado del servidor";
-"在 ArgoSSH 设置 → 桌面组件填写服务器，探测 SSH 端口在线状态与延迟，约 15 分钟刷新。" = "Introduce un servidor en Ajustes de ArgoSSH → Widget de pantalla de inicio; comprueba el estado y la latencia del puerto SSH, con actualización cada 15 minutos aprox.";

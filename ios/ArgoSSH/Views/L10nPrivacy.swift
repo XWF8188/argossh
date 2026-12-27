@@ -48,14 +48,14 @@ extension L10n {
         ],
         "privacy.s3t": ["3. 只存在你设备上的数据", "3. 只存在你裝置上的資料", "3. Data stored only on your device", "3. デバイスにのみ保存されるデータ", "3. 기기에만 저장되는 데이터", "3. Nur auf deinem Gerät gespeicherte Daten", "3. Données stockées uniquement sur votre appareil", "3. Datos almacenados solo en tu dispositivo"],
         "privacy.s3a": [
-            "服务器配置与部署预设、聊天记录与附件、技能与记忆库、应用设置，存放在 App 本地存储中。",
-            "伺服器設定與部署預設、聊天記錄與附件、技能與記憶庫、應用程式設定，存放在 App 本機儲存中。",
-            "Server configurations and deploy presets, chat history and attachments, skills and memory library, and app settings are stored in the app’s local storage.",
-            "サーバー設定とデプロイプリセット、チャット履歴と添付ファイル、スキルとメモリライブラリ、アプリ設定はアプリのローカルストレージに保存されます。",
-            "서버 설정과 배포 프리셋, 채팅 기록과 첨부 파일, 스킬과 메모리 라이브러리, 앱 설정은 앱 로컬 저장소에 보관됩니다.",
-            "Serverkonfigurationen und Bereitstellungs-Presets, Chatverläufe und Anhänge, Fähigkeiten und Gedächtnisbibliothek sowie App-Einstellungen liegen im lokalen Speicher der App.",
-            "Les configurations de serveurs et préréglages de déploiement, l’historique de chat et les pièces jointes, les compétences et la bibliothèque de mémoire, ainsi que les réglages de l’app sont stockés localement dans l’app.",
-            "Las configuraciones de servidores y ajustes de despliegue, el historial de chat y adjuntos, las habilidades y la biblioteca de memoria, y los ajustes de la app se guardan en el almacenamiento local de la app."
+            "服务器配置与部署预设、聊天记录与附件、技能与记忆库、应用设置与脱敏 App 日志，存放在 App 本地存储中。",
+            "伺服器設定與部署預設、聊天記錄與附件、技能與記憶庫、應用程式設定與脫敏 App 日誌，存放在 App 本機儲存中。",
+            "Server configurations and deploy presets, chat history and attachments, skills and memory library, app settings and redacted app logs are stored in the app’s local storage.",
+            "サーバー設定とデプロイプリセット、チャット履歴と添付ファイル、スキルとメモリライブラリ、アプリ設定とマスク済みアプリログはアプリのローカルストレージに保存されます。",
+            "서버 설정과 배포 프리셋, 채팅 기록과 첨부 파일, 스킬과 메모리 라이브러리, 앱 설정과 가려진 앱 로그는 앱 로컬 저장소에 보관됩니다.",
+            "Serverkonfigurationen und Bereitstellungs-Presets, Chatverläufe und Anhänge, Fähigkeiten und Gedächtnisbibliothek App-Einstellungen sowie maskierte App-Protokolle liegen im lokalen Speicher der App.",
+            "Les configurations de serveurs et préréglages de déploiement, l’historique de chat et les pièces jointes, les compétences et la bibliothèque de mémoire, les réglages de l’app ainsi que les journaux masqués de l’app sont stockés localement dans l’app.",
+            "Las configuraciones de servidores y ajustes de despliegue, el historial de chat y adjuntos, las habilidades y la biblioteca de memoria, los ajustes de la app y los registros ocultos de la app se guardan en el almacenamiento local de la app."
         ],
         "privacy.s3b": [
             "SSH 密码、私钥及口令、AI 服务商 API Key、SOCKS5 密码、MCP 令牌，存放在 iOS Keychain 中，仅 ArgoSSH 可读，不同步到云端。",
@@ -66,16 +66,6 @@ extension L10n {
             "SSH-Passwörter, Privatschlüssel und Passphrasen, API-Keys der AI-Anbieter, SOCKS5-Passwörter und MCP-Tokens liegen in der iOS Keychain, nur von ArgoSSH lesbar und nie in die Cloud synchronisiert.",
             "Les mots de passe SSH, clés privées et phrases secrètes, clés API des fournisseurs IA, mots de passe SOCKS5 et jetons MCP sont stockés dans le Keychain iOS, lisibles uniquement par ArgoSSH et jamais synchronisés dans le cloud.",
             "Las contraseñas SSH, claves privadas y frases de paso, claves API de proveedores de IA, contraseñas SOCKS5 y tokens MCP se guardan en el Keychain de iOS, legibles solo por ArgoSSH y nunca sincronizados a la nube."
-        ],
-        "privacy.s3c": [
-            "设置 → 桌面组件中你填写的服务器名称、地址与端口保存在本机，小组件只做 TCP 在线探测，不登录服务器。",
-            "設定 → 桌面小工具中你填寫的伺服器名稱、地址與連接埠保存在本機，小工具只做 TCP 線上探測，不登入伺服器。",
-            "The server name, address and port you enter in Settings → Home Screen Widget are kept on this device; the widget only probes TCP reachability and never logs in to the server.",
-            "設定 → ホーム画面ウィジェットに入力したサーバー名、アドレス、ポートはこのデバイスに保持され、ウィジェットは TCP 到達性のみ確認してサーバーにログインしません。",
-            "설정 → 홈 화면 위젯에 입력한 서버 이름, 주소, 포트는 이 기기에 보관되며 위젯은 TCP 연결 가능 여부만 확인하고 서버에 로그인하지 않습니다.",
-            "Servername, Adresse und Port aus Einstellungen → Home-Screen-Widget bleiben auf diesem Gerät; das Widget prüft nur die TCP-Erreichbarkeit und meldet sich nie am Server an.",
-            "Le nom, l’adresse et le port du serveur saisis dans Réglages → Widget d’écran d’accueil restent sur cet appareil ; le widget vérifie seulement l’accessibilité TCP et ne se connecte jamais au serveur.",
-            "El nombre, la dirección y el puerto del servidor que introduces en Ajustes → Widget de pantalla de inicio permanecen en este dispositivo; el widget solo comprueba la accesibilidad TCP y nunca inicia sesión en el servidor."
         ],
         "privacy.s3d": [
             "这些数据你可以随时在 App 内逐项删除；删除 App 会清除本地数据，凭据建议删除 App 前先在 App 内逐个清除。",

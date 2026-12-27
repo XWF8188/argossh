@@ -145,7 +145,7 @@ struct PrivacyPolicyView: View {
                 }
                 section("privacy.s1t", ["privacy.s1a"])
                 section("privacy.s2t", ["privacy.s2a"])
-                section("privacy.s3t", ["privacy.s3a", "privacy.s3b", "privacy.s3c", "privacy.s3d"])
+                section("privacy.s3t", ["privacy.s3a", "privacy.s3b", "privacy.s3d"])
                 section("privacy.s4t", ["privacy.s4a", "privacy.s4b", "privacy.s4c"])
                 section("privacy.s5t", ["privacy.s5a", "privacy.s5b"])
                 section("privacy.s6t", ["privacy.s6a", "privacy.s6b", "privacy.s6c", "privacy.s6d"])

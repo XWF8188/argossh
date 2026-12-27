@@ -33,12 +33,38 @@ final class BackupTests: XCTestCase {
                     "ai.mcpServers.v1", "ai.usageStats.v1",
                     "deployPreset.v2.x", "hostkey.example.com:22",
                     "statusThresholds.cpu.yellow", "APP.glassIntensity",
-                    "appearance", "appLanguage",
-                    "widget.serverName", "widget.host", "widget.port"] {
+                    "appearance", "appLanguage"] {
             XCTAssertTrue(BackupService.isBackupKey(key), key)
+        }
+        // v1.1.4 小组件已移除，旧配置键不再进备份
+        for key in ["widget.serverName", "widget.host", "widget.port"] {
+            XCTAssertFalse(BackupService.isBackupKey(key), key)
         }
         XCTAssertFalse(BackupService.isBackupKey("faceIDLockEnabled"))
         XCTAssertFalse(BackupService.isBackupKey("com.apple.something"))
+    }
+
+    /// 旧版备份带小组件键：导入不报错，键被丢弃，其余照常。
+    func testOldBackupWidgetKeysDropped() throws {
+        func b64(_ value: String) throws -> String {
+            try PropertyListSerialization.data(
+                fromPropertyList: value, format: .binary, options: 0
+            ).base64EncodedString()
+        }
+        let payload = BackupService.Payload(defaults: [
+            "appearance": try b64("dark"),
+            "widget.serverName": try b64("old"),
+            "widget.host": try b64("example.com"),
+            "widget.port": try b64("22"),
+            "settingsSectionExpanded.widget": try b64("true"),
+        ], credentials: [:])
+        let envelope = BackupService.Envelope(
+            format: BackupService.format, version: 1, createdAt: "x",
+            appVersion: "1.1.3", encrypted: false, includesCredentials: false,
+            salt: nil, sealedBox: nil, payload: payload)
+        let preview = try BackupService.parse(
+            JSONEncoder().encode(envelope), password: nil)
+        XCTAssertEqual(Set(preview.payload.defaults.keys), ["appearance"])
     }
 
     func testPlainBackupHasNoCredentials() throws {

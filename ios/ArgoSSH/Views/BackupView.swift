@@ -60,9 +60,8 @@ enum BackupService {
         "ai.providers.v1", "ai.activeProviderID", "ai.settings.v1",
         "ai.conversations.v1", "ai.skills.v1", "ai.sentMessages.v1",
         "ai.memories.v1", "ai.mcpServers.v1", "ai.openChatIDs.v1",
-        "ai.usageStats.v1",
+        "ai.usageStats.v1", "appLog.entries.v1",
         "appearance", "appLanguage", "appTextSize", "terminal.snippets.v1",
-        "widget.serverName", "widget.host", "widget.port",
         "Feather.userInterfaceStyle",
     ]
     static let keyPrefixes = [
@@ -71,9 +70,17 @@ enum BackupService {
     ]
     /// 本机安全设置不迁移：换机后由用户在新机重新开启。
     static let excludedKeys: Set<String> = ["faceIDLockEnabled"]
+    /// v1.1.4 已移除桌面小组件：旧备份里的这些键导入时静默丢弃，
+    /// 不让整份旧备份因已删功能被判损坏。
+    static let legacyIgnoredKeys: Set<String> = [
+        "widget.serverName", "widget.host", "widget.port",
+        "settingsSectionExpanded.widget",
+    ]
 
     static func isBackupKey(_ key: String) -> Bool {
-        if excludedKeys.contains(key) { return false }
+        if excludedKeys.contains(key) || legacyIgnoredKeys.contains(key) {
+            return false
+        }
         if exactKeys.contains(key) { return true }
         return keyPrefixes.contains { key.hasPrefix($0) }
     }
@@ -84,7 +91,7 @@ enum BackupService {
         "backup.m.providers", "backup.m.chats", "backup.m.skills",
         "backup.m.memory", "backup.m.mcp", "backup.m.usageStats",
         "backup.m.settings",
-        "backup.m.snippets",
+        "backup.m.snippets", "backup.m.applog",
     ]
     static func manifestLines(_ language: AppLanguage) -> [String] {
         manifestKeys.map { L10n.t($0, language) }
@@ -180,7 +187,7 @@ enum BackupService {
         guard envelope.version <= currentVersion else {
             throw BackupError.unsupportedVersion(envelope.version)
         }
-        let payload: Payload
+        var payload: Payload
         if envelope.encrypted {
             guard let password, !password.isEmpty,
                   let saltB64 = envelope.salt, let salt = Data(base64Encoded: saltB64),
@@ -196,7 +203,10 @@ enum BackupService {
             guard let plain = envelope.payload else { throw BackupError.corrupted }
             payload = plain
         }
-        // 逐项校验可还原，任一坏项整体拒绝
+        // 已移除功能的旧键先丢弃，其余逐项校验可还原，任一坏项整体拒绝
+        payload.defaults = payload.defaults.filter {
+            !legacyIgnoredKeys.contains($0.key)
+        }
         for (key, b64) in payload.defaults {
             guard isBackupKey(key), let raw = Data(base64Encoded: b64),
                   (try? PropertyListSerialization.propertyList(
@@ -215,7 +225,8 @@ enum BackupService {
             for key in defaults.dictionaryRepresentation().keys where isBackupKey(key) {
                 defaults.removeObject(forKey: key)
             }
-            for (key, b64) in preview.payload.defaults {
+            for (key, b64) in preview.payload.defaults
+            where !legacyIgnoredKeys.contains(key) {
                 guard let raw = Data(base64Encoded: b64),
                       let value = try? PropertyListSerialization.propertyList(
                           from: raw, options: [], format: nil)
@@ -391,8 +402,10 @@ struct BackupSettingsSection: View {
             contentType: .json,
             defaultFilename: BackupFile.defaultName) { result in
             if case .failure(let error) = result {
+                AppLog.failure(.backup, operation: "backup.export", error: error)
                 message = String(format: L10n.t("backup.exportFailed", language), error.localizedDescription)
             } else {
+                AppLog.success(.backup, operation: "backup.export")
                 message = L10n.t("backup.exportDone", language)
             }
             exportFile = nil
@@ -433,6 +446,7 @@ struct BackupSettingsSection: View {
             exportPassword = ""
             exportPasswordConfirm = ""
         } catch {
+            AppLog.failure(.backup, operation: "backup.export", error: error)
             message = String(format: L10n.t("backup.exportFailed", language), error.localizedDescription)
         }
     }
@@ -453,6 +467,7 @@ struct BackupSettingsSection: View {
             preview = nil
         } catch {
             try? FileManager.default.removeItem(at: temp)
+            AppLog.failure(.backup, operation: "backup.import", error: error)
             message = String(format: L10n.t("backup.readFailed", language), error.localizedDescription)
         }
     }
@@ -529,8 +544,11 @@ struct BackupSettingsSection: View {
         do {
             preview = try BackupService.parse(
                 pendingData, password: importPassword.isEmpty ? nil : importPassword)
+            AppLog.success(.backup, operation: "backup.importValidate")
             message = nil
         } catch {
+            AppLog.failure(.backup, operation: "backup.importValidate",
+                           error: error, level: .warning)
             // 密码不对等错误留在导入页内提示，可改密码重试，不关页不丢文件
             preview = nil
             message = error.localizedDescription
@@ -543,11 +561,13 @@ struct BackupSettingsSection: View {
         defer { busy = false; self.preview = nil }
         do {
             try BackupService.apply(preview)
+            AppLog.success(.backup, operation: "backup.import")
             message = L10n.t("backup.importDone", language)
             pendingData = nil
             importPassword = ""
             activeSheet = nil
         } catch {
+            AppLog.failure(.backup, operation: "backup.import", error: error)
             message = String(format: L10n.t("backup.importFailed", language), error.localizedDescription)
         }
     }

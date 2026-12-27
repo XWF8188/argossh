@@ -1,10 +1,15 @@
 import SwiftUI
 import UIKit
-import WidgetKit
 
 @main
 struct ArgoSSHApp: App {
     init() {
+        AppLog.success(.app, operation: "app.launch")
+        // v1.1.4 移除桌面小组件：清掉旧版残留配置与折叠状态，不再备份/恢复。
+        for key in ["widget.serverName", "widget.host", "widget.port",
+                    "settingsSectionExpanded.widget"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         // 未选中标签用次要色（日间 #55565C / 夜间 #C7CBD1），与选中强调紫拉开层级；
         // 只改图标文字色，不动标签栏玻璃背景与选中气泡（气泡由 RootTabView 的 tint 驱动）。
         UITabBar.appearance().unselectedItemTintColor = UIColor { traits in
@@ -40,7 +45,7 @@ struct ArgoSSHApp: App {
                     AppPrivacyCover()
                 }
             }
-            .onAppear { lockManager.startUnlock(); WidgetCenter.shared.reloadAllTimelines() }
+            .onAppear { lockManager.startUnlock() }
             .preferredColorScheme(appearance.colorScheme)
             // 文字大小真缩放全 App（固定档位覆盖系统动态字体，见 AppTextSize 说明）
             .dynamicTypeSize(textSize.dynamicTypeSize)
@@ -58,6 +63,9 @@ struct ArgoSSHApp: App {
                     BackupImportInbox.shared.store(data)
                     NotificationCenter.default.post(
                         name: .argosshOpenBackupFile, object: nil)
+                } else {
+                    AppLog.record(.app, .warning, operation: "app.exception",
+                                  success: false, errorCode: "openURLReadFailed")
                 }
             }
         }

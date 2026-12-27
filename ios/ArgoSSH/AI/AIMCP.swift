@@ -800,6 +800,21 @@ final class AIMCPClient {
 
     /// tools/list 全量（跟 cursor 分页，上限 20 页防服务器死循环给 cursor）。
     func listTools() async throws -> [AIMCPTool] {
+        let logStart = Date()
+        do {
+            let tools = try await listToolsImpl()
+            AppLog.success(.ai, operation: "ai.mcpList",
+                           serverName: server.name, since: logStart)
+            return tools
+        } catch {
+            AppLog.failure(.ai, operation: "ai.mcpList",
+                           serverName: server.name, error: error,
+                           since: logStart)
+            throw error
+        }
+    }
+
+    private func listToolsImpl() async throws -> [AIMCPTool] {
         try await initialize()
         var all: [AIMCPTool] = []
         var cursor: String?
@@ -817,6 +832,22 @@ final class AIMCPClient {
 
     /// tools/call，返回文本结果（isError 带 [失败] 前缀）。脱敏由调用方统一做。
     func callTool(name: String, argumentsJSON: String) async throws -> String {
+        let logStart = Date()
+        do {
+            let result = try await callToolImpl(name: name,
+                                                argumentsJSON: argumentsJSON)
+            AppLog.success(.ai, operation: "ai.mcpCall",
+                           serverName: server.name, since: logStart)
+            return result
+        } catch {
+            AppLog.failure(.ai, operation: "ai.mcpCall",
+                           serverName: server.name, error: error,
+                           since: logStart)
+            throw error
+        }
+    }
+
+    private func callToolImpl(name: String, argumentsJSON: String) async throws -> String {
         try await initialize()
         let arguments = try AIMCPJSONRPC.parseArguments(argumentsJSON)
         let result = try await perform(

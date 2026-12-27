@@ -182,10 +182,16 @@ enum SSHService {
     }
 
     /// 连接服务器并流式执行命令（凭据自动从 Keychain 读）。
-    static func run(server: ServerProfile, command: String) -> AsyncStream<SSHRunEvent> {
+    static func run(server: ServerProfile, command: String,
+                    logOperation: String = "ssh.execute",
+                    logOnSuccess: Bool = true) -> AsyncStream<SSHRunEvent> {
         do {
-            return run(server: server, credentials: try credentials(for: server), command: command)
+            return run(server: server, credentials: try credentials(for: server),
+                       command: command, logOperation: logOperation,
+                       logOnSuccess: logOnSuccess)
         } catch {
+            AppLog.failure(.ssh, operation: logOperation,
+                           serverName: server.name, error: error)
             let message = (error as? LocalizedError)?.errorDescription ?? L10n.c("svc.credentialsReadFailed")
             return AsyncStream { continuation in
                 continuation.yield(.failed(message))
@@ -197,9 +203,12 @@ enum SSHService {
     /// 连接服务器并流式执行命令。取消订阅（界面点断开）会断开 SSH。
     /// 命令统一用 bash -c 包一层，保证 <(curl ...) 进程替换在任何登录 shell 下都能跑。
     /// 登录按凭据优先顺序尝试，第一种被拒绝自动回退第二种。
-    static func run(server: ServerProfile, credentials: SSHCredentials, command: String) -> AsyncStream<SSHRunEvent> {
+    static func run(server: ServerProfile, credentials: SSHCredentials, command: String,
+                    logOperation: String = "ssh.execute",
+                    logOnSuccess: Bool = true) -> AsyncStream<SSHRunEvent> {
         AsyncStream { continuation in
             let task = Task {
+                let logStart = Date()
                 // 先解析私钥：解析失败且存了密码时降级为只用密码并明说；
                 // 没存密码则直接报私钥解析错误，不连服务器。
                 var parsedKey: SSHPrivateKeyParser.Parsed?
@@ -217,6 +226,10 @@ enum SSHService {
                 }
                 let hasPassword = !(credentials.password ?? "").isEmpty
                 if parsedKey == nil, keyProblem != nil, !hasPassword {
+                    AppLog.record(.ssh, .error, operation: logOperation,
+                                  serverName: server.name, success: false,
+                                  errorCode: "privateKeyParseFailed",
+                                  durationMs: AppLogStore.durationMs(since: logStart))
                     continuation.yield(.failed(keyProblem ?? L10n.c("svc.keyParseFailed")))
                     continuation.finish()
                     return
@@ -288,10 +301,21 @@ enum SSHService {
                             }
                         }
                     }
+                    if logOnSuccess {
+                        AppLog.success(.ssh, operation: logOperation,
+                                       serverName: server.name, since: logStart)
+                    }
                     continuation.yield(.finished)
                 } catch is CancellationError {
+                    AppLog.record(.ssh, .warning, operation: logOperation,
+                                  serverName: server.name, success: false,
+                                  errorCode: "cancelled",
+                                  durationMs: AppLogStore.durationMs(since: logStart))
                     continuation.yield(.failed(L10n.c("svc.disconnectedScriptMayRun")))
                 } catch {
+                    AppLog.failure(.ssh, operation: logOperation,
+                                   serverName: server.name, error: error,
+                                   since: logStart)
                     continuation.yield(.failed(friendlyMessage(
                         for: error, delegate: delegate, server: server,
                         authDelegate: authDelegate, keyProblem: keyProblem)))
@@ -358,6 +382,8 @@ enum SSHService {
     ) -> TerminalConnection {
         let connection = TerminalConnection()
         let task = Task {
+            let logStart = Date()
+            var logConnected = false
             var client: SSHClient?
             var delegate: TOFUHostKeyDelegate?
             var authDelegate: SSHFallbackAuthDelegate?
@@ -378,6 +404,10 @@ enum SSHService {
                 }
                 let hasPassword = !(credentials.password ?? "").isEmpty
                 if parsedKey == nil, keyProblem != nil, !hasPassword {
+                    AppLog.record(.ssh, .error, operation: "ssh.terminal",
+                                  serverName: server.name, success: false,
+                                  errorCode: "privateKeyParseFailed",
+                                  durationMs: AppLogStore.durationMs(since: logStart))
                     onEnd(keyProblem ?? L10n.c("svc.keyParseFailed"))
                     return
                 }
@@ -419,6 +449,9 @@ enum SSHService {
                     terminalModes: .init([.ECHO: 1])
                 )
                 try await connected.withPTY(request) { inbound, outbound in
+                    logConnected = true
+                    AppLog.success(.ssh, operation: "ssh.terminal",
+                                   serverName: server.name, since: logStart)
                     connection.attach(writer: outbound)
                     onNotice(L10n.c("svc.connected"))
                     for try await output in inbound {
@@ -431,8 +464,18 @@ enum SSHService {
                 }
                 onEnd(nil)
             } catch is CancellationError {
+                // 已连接后用户主动断开是正常操作，不记失败；连接中取消记警告
+                if !logConnected {
+                    AppLog.record(.ssh, .warning, operation: "ssh.terminal",
+                                  serverName: server.name, success: false,
+                                  errorCode: "cancelled",
+                                  durationMs: AppLogStore.durationMs(since: logStart))
+                }
                 onEnd(L10n.c("svc.disconnected"))
             } catch {
+                AppLog.failure(.ssh, operation: "ssh.terminal",
+                               serverName: server.name, error: error,
+                               since: logStart)
                 if let delegate {
                     onEnd(friendlyMessage(
                         for: error, delegate: delegate, server: server,
@@ -454,7 +497,8 @@ enum SSHService {
     /// 登录走与部署/AI 工具相同的双凭据回退认证。
     static func fetchStatus(server: ServerProfile) async throws -> ServerStatus {
         var output = ""
-        for await event in run(server: server, command: ServerStatus.probeCommand) {
+        for await event in run(server: server, command: ServerStatus.probeCommand,
+                               logOperation: "ssh.status", logOnSuccess: false) {
             switch event {
             case .log(let text):
                 output += text

@@ -19,13 +19,16 @@ struct PendingMaintenance: Identifiable {
 
 struct DeployView: View {
     let server: ServerProfile
+    /// 与服务器列表共用标签栏滚动传感器：部署页上划缩长条、下滑/到底恢复
+    var scrollSensor: TabBarScrollSensor
 
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
 
     @State private var config: DeployConfig
 
-    init(server: ServerProfile) {
+    init(server: ServerProfile, scrollSensor: TabBarScrollSensor) {
         self.server = server
+        self.scrollSensor = scrollSensor
         _config = State(initialValue: PresetStore.load(server: server))
     }
     @State private var runRequest: RunRequest?
@@ -82,6 +85,7 @@ struct DeployView: View {
             .padding(.horizontal, GlassTheme.pagePadding)
             .padding(.vertical, GlassTheme.cardSpacing)
         }
+        .tabBarScrollSensor(scrollSensor)
         .glassPage()
         .navigationTitle(server.displayName)
         .navigationBarTitleDisplayMode(.inline)
@@ -91,10 +95,12 @@ struct DeployView: View {
             PresetStore.save(newValue, server: server)
         }
         .onDisappear {
+            scrollSensor.reset(expanded: scrollSensor.expanded)
             guard loadedServerID == server.id else { return }
             PresetStore.save(config, server: server)
         }
         .onAppear {
+            scrollSensor.reset(expanded: scrollSensor.expanded)
             // 每次进入都按本台服务器重新载入预设，绝不沿用上一台的页面状态
             config = PresetStore.load(server: server)
             loadedServerID = server.id

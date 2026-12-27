@@ -85,6 +85,19 @@ struct AIClient {
     // MARK: - 模型列表同步 / 测试连接
 
     func fetchModels() async throws -> [String] {
+        let logStart = Date()
+        do {
+            let models = try await fetchModelsImpl()
+            AppLog.success(.ai, operation: "ai.models", since: logStart)
+            return models
+        } catch {
+            AppLog.failure(.ai, operation: "ai.models", error: error,
+                           since: logStart)
+            throw error
+        }
+    }
+
+    private func fetchModelsImpl() async throws -> [String] {
         try validateProxy()
         if provider.kind.isOAuth {
             throw AIClientError(message: L10n.c("client.oauthUnavailable"))
@@ -158,6 +171,7 @@ struct AIClient {
         -> AsyncThrowingStream<AIStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
+                let logStart = Date()
                 do {
                     if provider.kind.isOAuth {
                         throw AIClientError(message: L10n.c("client.oauthUnavailable"))
@@ -177,9 +191,17 @@ struct AIClient {
                                                toolsEnabled: toolsEnabled, browserEnabled: browserEnabled, memoryEnabled: memoryEnabled, skillCreatorEnabled: skillCreatorEnabled, mcpTools: mcpTools,
                                                into: continuation)
                     }
+                    AppLog.success(.ai, operation: "ai.chat", since: logStart)
                     continuation.yield(.finished)
                     continuation.finish()
+                } catch is CancellationError {
+                    AppLog.record(.ai, .warning, operation: "ai.chat",
+                                  success: false, errorCode: "cancelled",
+                                  durationMs: AppLogStore.durationMs(since: logStart))
+                    continuation.finish(throwing: CancellationError())
                 } catch {
+                    AppLog.failure(.ai, operation: "ai.chat", error: error,
+                                   since: logStart)
                     continuation.finish(throwing: error)
                 }
             }

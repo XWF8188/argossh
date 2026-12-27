@@ -9,8 +9,6 @@ final class AppExtrasTests: XCTestCase {
                     "cache.clear", "cache.clearSelected", "cache.selectHint",
                     "cache.selectedTotal", "lock.title", "servers.empty",
                     "appearance.system", "appearance.light", "appearance.dark",
-                    "settings.widget", "widget.name", "widget.host",
-                    "widget.port", "widget.invalidPort", "widget.desc",
                     "textSize.small", "textSize.standard",
                     "textSize.large", "textSize.xlarge"]
         for language in AppLanguage.allCases {
@@ -106,7 +104,7 @@ final class AppExtrasTests: XCTestCase {
     /// 隐私正文/部署/聊天/设置/服务层抽样 key 8 语都查得到且非 key 本身。
     func testGlobalLocalizationTables() {
         let tables = [L10n.tableDeploy, L10n.tableChat, L10n.tableAISettings,
-                      L10n.tableServices, L10n.tablePrivacy]
+                      L10n.tableServices, L10n.tablePrivacy, L10n.tableLog]
         var total = 0
         for table in tables {
             for (key, row) in table {

@@ -111,7 +111,7 @@ struct ServerListView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 NavigationLink {
-                    DeployView(server: server).id(server.id)  // 每台独立页面状态，防止串台
+                    DeployView(server: server, scrollSensor: scrollSensor).id(server.id)  // 每台独立页面状态，防止串台
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "server.rack")
