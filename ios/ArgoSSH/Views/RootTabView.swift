@@ -196,6 +196,7 @@ struct AppSettingsView: View {
                             ), in: 0...1)
                         }
                     }
+                    StatusThresholdSettingsSection()
                     AppExtrasSettingsSections()
                     GlassCard(title: L10n.t("settings.ai", language)) {
                         settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }

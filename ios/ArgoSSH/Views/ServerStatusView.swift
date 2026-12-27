@@ -9,6 +9,14 @@ struct ServerStatusSection: View {
     var detailed: Bool = false
 
     @Environment(\.scenePhase) private var scenePhase
+    // 状态阈值（设置页「状态阈值」一节，UserDefaults 持久化，改完即时生效）
+    @AppStorage(StatusThresholds.enabledKey) private var thresholdsEnabled = true
+    @AppStorage(StatusMetric.cpu.yellowKey) private var cpuYellow = StatusMetric.cpu.defaultYellow
+    @AppStorage(StatusMetric.cpu.redKey) private var cpuRed = StatusMetric.cpu.defaultRed
+    @AppStorage(StatusMetric.memory.yellowKey) private var memoryYellow = StatusMetric.memory.defaultYellow
+    @AppStorage(StatusMetric.memory.redKey) private var memoryRed = StatusMetric.memory.defaultRed
+    @AppStorage(StatusMetric.disk.yellowKey) private var diskYellow = StatusMetric.disk.defaultYellow
+    @AppStorage(StatusMetric.disk.redKey) private var diskRed = StatusMetric.disk.defaultRed
     @State private var status: ServerStatus?
     @State private var errorMessage: String?
     @State private var loading = false
@@ -18,9 +26,15 @@ struct ServerStatusSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if let status {
                 HStack(spacing: 14) {
-                    StatusRing(label: "CPU", percent: status.cpuPercent, colors: [GlassTheme.statusBlue, GlassTheme.statusCyan])
-                    StatusRing(label: "内存", percent: status.memPercent, colors: [GlassTheme.statusPurple, GlassTheme.statusPink])
-                    StatusRing(label: "硬盘", percent: status.diskPercent, colors: [GlassTheme.statusPink, GlassTheme.statusOrange])
+                    StatusRing(label: "CPU", percent: status.cpuPercent,
+                               fixedColor: GlassTheme.statusBlue,
+                               level: level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
+                    StatusRing(label: "内存", percent: status.memPercent,
+                               fixedColor: GlassTheme.statusPurple,
+                               level: level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
+                    StatusRing(label: "硬盘", percent: status.diskPercent,
+                               fixedColor: GlassTheme.statusPink,
+                               level: level(percent: status.diskPercent, yellow: diskYellow, red: diskRed))
                     Spacer()
                     VStack(alignment: .leading, spacing: 3) {
                         Text("↑ \(ServerStatus.formatBytes(status.netTxBytesPerSec))/s")
@@ -80,6 +94,12 @@ struct ServerStatusSection: View {
         }
     }
 
+    /// 总开关关时返回 nil，圆环恢复固定色、不做阈值变色。
+    private func level(percent: Double, yellow: Int, red: Int) -> StatusLevel? {
+        guard thresholdsEnabled else { return nil }
+        return StatusThresholds.level(percent: percent, yellow: yellow, red: red)
+    }
+
     private var refreshButton: some View {
         Button {
             localToken += 1
@@ -123,17 +143,28 @@ struct ServerStatusSection: View {
     }
 }
 
-/// 百分比圆环：液态玻璃光晕同色系渐变（蓝青/紫粉/粉橙），
-/// 占用 ≥90% 时切红橙渐变提醒，其余时候不搞红绿灯那套。
+extension StatusLevel {
+    /// 阈值等级色（日夜自适应，对比度见 GlassTheme.statusYellow 注释）。
+    var color: Color {
+        switch self {
+        case .normal: return GlassTheme.statusGreen
+        case .warning: return GlassTheme.statusYellow
+        case .critical: return GlassTheme.statusRed
+        }
+    }
+}
+
+/// 百分比圆环：线条与百分比数字永远同色。阈值开启时是等级色（绿/黄/红），
+/// 等级变化时颜色渐变过渡；阈值关闭（level 为 nil）恢复固定色
+/// （CPU 蓝 / 内存紫 / 硬盘粉红）。纯色线条而非渐变，颜色动画才能真插值。
 struct StatusRing: View {
     let label: String
     let percent: Double
-    let colors: [Color]
+    let fixedColor: Color
+    var level: StatusLevel? = nil
 
-    private var gradient: AngularGradient {
-        let stops = percent >= 90 ? [GlassTheme.statusRed, GlassTheme.statusOrange] : colors
-        return AngularGradient(colors: stops + [stops[0]], center: .center)
-    }
+    /// 线条与数字共用的颜色：阈值色优先，否则固定色。
+    private var mainColor: Color { level?.color ?? fixedColor }
 
     var body: some View {
         VStack(spacing: 3) {
@@ -142,17 +173,138 @@ struct StatusRing: View {
                     .stroke(Color.primary.opacity(0.12), lineWidth: 6)
                 Circle()
                     .trim(from: 0, to: min(max(percent / 100, 0), 1))
-                    .stroke(gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .stroke(mainColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: (percent >= 90 ? GlassTheme.statusRed : colors[0]).opacity(0.35), radius: 2)
+                    .shadow(color: mainColor.opacity(0.35), radius: 2)
                 Text("\(Int(percent.rounded()))%")
                     .font(.caption.bold())
+                    .foregroundStyle(mainColor)
             }
             .frame(width: 52, height: 52)
             .animation(.easeInOut(duration: 0.4), value: percent)
+            .animation(.easeInOut(duration: 0.45), value: level)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(GlassTheme.readableSecondary)
         }
+    }
+}
+
+/// 设置页「状态阈值」一节：总开关 + CPU/内存/硬盘各一条黄线一条红线（滑杆 0–100）。
+/// 拖动时黄线永远低于红线（拖过头另一条自动让开，见 StatusThresholds）。
+/// 与圆环读同一批 UserDefaults 键，改完服务器卡与部署页即时变色。
+struct StatusThresholdSettingsSection: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @AppStorage(StatusThresholds.enabledKey) private var enabled = true
+    @AppStorage(StatusMetric.cpu.yellowKey) private var cpuYellow = StatusMetric.cpu.defaultYellow
+    @AppStorage(StatusMetric.cpu.redKey) private var cpuRed = StatusMetric.cpu.defaultRed
+    @AppStorage(StatusMetric.memory.yellowKey) private var memoryYellow = StatusMetric.memory.defaultYellow
+    @AppStorage(StatusMetric.memory.redKey) private var memoryRed = StatusMetric.memory.defaultRed
+    @AppStorage(StatusMetric.disk.yellowKey) private var diskYellow = StatusMetric.disk.defaultYellow
+    @AppStorage(StatusMetric.disk.redKey) private var diskRed = StatusMetric.disk.defaultRed
+
+    var body: some View {
+        GlassCard(title: L10n.t("settings.statusThresholds", language)) {
+            Toggle(isOn: $enabled) {
+                Label(L10n.t("thresholds.enable", language), systemImage: "gauge.with.dots.needle.67percent")
+            }
+            .tint(GlassTheme.accent)
+            Text(L10n.t("thresholds.enableDesc", language))
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+            Text(L10n.t("thresholds.desc", language))
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+            HStack(spacing: 14) {
+                legendDot(color: GlassTheme.statusGreen, key: "thresholds.normal")
+                legendDot(color: GlassTheme.statusYellow, key: "thresholds.high")
+                legendDot(color: GlassTheme.statusRed, key: "thresholds.critical")
+                Spacer()
+            }
+
+            GlassDivider()
+            metricBlock(title: "CPU", descKey: "thresholds.cpuDesc",
+                        yellow: $cpuYellow, red: $cpuRed)
+            GlassDivider()
+            metricBlock(title: L10n.t("thresholds.memory", language), descKey: "thresholds.memoryDesc",
+                        yellow: $memoryYellow, red: $memoryRed)
+            GlassDivider()
+            metricBlock(title: L10n.t("thresholds.disk", language), descKey: "thresholds.diskDesc",
+                        yellow: $diskYellow, red: $diskRed)
+
+            Text(L10n.t("thresholds.pushNote", language))
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+        }
+    }
+
+    private func legendDot(color: Color, key: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 10, height: 10)
+            Text(L10n.t(key, language))
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+        }
+    }
+
+    /// 一个指标：标题 + 灰色说明 + 黄线滑杆 + 红线滑杆。
+    /// 总开关关时整块禁用变淡（值保留，重新开启还是原来调好的线）。
+    private func metricBlock(title: String, descKey: String,
+                             yellow: Binding<Int>, red: Binding<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.bold())
+            Text(L10n.t(descKey, language))
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+            sliderRow(labelKey: "thresholds.yellow", tint: GlassTheme.statusYellow,
+                      value: yellow.wrappedValue,
+                      binding: yellowBinding(yellow: yellow, red: red))
+            sliderRow(labelKey: "thresholds.red", tint: GlassTheme.statusRed,
+                      value: red.wrappedValue,
+                      binding: redBinding(yellow: yellow, red: red))
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.55)
+    }
+
+    private func sliderRow(labelKey: String, tint: Color, value: Int,
+                           binding: Binding<Double>) -> some View {
+        HStack(spacing: 10) {
+            Text(L10n.t(labelKey, language))
+                .font(.subheadline)
+                .frame(width: 80, alignment: .leading)
+            Slider(value: binding, in: 0...100, step: 1)
+                .tint(tint)
+                .accessibilityLabel(L10n.t(labelKey, language))
+                .accessibilityValue("\(value)%")
+            Text("\(value)%")
+                .font(.subheadline)
+                .monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
+        }
+    }
+
+    /// 拖黄线：写回时把红线一并修正（拖过红线时红线自动让开）。
+    private func yellowBinding(yellow: Binding<Int>, red: Binding<Int>) -> Binding<Double> {
+        Binding(
+            get: { Double(yellow.wrappedValue) },
+            set: { newValue in
+                let pair = StatusThresholds.settingYellow(Int(newValue.rounded()), red: red.wrappedValue)
+                yellow.wrappedValue = pair.yellow
+                red.wrappedValue = pair.red
+            }
+        )
+    }
+
+    /// 拖红线：写回时把黄线一并修正（拖过黄线时黄线自动让开）。
+    private func redBinding(yellow: Binding<Int>, red: Binding<Int>) -> Binding<Double> {
+        Binding(
+            get: { Double(red.wrappedValue) },
+            set: { newValue in
+                let pair = StatusThresholds.settingRed(Int(newValue.rounded()), yellow: yellow.wrappedValue)
+                yellow.wrappedValue = pair.yellow
+                red.wrappedValue = pair.red
+            }
+        )
     }
 }

@@ -69,6 +69,9 @@ enum GlassTheme {
     static let statusOrange = adaptive(light: "#8A4B00", dark: "#FFB25E")
     static let statusRed = adaptive(light: "#B71C1C", dark: "#FF7A70")
     static let statusGreen = adaptive(light: "#146C2E", dark: "#66D98A")
+    /// 状态阈值黄线色：日间压深成琥珀黄保证数字可读（对卡面 #F7F9FB 为 5.62:1），
+    /// 夜间亮黄对卡面 #0F1C2B 为 11.93:1；绿/红同口径日间 6.19/6.23、夜间 9.71/6.77。
+    static let statusYellow = adaptive(light: "#8A5A00", dark: "#FFD166")
     /// 实色按钮底（日夜同色，保证文字对比不随玻璃材质漂移）：
     /// 一键部署深紫底 + 浅绿字 6.21:1；橙底/红底/绿底 + 白字 5.02/6.47/5.95:1。
     static let deployPurple = Color(hex: "#4A2ED0")

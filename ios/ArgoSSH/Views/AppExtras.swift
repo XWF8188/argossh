@@ -63,6 +63,76 @@ enum L10n {
         "settings.skills": ["技能", "技能", "Skills", "スキル", "스킬", "Fähigkeiten", "Compétences", "Habilidades"],
         "settings.memory": ["记忆库", "記憶庫", "Memory", "メモリ", "메모리", "Gedächtnis", "Mémoire", "Memoria"],
 
+        "settings.statusThresholds": ["状态阈值", "狀態閾值", "Status thresholds", "状態のしきい値", "상태 임계값", "Status-Schwellen", "Seuils d’état", "Umbrales de estado"],
+        "thresholds.enable": ["按占用变色", "依用量變色", "Color by usage", "使用率で色分け", "사용량에 따라 색상 변경", "Farbe nach Auslastung", "Colorer selon l’usage", "Colorear según el uso"],
+        "thresholds.enableDesc": [
+            "开启后，服务器卡和部署页的 CPU、内存、硬盘圆环会按占用变色；关闭后恢复原来的固定颜色。",
+            "開啟後，伺服器卡和部署頁的 CPU、記憶體、硬碟圓環會依用量變色；關閉後恢復原本的固定顏色。",
+            "When on, the CPU, memory and disk rings on server cards and the Deploy page change color with usage. When off, they keep their fixed colors.",
+            "オンにすると、サーバーカードとデプロイ画面の CPU・メモリ・ディスクのリングが使用率で色分けされます。オフでは固定色に戻ります。",
+            "켜면 서버 카드와 배포 화면의 CPU·메모리·디스크 링이 사용량에 따라 색이 바뀝니다. 끄면 고정 색상으로 돌아갑니다.",
+            "Wenn aktiv, ändern die CPU-, Speicher- und Festplattenringe auf Serverkarten und der Bereitstellungsseite ihre Farbe je nach Auslastung. Wenn aus, behalten sie ihre festen Farben.",
+            "Activé, les anneaux CPU, mémoire et disque des cartes serveur et de la page Déploiement changent de couleur selon l’usage. Désactivé, ils gardent leurs couleurs fixes.",
+            "Al activarlo, los anillos de CPU, memoria y disco en las tarjetas de servidor y la página de despliegue cambian de color según el uso. Al desactivarlo, mantienen sus colores fijos."
+        ],
+        "thresholds.desc": [
+            "低于黄线是绿色，黄线到红线之间是黄色，达到红线是红色；圆环线条和百分比数字一起变。",
+            "低於黃線是綠色，黃線到紅線之間是黃色，達到紅線是紅色；圓環線條和百分比數字一起變。",
+            "Below the yellow line is green, between yellow and red is yellow, and at or above red is red. The ring and the percentage number change together.",
+            "黄ライン未満は緑、黄から赤の間は黄、赤以上は赤です。リングとパーセント表示が一緒に変わります。",
+            "노란 선 미만은 녹색, 노란 선과 빨간 선 사이는 노란색, 빨간 선 이상은 빨간색입니다. 링과 퍼센트 숫자가 함께 바뀝니다.",
+            "Unter der gelben Linie grün, zwischen Gelb und Rot gelb, ab Rot rot. Ring und Prozentzahl ändern sich gemeinsam.",
+            "Sous le seuil jaune : vert ; entre jaune et rouge : jaune ; au seuil rouge ou au-delà : rouge. L’anneau et le pourcentage changent ensemble.",
+            "Por debajo de la línea amarilla es verde, entre amarilla y roja es amarillo y al llegar a la roja es rojo. El anillo y el porcentaje cambian a la vez."
+        ],
+        "thresholds.yellow": ["黄线", "黃線", "Yellow line", "黄ライン", "노란 선", "Gelbe Linie", "Seuil jaune", "Línea amarilla"],
+        "thresholds.red": ["红线", "紅線", "Red line", "赤ライン", "빨간 선", "Rote Linie", "Seuil rouge", "Línea roja"],
+        "thresholds.memory": ["内存", "記憶體", "Memory", "メモリ", "메모리", "Speicher", "Mémoire", "Memoria"],
+        "thresholds.disk": ["硬盘", "硬碟", "Disk", "ディスク", "디스크", "Festplatte", "Disque", "Disco"],
+        "thresholds.cpuDesc": [
+            "CPU 占用到黄线变黄提醒，到红线变红警告。",
+            "CPU 用量到黃線變黃提醒，到紅線變紅警告。",
+            "CPU turns yellow at the yellow line and red at the red line.",
+            "CPU が黄ラインで黄、赤ラインで赤になります。",
+            "CPU 사용량이 노란 선에 닿으면 노란색, 빨간 선에 닿으면 빨간색으로 바뀝니다.",
+            "CPU wird an der gelben Linie gelb und an der roten Linie rot.",
+            "Le CPU passe au jaune au seuil jaune et au rouge au seuil rouge.",
+            "La CPU se pone amarilla en la línea amarilla y roja en la roja."
+        ],
+        "thresholds.memoryDesc": [
+            "内存占用到黄线变黄提醒，到红线变红警告。",
+            "記憶體用量到黃線變黃提醒，到紅線變紅警告。",
+            "Memory turns yellow at the yellow line and red at the red line.",
+            "メモリが黄ラインで黄、赤ラインで赤になります。",
+            "메모리 사용량이 노란 선에 닿으면 노란색, 빨간 선에 닿으면 빨간색으로 바뀝니다.",
+            "Speicher wird an der gelben Linie gelb und an der roten Linie rot.",
+            "La mémoire passe au jaune au seuil jaune et au rouge au seuil rouge.",
+            "La memoria se pone amarilla en la línea amarilla y roja en la roja."
+        ],
+        "thresholds.diskDesc": [
+            "硬盘占用到黄线变黄提醒，到红线变红警告，快满了早点知道。",
+            "硬碟用量到黃線變黃提醒，到紅線變紅警告，快滿了早點知道。",
+            "Disk turns yellow at the yellow line and red at the red line, so a nearly full disk is spotted early.",
+            "ディスクが黄ラインで黄、赤ラインで赤になり、空き不足に早く気づけます。",
+            "디스크 사용량이 노란 선에 닿으면 노란색, 빨간 선에 닿으면 빨간색으로 바뀌어 가득 차기 전에 알 수 있습니다.",
+            "Festplatte wird an der gelben Linie gelb und an der roten Linie rot, damit eine fast volle Platte früh auffällt.",
+            "Le disque passe au jaune au seuil jaune et au rouge au seuil rouge, pour repérer tôt un disque presque plein.",
+            "El disco se pone amarillo en la línea amarilla y rojo en la roja, para detectar pronto un disco casi lleno."
+        ],
+        "thresholds.pushNote": [
+            "黄线必须比红线低，拖过头时另一条线会自动让开。",
+            "黃線必須比紅線低，拖過頭時另一條線會自動讓開。",
+            "The yellow line must stay below the red line; drag past it and the other line moves out of the way.",
+            "黄ラインは赤ラインより低く保たれます。行き過ぎるともう一方が自動でずれます。",
+            "노란 선은 빨간 선보다 낮아야 하며, 지나치게 끌면 다른 선이 자동으로 비켜납니다.",
+            "Die gelbe Linie muss unter der roten bleiben; ziehst du zu weit, weicht die andere Linie automatisch aus.",
+            "Le seuil jaune doit rester sous le rouge ; si vous allez trop loin, l’autre seuil se décale automatiquement.",
+            "La línea amarilla debe quedar por debajo de la roja; si arrastras de más, la otra línea se aparta sola."
+        ],
+        "thresholds.normal": ["正常", "正常", "Normal", "正常", "정상", "Normal", "Normal", "Normal"],
+        "thresholds.high": ["偏高", "偏高", "High", "高め", "높음", "Hoch", "Élevé", "Alto"],
+        "thresholds.critical": ["警告", "警告", "Critical", "警告", "경고", "Kritisch", "Critique", "Crítico"],
+
         "settings.general": ["通用", "一般", "General", "一般", "일반", "Allgemein", "Général", "General"],
         "settings.language": ["语言", "語言", "Language", "言語", "언어", "Sprache", "Langue", "Idioma"],
         "settings.languageCoverage": [
