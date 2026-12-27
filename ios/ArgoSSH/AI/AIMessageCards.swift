@@ -10,24 +10,36 @@ struct AIReasoningView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "brain")
-                        .font(.caption)
-                    Text(isStreaming ? "思考中…" : "思考过程")
-                        .font(.caption.bold())
-                    Text("· \(AIToolCardLogic.lineCount(text)) 行")
-                        .font(.caption)
-                    Spacer()
+            // 折叠按钮与复制按钮平级（不嵌套 Button）：折叠时也能整篇复制思考全文；
+            // 流式生成中复制的是已生成部分，标签明说不冒充整篇
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "brain")
+                            .font(.caption)
+                        Text(isStreaming ? "思考中…" : "思考过程")
+                            .font(.caption.bold())
+                        Text("· \(AIToolCardLogic.lineCount(text)) 行")
+                            .font(.caption)
+                        Spacer()
+                    }
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                AICopyButton(text: text, label: isStreaming ? "复制已生成" : "整篇复制")
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.caption.bold())
+                        .foregroundStyle(GlassTheme.readableSecondary)
                 }
-                .foregroundStyle(GlassTheme.readableSecondary)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "折叠思考过程" : "展开思考过程")
             }
-            .buttonStyle(.plain)
             if expanded {
                 AISelectableText(text: text, font: AIFont.footnoteItalic(),
                                  color: UIColor(GlassTheme.readableSecondary))
@@ -172,9 +184,8 @@ struct AIToolOutputCard: View {
                     }
                     .buttonStyle(.plain)
                     Spacer()
-                    if expanded {
-                        AICopyButton(text: output)
-                    }
+                    // 折叠时也可见：整篇复制工具输出全文（不是折叠预览那两行）
+                    AICopyButton(text: output, label: "整篇复制")
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                     } label: {

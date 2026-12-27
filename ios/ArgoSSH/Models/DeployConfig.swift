@@ -173,4 +173,32 @@ enum PresetStore {
         delete(serverID: server.id)
         UserDefaults.standard.removeObject(forKey: hostKey(for: server))
     }
+
+    /// 全部部署预设里已知的真实凭据（uuid / subid / agk），供出站脱敏精确打码：
+    /// 扫所有 deployPreset* 键（ID 份、主机兜底份、旧全局份），不只当前服务器那份——
+    /// AI 参数/工具输出里可能混进任何一台的节点凭据。去重、去空白、排序保确定性。
+    /// 只在本机内存里传给脱敏器，绝不进模型上下文/日志。
+    static func allKnownSecrets(defaults: UserDefaults = .standard) -> [String] {
+        var secrets: Set<String> = []
+        for (key, value) in defaults.dictionaryRepresentation()
+        where key.hasPrefix("deployPreset") {
+            guard let data = value as? Data else { continue }
+            if let config = try? JSONDecoder().decode(DeployConfig.self, from: data) {
+                for secret in [config.uuid, config.subid, config.agk] {
+                    let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { secrets.insert(trimmed) }
+                }
+            } else if let object = try? JSONSerialization.jsonObject(with: data)
+                        as? [String: Any] {
+                // 预设格式将来变了也尽量把这三个字段捞出来打码
+                for field in ["uuid", "subid", "agk"] {
+                    if let secret = object[field] as? String {
+                        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { secrets.insert(trimmed) }
+                    }
+                }
+            }
+        }
+        return secrets.sorted()
+    }
 }

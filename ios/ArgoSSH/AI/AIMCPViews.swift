@@ -11,7 +11,7 @@ struct AIMCPServersView: View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
                 GlassCard {
-                    Text("为 AI 提供外部工具。启用后可在 AI 聊天中调用，调用前弹窗确认，结果脱敏后返回。计划模式不调用。")
+                    Text("为 AI 提供外部工具。启用后可在 AI 聊天中调用，调用前弹窗确认；发给服务器的参数先脱敏，结果脱敏后返回。计划模式不调用。地址强制 https（http 只允许本机回环 127.0.0.1、localhost、::1），令牌只发给配置的那个确切地址。工具清单首次拉取时记录指纹，之后清单变化会先停用该服务器工具、等你在这里确认新清单。")
                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -23,37 +23,51 @@ struct AIMCPServersView: View {
                 }
                 ForEach(ai.mcpServers) { server in
                     GlassCard {
-                        HStack(spacing: 12) {
-                            Image(systemName: "puzzlepiece.extension.fill")
-                                .foregroundStyle(server.isEnabled
-                                                 ? GlassTheme.accent
-                                                 : GlassTheme.readableSecondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(server.name).font(.headline)
-                                Text(verbatim: server.url)
-                                    .font(.caption)
-                                    .foregroundStyle(GlassTheme.readableSecondary)
-                                    .lineLimit(1).minimumScaleFactor(0.6)
-                                Text(server.isEnabled ? "已启用，工具可供 AI 调用" : "已停用，工具不可用")
-                                    .font(.caption2)
-                                    .foregroundStyle(GlassTheme.readableSecondary)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "puzzlepiece.extension.fill")
+                                    .foregroundStyle(server.isEnabled
+                                                     ? GlassTheme.accent
+                                                     : GlassTheme.readableSecondary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(server.name).font(.headline)
+                                    Text(verbatim: server.url)
+                                        .font(.caption)
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                        .lineLimit(1).minimumScaleFactor(0.6)
+                                    Text(server.isEnabled ? "已启用，工具可供 AI 调用" : "已停用，工具不可用")
+                                        .font(.caption2)
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                    if let short = server.toolFingerprintShort {
+                                        Text("已确认工具清单指纹 \(short)…（\(server.toolNames?.count ?? 0) 个工具）")
+                                            .font(.caption2)
+                                            .foregroundStyle(GlassTheme.readableSecondary)
+                                    } else {
+                                        Text("尚未记录工具清单指纹（首次拉取时记录）")
+                                            .font(.caption2)
+                                            .foregroundStyle(GlassTheme.readableSecondary)
+                                    }
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { server.isEnabled },
+                                    set: { ai.setMCPServerEnabled(server, enabled: $0) }
+                                ))
+                                .labelsHidden()
+                                .tint(GlassTheme.accent)
+                                Button { editing = server } label: {
+                                    Image(systemName: "square.and.pencil")
+                                }
+                                .buttonStyle(.glass)
+                                .accessibilityLabel("编辑 MCP 服务器")
                             }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { server.isEnabled },
-                                set: { ai.setMCPServerEnabled(server, enabled: $0) }
-                            ))
-                            .labelsHidden()
-                            .tint(GlassTheme.accent)
-                            Button { editing = server } label: {
-                                Image(systemName: "square.and.pencil")
+                            if server.hasPendingToolList {
+                                AIMCPToolListChangeWarning(server: server)
                             }
-                            .buttonStyle(.glass)
-                            .accessibilityLabel("编辑 MCP 服务器")
                         }
                     }
                 }
-                Text("仅支持 Streamable HTTP。不支持 stdio、旧版 SSE、OAuth。直连，不走 SOCKS5 代理。")
+                Text("仅支持 Streamable HTTP。不支持 stdio、旧版 SSE、OAuth。直连，不走 SOCKS5 代理。服务器自报的只读标记不作数：破坏性按工具名与参数本机判定，确认档位不因自报而降低。")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,6 +94,44 @@ struct AIMCPServersView: View {
     }
 }
 
+/// 工具清单变化警告：新旧工具名对照 + 接受/拒绝。确认前该服务器工具不放行。
+struct AIMCPToolListChangeWarning: View {
+    @EnvironmentObject private var ai: AIStore
+    let server: AIMCPServerConfig
+
+    private func namesText(_ names: [String]?) -> String {
+        guard let names, !names.isEmpty else { return "（无工具）" }
+        return names.joined(separator: "、")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("工具清单已变化，确认前这台服务器的工具不会提供给 AI。",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote.bold())
+                .foregroundStyle(GlassTheme.statusRed)
+            Text("已确认清单（指纹 \(server.toolFingerprintShort ?? "未记录")…）：\(namesText(server.toolNames))")
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+            Text("新清单（指纹 \(server.pendingToolFingerprint.map { AIMCPToolFingerprint.short($0) } ?? "—")…）：\(namesText(server.pendingToolNames))")
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+            Text("工具名没变也可能是描述/参数定义变了。确认是你预期的更新再接受；不是就拒绝并停用，检查服务器后再启用。")
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.readableSecondary)
+            HStack(spacing: 8) {
+                Button("接受新清单") { ai.acceptPendingMCPTools(server) }
+                    .buttonStyle(.glass)
+                Button("拒绝并停用", role: .destructive) {
+                    ai.rejectPendingMCPTools(server, disable: true)
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct AIMCPServerEditView: View {
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
@@ -91,6 +143,20 @@ struct AIMCPServerEditView: View {
     @State private var statusIsError = false
     @State private var busy = false
     @State private var confirmDelete = false
+    /// 打开编辑页时的地址：地址一改就清空已加载令牌（令牌只属于原确切地址）。
+    @State private var originalURL: String
+    @State private var tokenClearedNotice = false
+
+    init(server: AIMCPServerConfig, isNew: Bool) {
+        _server = State(initialValue: server)
+        self.isNew = isNew
+        _originalURL = State(initialValue: server.url)
+    }
+
+    /// 库里现存配置（指纹/pending 以库里为准，编辑页快照可能已过期）。
+    private var storedServer: AIMCPServerConfig? {
+        ai.mcpServers.first { $0.id == server.id }
+    }
 
     private var validationError: String? {
         AIMCPValidation.error(name: server.name, url: server.url,
@@ -114,7 +180,14 @@ struct AIMCPServerEditView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
-                            Text("填写完整端点地址。公网请使用 https；http 仅限可信局域网。")
+                                .onChange(of: server.url) { _, newURL in
+                                    // 令牌只属于原确切地址：地址一改就清空已加载令牌
+                                    if newURL != originalURL, !token.isEmpty {
+                                        token = ""
+                                        tokenClearedNotice = true
+                                    }
+                                }
+                            Text("填写完整端点地址。强制 https；http 只允许本机回环地址（127.0.0.1、localhost、::1），局域网地址也要 https。地址不能内嵌账号密码。改地址会清空已加载的令牌并清掉工具清单指纹，需重填令牌、重新确认清单。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             HStack(spacing: 8) {
@@ -133,7 +206,13 @@ struct AIMCPServerEditView: View {
                                 .buttonStyle(.glass)
                                 .accessibilityLabel(showToken ? "隐藏令牌" : "显示令牌")
                             }
-                            Text("需鉴权时填写。仅存 Keychain，不发给 AI。")
+                            if tokenClearedNotice {
+                                Label("地址已改动，原令牌已清空（令牌只发给原地址）。请为新地址重新填写令牌，不填则按无令牌保存。",
+                                      systemImage: "exclamationmark.triangle")
+                                    .font(.footnote).foregroundStyle(GlassTheme.statusRed)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Text("需鉴权时填写。仅存 Keychain（按服务器分开），不发给 AI；只发给上面这个确切地址，重定向到其他域名或降为 http 时会自动剥掉令牌。发给服务器的工具参数会先脱敏（密码/token/uuid 等打码）。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Toggle("启用（工具提供给 AI）", isOn: $server.isEnabled)
@@ -141,6 +220,25 @@ struct AIMCPServerEditView: View {
                             Text("停用后不连接该服务器，工具不可用；配置与令牌保留。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if let stored = storedServer {
+                        GlassCard(title: "工具清单指纹") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let short = stored.toolFingerprintShort {
+                                    Text("已确认指纹 \(short)…（\(stored.toolNames?.count ?? 0) 个工具：\((stored.toolNames ?? []).joined(separator: "、"))）")
+                                        .font(.footnote)
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                } else {
+                                    Text("尚未记录指纹：首次拉取工具清单时记录，之后清单变化需在这里重新确认，确认前工具不放行。")
+                                        .font(.footnote)
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                }
+                                if stored.hasPendingToolList {
+                                    AIMCPToolListChangeWarning(server: stored)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     GlassCard(title: "测试连接") {
@@ -153,7 +251,7 @@ struct AIMCPServerEditView: View {
                             }
                             .buttonStyle(.glass)
                             .disabled(busy || validationError != nil)
-                            Text("使用当前地址与令牌连接并获取工具列表，失败时注明原因。")
+                            Text("使用当前地址与令牌连接并获取工具列表，失败时注明原因。已保存的服务器测试时也会比对工具清单指纹：清单变化会在上方出现待确认警告。")
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             if busy { ProgressView() }
                             if let status {
@@ -226,6 +324,11 @@ struct AIMCPServerEditView: View {
                 ? "✓ 连接成功，但这台服务器没提供任何工具（tools/list 为空）。"
                 : "✓ 连接成功，共 \(tools.count) 个工具："
                     + tools.map(\.name).joined(separator: "、")
+            if storedServer?.hasPendingToolList == true {
+                statusIsError = true
+                status = (status ?? "")
+                    + "\n⚠️ 工具清单与已确认指纹不一致，已存为待确认：请在上方「工具清单指纹」里核对新旧清单，接受新清单或拒绝并停用；确认前聊天里不会使用这台服务器的工具。"
+            }
         } catch {
             statusIsError = true
             status = "✗ 连接失败：\(error.localizedDescription)"

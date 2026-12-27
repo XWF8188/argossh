@@ -4,10 +4,31 @@ import CoreFoundation
 import UIKit
 import UniformTypeIdentifiers
 
+// MARK: - 服务器标签（历史/Open Chats 行共用）
+
+/// 一行聊天所属目标服务器的小标签：服务器名 / 快照名（已删除）/ 单独聊天。
+struct AIServerLabelChip: View {
+    var tag: AIHistoryGrouping.ServerTag
+
+    var body: some View {
+        Label(tag.text, systemImage: tag.isStandalone ? "bubble.left" : "server.rack")
+            .font(.caption2.bold())
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(tag.isDeleted
+                                       ? Color.primary.opacity(0.07)
+                                       : GlassTheme.accent.opacity(0.12)))
+            .foregroundStyle(tag.isDeleted
+                             ? GlassTheme.readableSecondary : GlassTheme.accent)
+    }
+}
+
 // MARK: - Open Chats（多会话后台切换）
 
 struct AIOpenChatsView: View {
     @EnvironmentObject private var ai: AIStore
+    @EnvironmentObject private var serverStore: ServerStore
     @Environment(\.dismiss) private var dismiss
     var currentID: UUID
     var onPick: (AIConversation) -> Void
@@ -16,6 +37,11 @@ struct AIOpenChatsView: View {
     var badge: (UUID) -> String? = { _ in nil }
     /// 关闭会话时处理引擎（停流/切走当前会话）
     var onClose: (AIConversation) -> Void = { _ in }
+
+    /// 现存服务器 id → 显示名（行标签现名优先，删了用快照名）
+    private var currentServerNames: [UUID: String] {
+        Dictionary(uniqueKeysWithValues: serverStore.servers.map { ($0.id, $0.displayName) })
+    }
 
     var body: some View {
         NavigationStack {
@@ -32,6 +58,9 @@ struct AIOpenChatsView: View {
                                     .foregroundStyle(GlassTheme.accent)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(conversation.title).font(.headline).lineLimit(1)
+                                    AIServerLabelChip(tag: AIHistoryGrouping.serverTag(
+                                        for: conversation,
+                                        currentServerNames: currentServerNames))
                                     Text("\(conversation.messages.count) 条 · \(TokenUsage.format(conversation.usage.totalTokens)) tokens · \(conversation.updatedAt.formatted(date: .omitted, time: .shortened))")
                                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                 }

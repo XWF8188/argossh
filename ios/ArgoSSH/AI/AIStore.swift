@@ -190,6 +190,9 @@ final class AIStore: ObservableObject {
     }
 
     /// 保存 MCP 服务器：名称重名/地址不合法拒绝落库，返回错误文案（nil=已保存）。
+    /// 改 URL = 换了确切地址：已确认/待确认清单指纹全部清掉，下次拉取按新地址
+    /// 首次记录（令牌由编辑页清空重填，不把旧地址的令牌发给新地址）。
+    /// URL 没变时以库里现存指纹为准，不被编辑页的旧快照覆盖。
     @discardableResult
     func upsertMCPServer(_ server: AIMCPServerConfig) -> String? {
         var cleaned = server
@@ -200,12 +203,87 @@ final class AIStore: ObservableObject {
             return error
         }
         if let i = mcpServers.firstIndex(where: { $0.id == cleaned.id }) {
+            if mcpServers[i].url == cleaned.url {
+                cleaned.toolFingerprint = mcpServers[i].toolFingerprint
+                cleaned.toolNames = mcpServers[i].toolNames
+                cleaned.pendingToolFingerprint = mcpServers[i].pendingToolFingerprint
+                cleaned.pendingToolNames = mcpServers[i].pendingToolNames
+            } else {
+                cleaned.toolFingerprint = nil
+                cleaned.toolNames = nil
+                cleaned.pendingToolFingerprint = nil
+                cleaned.pendingToolNames = nil
+            }
             mcpServers[i] = cleaned
         } else {
+            // 新服务器不带任何既有信任：指纹一律从首次拉取开始记录
+            cleaned.toolFingerprint = nil
+            cleaned.toolNames = nil
+            cleaned.pendingToolFingerprint = nil
+            cleaned.pendingToolNames = nil
             mcpServers.append(cleaned)
         }
         save()
         return nil
+    }
+
+    /// 接受待确认的新工具清单：pending 转正为已确认指纹。返回是否真有 pending 被接受。
+    /// 不顺带启用服务器——启用与否仍由用户开关决定。
+    @discardableResult
+    func acceptPendingMCPTools(_ server: AIMCPServerConfig) -> Bool {
+        guard let i = mcpServers.firstIndex(where: { $0.id == server.id }),
+              let pending = mcpServers[i].pendingToolFingerprint else { return false }
+        mcpServers[i].toolFingerprint = pending
+        mcpServers[i].toolNames = mcpServers[i].pendingToolNames
+        mcpServers[i].pendingToolFingerprint = nil
+        mcpServers[i].pendingToolNames = nil
+        save()
+        return true
+    }
+
+    /// 拒绝待确认的新工具清单：清除 pending，保留旧已确认指纹；
+    /// disable=true 时同时停用该服务器（清单再变时不会再被拉取/打扰）。
+    /// 只拒绝不清指纹的话，下次拉取仍会检出变化并重新进入 pending。
+    @discardableResult
+    func rejectPendingMCPTools(_ server: AIMCPServerConfig, disable: Bool) -> Bool {
+        guard let i = mcpServers.firstIndex(where: { $0.id == server.id }),
+              mcpServers[i].pendingToolFingerprint != nil else { return false }
+        mcpServers[i].pendingToolFingerprint = nil
+        mcpServers[i].pendingToolNames = nil
+        if disable { mcpServers[i].isEnabled = false }
+        save()
+        return true
+    }
+
+    /// 拉到一台服务器的工具清单后过门禁并落库，返回判定与更新后的配置。
+    /// firstRecord/allowed 放行；changed 不放行、清单存 pending 等用户确认。
+    /// 服务器已被删除时返回 nil（不复活已删配置）。
+    private func applyMCPToolListGate(serverID: UUID, tools: [AIMCPTool])
+        -> (decision: AIMCPToolListGate.Decision, fingerprint: String,
+            server: AIMCPServerConfig)? {
+        guard let i = mcpServers.firstIndex(where: { $0.id == serverID }) else { return nil }
+        let fingerprint = AIMCPToolFingerprint.fingerprint(for: tools)
+        let names = tools.map(\.name).sorted()
+        let decision = AIMCPToolListGate.decide(
+            stored: mcpServers[i].toolFingerprint,
+            pending: mcpServers[i].pendingToolFingerprint,
+            fetched: fingerprint)
+        switch decision {
+        case .firstRecord:
+            mcpServers[i].toolFingerprint = fingerprint
+            mcpServers[i].toolNames = names
+            mcpServers[i].pendingToolFingerprint = nil
+            mcpServers[i].pendingToolNames = nil
+        case .allowed:
+            mcpServers[i].toolNames = names
+            mcpServers[i].pendingToolFingerprint = nil
+            mcpServers[i].pendingToolNames = nil
+        case .changed:
+            mcpServers[i].pendingToolFingerprint = fingerprint
+            mcpServers[i].pendingToolNames = names
+        }
+        save()
+        return (decision, fingerprint, mcpServers[i])
     }
 
     func deleteMCPServer(_ server: AIMCPServerConfig) {
@@ -221,11 +299,19 @@ final class AIStore: ObservableObject {
     }
 
     /// 测试连接：真 initialize + tools/list，返回工具列表；失败抛明说原因的错误。
-    /// 用传入的配置与令牌（编辑页未保存的值也能测），不落库。
+    /// 用传入的配置与令牌（编辑页未保存的值也能测）。
+    /// 已存服务器且地址与库里一致时，顺带过清单门禁并更新已确认/pending 指纹
+    /// （首次记录、清单变化存 pending 等确认，调用方从 mcpServers 读 pending 提示用户）；
+    /// 新服务器或地址已改未保存时只测连通，不把未保存地址的清单记成已确认信任。
     func testMCPServer(_ server: AIMCPServerConfig, token: String) async throws -> [AIMCPTool] {
         let client = AIMCPClient(server: server, token: token, timeoutSeconds: 20)
         do {
-            return try await client.listTools()
+            let tools = try await client.listTools()
+            if let stored = mcpServers.first(where: { $0.id == server.id }),
+               stored.url == server.url.trimmingCharacters(in: .whitespaces) {
+                _ = applyMCPToolListGate(serverID: server.id, tools: tools)
+            }
+            return tools
         } catch {
             throw AIMCPError(message: AISecretRedactor.redacted(
                 error.localizedDescription, knownSecrets: [token]))
@@ -234,6 +320,9 @@ final class AIStore: ObservableObject {
 
     /// 一轮对话开始前拉全部启用 MCP 服务器的工具（并行，单台超时 20 秒）。
     /// 拉不到的服务器明说失败原因并跳过，不静默装作没有工具。
+    /// 工具清单指纹门禁：首次拉取记录指纹放行；与已确认一致放行；
+    /// 不一致则该服务器本轮工具不放行、新清单存 pending，并在 failures 里
+    /// 明说需到 MCP 设置重新确认。放行的工具带 toolListFingerprint 供引擎复核。
     func fetchMCPTools() async -> (resolved: [AIMCPResolvedTool], failures: [String]) {
         let servers = enabledMCPServers
         guard !servers.isEmpty else { return ([], []) }
@@ -257,11 +346,30 @@ final class AIStore: ObservableObject {
             for await item in group { collected.append(item) }
             return collected.sorted { $0.0 < $1.0 }
         }
-        var entries: [(server: AIMCPServerConfig, tool: AIMCPTool)] = []
+        var entries: [(server: AIMCPServerConfig, tool: AIMCPTool,
+                       toolListFingerprint: String?)] = []
         var failures: [String] = []
         for (index, tools, failure) in results {
             if let tools {
-                entries += tools.map { (server: servers[index], tool: $0) }
+                let snapshot = servers[index]
+                guard let gated = applyMCPToolListGate(serverID: snapshot.id,
+                                                       tools: tools) else {
+                    failures.append("「\(snapshot.name)」：拉取期间该服务器已被删除，本轮不使用它的工具。")
+                    continue
+                }
+                if !gated.server.isEnabled {
+                    failures.append("「\(snapshot.name)」：拉取期间该服务器已被停用，本轮不使用它的工具。")
+                    continue
+                }
+                switch gated.decision {
+                case .firstRecord, .allowed:
+                    entries += tools.map {
+                        (server: gated.server, tool: $0,
+                         toolListFingerprint: gated.fingerprint as String?)
+                    }
+                case .changed:
+                    failures.append("「\(snapshot.name)」：工具清单已变化（工具增删或定义/描述/schema 改变），本轮不使用该服务器的工具。请到 MCP 设置查看新旧清单并重新确认（接受新清单，或拒绝并停用）。")
+                }
             }
             if let failure { failures.append(failure) }
         }

@@ -150,12 +150,19 @@ final class AIChatEngine: ObservableObject {
         }
     }
 
-    /// 本机已知真实凭据（脱敏器精确打码用）：各服务商 API Key、SOCKS5 密码、目标服务器 SSH 密码。
-    /// 只在本机内存里传给脱敏器，绝不进系统提示词/模型上下文。
+    /// 本机已知真实凭据（脱敏器精确打码用）：各服务商 API Key、SOCKS5 密码、
+    /// 全部服务器 SSH 密码、全部部署预设的节点密钥（uuid/subid/agk）、MCP 令牌。
+    /// 只在本机内存里传给脱敏器，绝不进系统提示词/模型上下文/MCP 参数。
     private func knownSecrets(ai: AIStore, server: ServerProfile?) -> [String] {
         var secrets = ai.providers.map { ai.apiKey(for: $0) }
         secrets.append(ai.socks5Password)
         secrets += ai.mcpServers.map { ai.mcpToken(for: $0) }
+        secrets += PresetStore.allKnownSecrets()
+        // 全部已存服务器的 SSH 密码（不只目标机）：参数/输出里出现哪台的都不许外发
+        if let data = UserDefaults.standard.data(forKey: "servers.v1"),
+           let servers = try? JSONDecoder().decode([ServerProfile].self, from: data) {
+            secrets += servers.compactMap { KeychainStore.password(for: $0.id) }
+        }
         if let server, let password = KeychainStore.password(for: server.id) {
             secrets.append(password)
         }
@@ -184,15 +191,21 @@ final class AIChatEngine: ObservableObject {
         return await withCheckedContinuation { confirmContinuation = $0 }
     }
 
-    /// MCP 工具确认：弹窗显示服务器 + 工具 + 参数全文（同普通命令确认档位）。
-    private func askConfirmMCP(resolved: AIMCPResolvedTool, argumentsJSON: String) async -> Bool {
+    /// MCP 工具确认：弹窗显示服务器 + 工具 + 脱敏后参数全文（即实际发送内容）。
+    /// 破坏性自判命中时标红二次确认；服务器自报只读不作免确认依据。
+    private func askConfirmMCP(resolved: AIMCPResolvedTool, redactedArgumentsJSON: String,
+                               redactedCount: Int, warnings: [String]) async -> Bool {
+        let redactionNote = redactedCount > 0
+            ? "参数已脱敏 \(redactedCount) 处，下方即实际发送内容。"
+            : "下方即实际发送的完整参数。"
         pendingCommand = PendingCommand(
             toolName: resolved.exposedName,
-            command: AIMCPJSONRPC.prettyArguments(argumentsJSON),
+            command: AIMCPJSONRPC.prettyArguments(redactedArgumentsJSON),
             serverName: resolved.server.name,
+            destructiveWarnings: warnings,
             isMCP: true,
-            heading: "调用 MCP 工具？",
-            detail: "服务器：「\(resolved.server.name)」 · 工具：\(resolved.tool.name) · 确认前看清完整参数，拒绝不会调用。")
+            heading: warnings.isEmpty ? "调用 MCP 工具？" : "破坏性 MCP 工具，确认调用？",
+            detail: "服务器：「\(resolved.server.name)」 · 工具：\(resolved.tool.name) · \(redactionNote)拒绝不会调用。")
         return await withCheckedContinuation { confirmContinuation = $0 }
     }
 
@@ -204,6 +217,8 @@ final class AIChatEngine: ObservableObject {
         }
         conversation.messages.append(AIMessage(role: .user, content: text, attachments: attachments))
         conversation.serverID = server?.id
+        // 服务器名快照：历史分组用；服务器删掉后靠它认出是哪台
+        conversation.serverName = server?.displayName
         ai.recordSent(text)
         ai.markOpen(conversation.id)
         ai.upsertConversation(conversation)
@@ -422,7 +437,10 @@ final class AIChatEngine: ObservableObject {
                     executedToolCountThisTurn += 1
                     let mcpResolvedTool = mcpForTurn.first { $0.exposedName == call.name }
                     let command = mcpResolvedTool != nil
-                        ? AIMCPJSONRPC.prettyArguments(call.argumentsJSON)
+                        ? AIMCPJSONRPC.prettyArguments(
+                            AISecretRedactor.redactJSONArguments(
+                                call.argumentsJSON,
+                                knownSecrets: knownSecrets(ai: ai, server: server)).json)
                         : (call.name == "browser_open" ? call.url
                            : (call.name == "save_memory" ? call.argument("content")
                               : (call.name == "create_skill"
@@ -482,7 +500,7 @@ final class AIChatEngine: ObservableObject {
         guard !planMode else { return AIPlanGuard.blockedMessage }
         // MCP 工具：按暴露名映射回服务器+原始工具；不在本轮清单里的 mcp_ 名不执行
         if let resolved = mcpTools.first(where: { $0.exposedName == call.name }) {
-            return await runMCPTool(call, resolved: resolved, ai: ai)
+            return await runMCPTool(call, resolved: resolved, ai: ai, server: server)
         }
         // 未知工具名直接拒绝（模型编的工具不许落到服务器命令分支）
         let knownTools: Set<String> = ["inspect_server", "execute_script",
@@ -539,23 +557,38 @@ final class AIChatEngine: ObservableObject {
                                 timeout: ai.settings.commandTimeoutSeconds)
     }
 
-    /// MCP 工具执行：确认档位同普通命令（只读/破坏性概念不适用于 MCP，
-    /// 一律按普通命令档确认）；服务器中途被停用/删除则拒绝。
-    /// 输出回模型前由 runTool 统一经 AISecretRedactor 脱敏（含本机 MCP 令牌精确打码）。
+    /// MCP 工具执行安全边界：
+    /// - Plan 模式零调用（连只读也不调，执行层硬拒绝）；
+    /// - 执行前复核工具清单指纹/pending/地址，中途变脸拒绝；
+    /// - 参数发出前过同一层脱敏（SSH 密码/节点配置永不进参数），只发脱敏版；
+    /// - 破坏性自判（工具名+参数），不信服务器自报 readOnly；命中标红二次确认；
+    /// - 输出回模型前由 runTool 统一脱敏。
     private func runMCPTool(_ call: AIToolCall, resolved: AIMCPResolvedTool,
-                            ai: AIStore) async -> String {
+                            ai: AIStore, server: ServerProfile?) async -> String {
+        guard !planMode else { return AIPlanGuard.blockedMessage }
         guard let current = ai.mcpServers.first(where: { $0.id == resolved.server.id }),
               current.isEnabled else {
             return "MCP 服务器已停用或已删除，没有调用「\(resolved.server.name)」的 \(resolved.tool.name)。"
         }
+        guard current.pendingToolFingerprint == nil,
+              current.toolFingerprint == resolved.toolListFingerprint,
+              current.url == resolved.server.url else {
+            return "MCP 服务器「\(resolved.server.name)」的工具清单或地址已变化，本次没有调用。请到 MCP 设置重新确认工具清单后再试。"
+        }
+        let secrets = knownSecrets(ai: ai, server: server)
+        let redacted = AISecretRedactor.redactJSONArguments(
+            call.argumentsJSON, knownSecrets: secrets)
+        let warnings = AIMCPDestructiveLogic.warnings(
+            toolName: resolved.tool.name, argumentsJSON: call.argumentsJSON)
         let decision = AIConfirmPolicy.decide(
             mode: ai.settings.confirmMode,
             isReadOnly: false,
-            isDestructive: false,
+            isDestructive: !warnings.isEmpty,
             alreadyConfirmedThisTurn: mcpConfirmedThisTurn)
         if decision != .execute {
-            let approved = await askConfirmMCP(resolved: resolved,
-                                               argumentsJSON: call.argumentsJSON)
+            let approved = await askConfirmMCP(
+                resolved: resolved, redactedArgumentsJSON: redacted.json,
+                redactedCount: redacted.count, warnings: warnings)
             guard approved else {
                 return "用户拒绝调用 MCP 工具：\(resolved.sourceLabel)"
             }
@@ -565,7 +598,7 @@ final class AIChatEngine: ObservableObject {
                                  timeoutSeconds: ai.settings.commandTimeoutSeconds)
         do {
             return try await client.callTool(name: resolved.tool.name,
-                                             argumentsJSON: call.argumentsJSON)
+                                             argumentsJSON: redacted.json)
         } catch {
             return "[失败] MCP 工具调用失败（\(resolved.sourceLabel)）：\(error.localizedDescription)"
         }
@@ -778,6 +811,19 @@ struct AIChatView: View {
                                 userDragging = false
                             }
                         })
+                // 左边缘右划回 AI 首页：simultaneous 不阻断纵向滚动与文本选择，
+                // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
+                // 只挂消息滚动区，输入框里拖光标不会误触发清输入
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 20)
+                        .onEnded { value in
+                            if AISwipeHomeLogic.shouldGoHome(
+                                startX: value.startLocation.x,
+                                translationWidth: value.translation.width,
+                                translationHeight: value.translation.height) {
+                                goHome()
+                            }
+                        })
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.contentSize.height - geo.contentOffset.y
                         - geo.containerSize.height)
@@ -915,6 +961,8 @@ struct AIChatView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button { newChat() } label: { Label("新聊天", systemImage: "plus.circle") }
+                    // 右划手势不可达时（无障碍/误触顾虑）的同动作入口
+                    Button { goHome() } label: { Label("回到 AI 首页", systemImage: "house") }
                     Button { showOpenChats = true } label: { Label("Open Chats", systemImage: "rectangle.stack") }
                     Button { showHistory = true } label: { Label("聊天历史", systemImage: "clock.arrow.circlepath") }
                     Button { showSentMessages = true } label: { Label("已发送消息", systemImage: "paperplane") }
@@ -1162,7 +1210,13 @@ struct AIChatView: View {
                             AIMarkdownView(text: message.content).equatable()
                             HStack {
                                 Spacer()
-                                AICopyButton(text: message.content)
+                                // 整篇复制原文（保留段落/Markdown 原样）；
+                                // 流式生成中的最后一条只能复制已生成部分，标签明说
+                                AICopyButton(
+                                    text: message.content,
+                                    label: engine.isStreaming
+                                        && engine.conversation.messages.last?.id == message.id
+                                        ? "复制已生成" : "整篇复制")
                             }
                         }
                     }
@@ -1310,6 +1364,41 @@ struct AIChatView: View {
         input = ""
     }
 
+    /// 回到 AI 首页：新建空聊天空状态，并清输入/附件、取消选服务器
+    /// （与「新聊天」不同：新聊天继承目标服务器，回首页不继承）。
+    /// 旧对话保留在历史与 Open Chats 里不删，后台流式不停（只切当前会话，
+    /// 旧引擎留在会话管理器里继续生成）。已是空首页则无操作、不新建。
+    private func goHome() {
+        if AISwipeHomeLogic.isAlreadyHome(
+            messageCount: engine.conversation.messages.count,
+            inputIsEmpty: input.isEmpty,
+            attachmentCount: attachments.count,
+            hasSelectedServer: selectedServerID != nil,
+            planMode: engine.planMode) {
+            return
+        }
+        if engine.conversation.messages.isEmpty {
+            // 当前就是空聊天（只是有输入/附件/选了服务器）：原地清干净，
+            // 不再新建一个空会话
+            input = ""
+            attachments = []
+            selectedServerID = nil
+            engine.planMode = false
+            return
+        }
+        // 确保旧对话在 Open Chats 里能切回来（发过消息的本就已标记；
+        // 只有本地命令消息的补标记一次，已入库才标，免得留悬空 id）
+        if ai.conversations.contains(where: { $0.id == engine.conversation.id }) {
+            ai.markOpen(engine.conversation.id)
+        }
+        _ = sessions.newChat()
+        input = ""
+        attachments = []
+        selectedServerID = nil
+        followBottom = true
+        isNearBottom = true
+    }
+
     private func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
@@ -1401,42 +1490,37 @@ struct AIChatView: View {
 
 struct AIHistoryView: View {
     @EnvironmentObject private var ai: AIStore
+    @EnvironmentObject private var serverStore: ServerStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     var onPick: (AIConversation) -> Void
     var onDelete: (AIConversation) -> Void = { _ in }
 
-    private var filtered: [AIConversation] {
-        search.isEmpty ? ai.conversations
-            : ai.conversations.filter {
-                $0.title.localizedCaseInsensitiveContains(search)
-                    || $0.summary.localizedCaseInsensitiveContains(search)
-            }
+    /// 现存服务器 id → 显示名（分组时现名优先于发送时的名字快照）
+    private var currentServerNames: [UUID: String] {
+        Dictionary(uniqueKeysWithValues: serverStore.servers.map { ($0.id, $0.displayName) })
     }
-    private var today: [AIConversation] {
-        filtered.filter { Calendar.current.isDateInToday($0.updatedAt) }
-    }
-    private var earlier: [AIConversation] {
-        filtered.filter { !Calendar.current.isDateInToday($0.updatedAt) }
+
+    /// 按目标服务器分组（搜索同时匹配服务器名/快照名/单独聊天）
+    private var groups: [AIHistoryGrouping.Group] {
+        AIHistoryGrouping.groups(conversations: ai.conversations,
+                                 currentServerNames: currentServerNames,
+                                 search: search)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    if filtered.isEmpty {
+                    if groups.isEmpty {
                         GlassCard {
                             Text(ai.conversations.isEmpty ? "还没有聊天历史。" : "没有匹配的聊天。")
                                 .foregroundStyle(GlassTheme.readableSecondary)
                         }
                     }
-                    if !today.isEmpty {
-                        sectionTitle("今天")
-                        ForEach(today) { row($0) }
-                    }
-                    if !earlier.isEmpty {
-                        sectionTitle("更早")
-                        ForEach(earlier) { row($0) }
+                    ForEach(groups) { group in
+                        sectionTitle(group)
+                        ForEach(group.conversations) { row($0, tag: group.tag) }
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
@@ -1445,7 +1529,7 @@ struct AIHistoryView: View {
             .glassPage()
             .navigationTitle("聊天历史")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, prompt: "搜索聊天")
+            .searchable(text: $search, prompt: "搜索聊天或服务器")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -1454,12 +1538,22 @@ struct AIHistoryView: View {
         }
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.headline)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func sectionTitle(_ group: AIHistoryGrouping.Group) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: group.tag.isStandalone ? "bubble.left" : "server.rack")
+                .font(.subheadline)
+                .foregroundStyle(group.tag.isDeleted
+                                 ? GlassTheme.readableSecondary : GlassTheme.accent)
+            Text(group.title).font(.headline).lineLimit(1)
+            Text("· \(group.conversations.count)")
+                .font(.subheadline).foregroundStyle(GlassTheme.readableSecondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func row(_ conversation: AIConversation) -> some View {
+    private func row(_ conversation: AIConversation,
+                     tag: AIHistoryGrouping.ServerTag) -> some View {
         GlassCard {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -1468,6 +1562,7 @@ struct AIHistoryView: View {
                         Text(conversation.summary)
                             .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                     }
+                    AIServerLabelChip(tag: tag)
                     Text("\(conversation.updatedAt.formatted(date: .abbreviated, time: .shortened)) · \(conversation.messages.count) 条 · \(TokenUsage.format(conversation.usage.totalTokens)) tokens")
                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                 }
@@ -1632,8 +1727,9 @@ struct AIConfirmSheetView: View {
                     Button(role: isDestructive ? .destructive : nil) {
                         onResolve(true)
                     } label: {
-                        Text(isDestructive ? "再次确认，执行破坏性命令"
-                                           : (pending.isMCP ? "调用" : "执行"))
+                        Text(isDestructive
+                             ? (pending.isMCP ? "再次确认，调用破坏性工具" : "再次确认，执行破坏性命令")
+                             : (pending.isMCP ? "调用" : "执行"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(

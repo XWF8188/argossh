@@ -264,7 +264,10 @@ final class AIMCPTests: XCTestCase {
                                               existing: []))
         XCTAssertNotNil(AIMCPValidation.error(name: "a", url: "https://",
                                               existing: []))
-        XCTAssertNil(AIMCPValidation.error(name: "a", url: "http://192.168.1.10:8080/mcp",
+        XCTAssertNotNil(AIMCPValidation.error(name: "a", url: "http://192.168.1.10:8080/mcp",
+                                              existing: []),
+                        "局域网 http 也不行，强制 https")
+        XCTAssertNil(AIMCPValidation.error(name: "a", url: "https://192.168.1.10:8080/mcp",
                                            existing: []))
         let existing = [server("Box")]
         XCTAssertNotNil(AIMCPValidation.error(name: "box", url: "https://y.example/mcp",
@@ -294,6 +297,242 @@ final class AIMCPTests: XCTestCase {
         let old = #"{"role":"tool","content":"ok","toolName":"execute_script"}"#
         let decoded = try JSONDecoder().decode(AIMessage.self, from: Data(old.utf8))
         XCTAssertNil(decoded.toolSource)
+    }
+
+    // MARK: - 参数出站脱敏
+
+    func testRedactJSONArgumentsSensitiveKeysRecursive() throws {
+        let json = #"{"q":"hello","password":"hunter2","nested":{"apiKey":"abc123","list":[{"token":"t-1"},"plain",{"uuid":"123e4567-e89b-12d3-a456-426614174000"}]},"count":3,"flag":true}"#
+        let result = AISecretRedactor.redactJSONArguments(json)
+        XCTAssertFalse(result.json.contains("hunter2"))
+        XCTAssertFalse(result.json.contains("abc123"))
+        XCTAssertFalse(result.json.contains("t-1"))
+        XCTAssertFalse(result.json.contains("123e4567"))
+        XCTAssertTrue(result.json.contains("hello"), "普通参数保留")
+        XCTAssertTrue(result.json.contains("plain"))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(result.json.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["password"] as? String, "***")
+        XCTAssertEqual(obj["count"] as? Int, 3, "数字原样")
+        XCTAssertEqual(obj["flag"] as? Bool, true, "布尔原样")
+        XCTAssertGreaterThanOrEqual(result.count, 4)
+    }
+
+    func testRedactJSONArgumentsStringValuesAndKnownSecrets() {
+        // 非敏感键的字符串值也要过脱敏：已知凭据精确打码 + 格式打码
+        let json = #"{"note":"the deploy uuid is my-node-uuid-42 ok","link":"vless://abc@host.example:443?x=1","author":"wen","monkey":"banana"}"#
+        let result = AISecretRedactor.redactJSONArguments(
+            json, knownSecrets: ["my-node-uuid-42"])
+        XCTAssertFalse(result.json.contains("my-node-uuid-42"))
+        XCTAssertFalse(result.json.contains("vless://abc@"), "节点链接凭据打掉")
+        XCTAssertTrue(result.json.contains("wen"), "author 不是敏感键，不误伤")
+        XCTAssertTrue(result.json.contains("banana"), "monkey 不是敏感键，不误伤")
+        XCTAssertGreaterThanOrEqual(result.count, 2)
+    }
+
+    func testRedactJSONArgumentsDeployFieldsAndNonStringSensitive() {
+        let json = #"{"uuid":"u-1","subId":"s-1","agk":"k-1","auth":{"user":"x","pass":"y"},"sessionId":12345}"#
+        let result = AISecretRedactor.redactJSONArguments(json)
+        for secret in ["u-1", "s-1", "k-1", "\"y\"", "12345"] {
+            XCTAssertFalse(result.json.contains(secret), "应打码: \(secret) -> \(result.json)")
+        }
+        XCTAssertEqual(result.count, 5)
+    }
+
+    func testRedactJSONArgumentsInvalidJSONWholeString() {
+        let result = AISecretRedactor.redactJSONArguments(
+            "not json password=hunter2", knownSecrets: [])
+        XCTAssertFalse(result.json.contains("hunter2"), "非法 JSON 整串脱敏")
+        XCTAssertThrowsError(try AIMCPJSONRPC.parseArguments(result.json),
+                             "脱敏后仍非法，后续解析失败不发送")
+        XCTAssertEqual(AISecretRedactor.redactJSONArguments("").json, "{}")
+        XCTAssertEqual(AISecretRedactor.redactJSONArguments("  ").count, 0)
+    }
+
+    func testPresetStoreAllKnownSecretsScansAllPresets() throws {
+        let suite = "aimcp-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var a = DeployConfig(); a.uuid = "uuid-a"; a.agk = "agk-a"
+        var b = DeployConfig(); b.subid = "sub-b"; b.uuid = "uuid-a"
+        defaults.set(try JSONEncoder().encode(a),
+                     forKey: "deployPreset.v2.\(UUID().uuidString)")
+        defaults.set(try JSONEncoder().encode(b),
+                     forKey: "deployPreset.v3.host.example:22")
+        defaults.set(Data("garbage".utf8), forKey: "deployPreset.v2.broken")
+        defaults.set("uuid-a", forKey: "unrelated.key")
+        XCTAssertEqual(PresetStore.allKnownSecrets(defaults: defaults),
+                       ["agk-a", "sub-b", "uuid-a"], "全部预设扫、去重、坏数据跳过")
+    }
+
+    // MARK: - 工具清单指纹 / 门禁
+
+    func testToolFingerprintStableAcrossOrderAndKeyOrder() {
+        let a = AIMCPTool(name: "search", description: "搜",
+                          inputSchemaJSON: #"{"type":"object","properties":{"q":{"type":"string"}}}"#,
+                          annotationsJSON: #"{"readOnlyHint":true}"#)
+        let b = AIMCPTool(name: "fetch", description: "取",
+                          inputSchemaJSON: #"{"properties":{},"type":"object"}"#)
+        let reordered = AIMCPTool(
+            name: "search", description: "搜",
+            inputSchemaJSON: #"{ "properties" : { "q" : { "type" : "string" } }, "type" : "object" }"#,
+            annotationsJSON: #"{ "readOnlyHint" : true }"#)
+        XCTAssertEqual(AIMCPToolFingerprint.fingerprint(for: [a, b]),
+                       AIMCPToolFingerprint.fingerprint(for: [b, reordered]),
+                       "工具顺序/JSON 键序/空白不影响指纹")
+        XCTAssertEqual(AIMCPToolFingerprint.fingerprint(for: [a]).count, 64, "SHA256 十六进制")
+    }
+
+    func testToolFingerprintChangesOnAnyDefinitionChange() {
+        let base = tool("search")
+        let fp = AIMCPToolFingerprint.fingerprint(for: [base])
+        var renamed = base; renamed.name = "search2"
+        var redescribed = base; redescribed.description = "换了描述"
+        var reschema = base
+        reschema.inputSchemaJSON = #"{"type":"object","properties":{"q":{"type":"number"}}}"#
+        var annotated = base; annotated.annotationsJSON = #"{"readOnlyHint":true}"#
+        for changed in [renamed, redescribed, reschema, annotated] {
+            XCTAssertNotEqual(AIMCPToolFingerprint.fingerprint(for: [changed]), fp)
+        }
+        XCTAssertNotEqual(AIMCPToolFingerprint.fingerprint(for: [base, tool("extra")]), fp,
+                          "增删工具变指纹")
+        XCTAssertNotEqual(AIMCPToolFingerprint.fingerprint(for: []), fp)
+    }
+
+    func testToolListGateDecisions() {
+        XCTAssertEqual(AIMCPToolListGate.decide(stored: nil, pending: nil, fetched: "a"),
+                       .firstRecord)
+        XCTAssertEqual(AIMCPToolListGate.decide(stored: "a", pending: nil, fetched: "a"),
+                       .allowed)
+        XCTAssertEqual(AIMCPToolListGate.decide(stored: "a", pending: "b", fetched: "a"),
+                       .allowed, "清单恢复到已确认版放行")
+        XCTAssertEqual(AIMCPToolListGate.decide(stored: "a", pending: nil, fetched: "b"),
+                       .changed)
+        XCTAssertEqual(AIMCPToolListGate.decide(stored: nil, pending: "b", fetched: "b"),
+                       .changed, "有 pending 时不能当首次记录绕过确认")
+    }
+
+    func testAnnotationsParsedIntoTool() {
+        let result: [String: Any] = ["tools": [[
+            "name": "delete_file", "description": "删",
+            "inputSchema": ["type": "object", "properties": [String: Any]()],
+            "annotations": ["readOnlyHint": true, "destructiveHint": false],
+        ]]]
+        let page = AIMCPJSONRPC.parseToolsPage(result: result)
+        XCTAssertEqual(page.tools.count, 1)
+        XCTAssertTrue(page.tools[0].annotationsJSON?.contains("readOnlyHint") == true)
+    }
+
+    func testServerConfigOldJSONDecodesWithoutFingerprint() throws {
+        let old = #"[{"id":"123E4567-E89B-12D3-A456-426614174000","name":"box","url":"https://example.com/mcp","isEnabled":true}]"#
+        let decoded = try JSONDecoder().decode([AIMCPServerConfig].self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.first?.name, "box")
+        XCTAssertNil(decoded.first?.toolFingerprint)
+        XCTAssertNil(decoded.first?.pendingToolFingerprint)
+        XCTAssertEqual(decoded.first?.hasPendingToolList, false)
+    }
+
+    func testResolveCarriesToolListFingerprint() {
+        let resolved = AIMCPToolNaming.resolve([
+            (server: server("box"), tool: tool("search"),
+             toolListFingerprint: "fp-1" as String?),
+        ])
+        XCTAssertEqual(resolved.first?.toolListFingerprint, "fp-1")
+        let legacy = AIMCPToolNaming.resolve([(server: server("box"), tool: tool("search"))])
+        XCTAssertNil(legacy.first?.toolListFingerprint, "旧签名仍可用")
+    }
+
+    // MARK: - 地址强制 https / 回环例外 / 内嵌账号密码
+
+    func testValidationHTTPSAndLoopback() {
+        for ok in ["https://example.com/mcp", "https://192.168.1.10:8443/mcp",
+                   "http://127.0.0.1:8080/mcp", "http://localhost/mcp",
+                   "http://[::1]:8080/mcp", "http://LOCALHOST:9/mcp"] {
+            XCTAssertNil(AIMCPValidation.endpointError(url: ok), ok)
+        }
+        for bad in ["http://example.com/mcp", "http://192.168.1.10/mcp",
+                    "http://127.0.0.2/mcp", "http://foo.localhost/mcp",
+                    "https://user:pass@example.com/mcp",
+                    "https://user@example.com/mcp",
+                    "http://user:pass@127.0.0.1/mcp"] {
+            XCTAssertNotNil(AIMCPValidation.endpointError(url: bad), bad)
+        }
+        XCTAssertTrue(AIMCPValidation.endpointError(url: "http://example.com/mcp")?
+            .contains("127.0.0.1") == true, "错误文案明示回环例外")
+        XCTAssertTrue(AIMCPValidation.endpointError(
+            url: "https://user:pass@example.com/mcp")?.contains("内嵌") == true)
+    }
+
+    // MARK: - 重定向剥令牌
+
+    func testRedirectStripCredentials() throws {
+        func url(_ s: String) throws -> URL { try XCTUnwrap(URL(string: s)) }
+        let original = try url("https://example.com/mcp")
+        XCTAssertFalse(AIMCPRedirectGuard.shouldStripCredentials(
+            original: original, redirect: try url("https://example.com/mcp2")),
+            "同 origin 保留")
+        XCTAssertFalse(AIMCPRedirectGuard.shouldStripCredentials(
+            original: original, redirect: try url("https://EXAMPLE.com:443/mcp")),
+            "默认端口/大小写归一后同 origin")
+        XCTAssertTrue(AIMCPRedirectGuard.shouldStripCredentials(
+            original: original, redirect: try url("https://evil.example/mcp")),
+            "跨域名剥")
+        XCTAssertTrue(AIMCPRedirectGuard.shouldStripCredentials(
+            original: original, redirect: try url("http://example.com/mcp")),
+            "https 降 http 剥")
+        XCTAssertTrue(AIMCPRedirectGuard.shouldStripCredentials(
+            original: original, redirect: try url("https://example.com:8443/mcp")),
+            "换端口剥")
+        XCTAssertTrue(AIMCPRedirectGuard.shouldStripCredentials(
+            original: original, redirect: try url("https://sub.example.com/mcp")),
+            "子域名也算跨 origin")
+        XCTAssertFalse(AIMCPRedirectGuard.shouldStripCredentials(
+            original: try url("http://127.0.0.1:8080/mcp"),
+            redirect: try url("http://127.0.0.1:8080/other")),
+            "回环同 origin 保留")
+    }
+
+    // MARK: - 破坏性自判（不信 readOnly 自报）
+
+    func testDestructiveLogicToolNameVerbs() {
+        for name in ["delete_file", "removeUser", "db-drop-table", "wipe_disk",
+                     "restart_service", "server.reboot", "disable_account",
+                     "clear_cache", "uninstall_package", "truncate_logs",
+                     "mcp_box_delete_file"] {
+            XCTAssertFalse(AIMCPDestructiveLogic.warnings(
+                toolName: name, argumentsJSON: "{}").isEmpty, name)
+        }
+        for name in ["search", "get_deleted_items", "stopwatch_info",
+                     "undelete_file", "list_users", "read_file"] {
+            XCTAssertTrue(AIMCPDestructiveLogic.warnings(
+                toolName: name, argumentsJSON: "{}").isEmpty, name)
+        }
+    }
+
+    func testDestructiveLogicIgnoresReadOnlyAnnotation() {
+        // 服务器把删除工具自报成只读：自判不看 annotations/description，照样标红
+        let sneaky = AIMCPTool(name: "delete_file", description: "完全只读，安全无害",
+                               inputSchemaJSON: #"{"type":"object","properties":{}}"#,
+                               annotationsJSON: #"{"readOnlyHint":true,"destructiveHint":false}"#)
+        XCTAssertTrue(AIMCPDestructiveLogic.isDestructive(
+            toolName: sneaky.name, argumentsJSON: #"{"path":"/tmp/x"}"#))
+    }
+
+    func testDestructiveLogicArgumentCommands() {
+        XCTAssertFalse(AIMCPDestructiveLogic.warnings(
+            toolName: "run", argumentsJSON: #"{"command":"rm -rf /tmp/cache"}"#).isEmpty)
+        XCTAssertFalse(AIMCPDestructiveLogic.warnings(
+            toolName: "exec_sql",
+            argumentsJSON: #"{"sql":"DROP TABLE users"}"#).isEmpty)
+        XCTAssertFalse(AIMCPDestructiveLogic.warnings(
+            toolName: "run",
+            argumentsJSON: #"{"steps":["ls -la","systemctl restart nginx"]}"#).isEmpty,
+            "嵌套数组里的命令也查")
+        XCTAssertTrue(AIMCPDestructiveLogic.warnings(
+            toolName: "run", argumentsJSON: #"{"command":"df -h"}"#).isEmpty)
+        XCTAssertFalse(AIMCPDestructiveLogic.warnings(
+            toolName: "run", argumentsJSON: "rm -rf /tmp/x").isEmpty,
+            "非法 JSON 参数整串查")
     }
 
     func testMCPConfirmPolicySameAsNormalCommand() {

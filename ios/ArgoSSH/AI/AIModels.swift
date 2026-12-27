@@ -351,6 +351,10 @@ struct AIConversation: Identifiable, Codable, Equatable {
     var messages: [AIMessage] = []
     var usage: TokenUsage = TokenUsage()
     var serverID: UUID? = nil
+    /// 目标服务器名快照：每次发送时写入当时服务器的显示名。服务器改名后
+    /// 历史分组以现名为准；服务器被删后靠快照认出是哪台（标「已删除」）。
+    /// 旧数据没有此字段，解码为 nil。
+    var serverName: String? = nil
     /// 本对话记忆开关（/memory），默认关：关时不读取也不写入记忆库
     var memoryEnabled: Bool = false
     var updatedAt: Date = Date()
@@ -382,9 +386,126 @@ extension AIConversation {
         messages = try c.decodeIfPresent([AIMessage].self, forKey: .messages) ?? []
         usage = try c.decodeIfPresent(TokenUsage.self, forKey: .usage) ?? TokenUsage()
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
+        serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
         memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         contextTokens = try c.decodeIfPresent(Int.self, forKey: .contextTokens) ?? 0
+    }
+}
+
+// MARK: - 右划回 AI 首页判定（纯逻辑，可单测）
+
+/// 聊天页左边缘右划回 AI 首页（新建空聊天空状态）的手势判定：
+/// 起点在左边缘 28pt 内、向右横移超过 80pt、且横向位移占优
+/// （大于纵向位移绝对值，免得斜着滚动误触发）。
+enum AISwipeHomeLogic {
+    static let edgeWidth: Double = 28
+    static let minHorizontalDistance: Double = 80
+
+    static func shouldGoHome(startX: Double,
+                             translationWidth: Double,
+                             translationHeight: Double) -> Bool {
+        startX < edgeWidth
+            && translationWidth > minHorizontalDistance
+            && translationWidth > abs(translationHeight)
+    }
+
+    /// 已是干净的空首页（无消息、无输入、无附件、没选服务器、非计划模式）：
+    /// 回首页无操作、不新建会话。
+    static func isAlreadyHome(messageCount: Int,
+                              inputIsEmpty: Bool,
+                              attachmentCount: Int,
+                              hasSelectedServer: Bool,
+                              planMode: Bool) -> Bool {
+        messageCount == 0 && inputIsEmpty && attachmentCount == 0
+            && !hasSelectedServer && !planMode
+    }
+}
+
+// MARK: - 历史按服务器分组（纯逻辑，可单测）
+
+/// 聊天历史按目标服务器分组：服务器还在的用现名（改名后以现名为准），
+/// 服务器已删的用发送时存的名字快照并标「已删除」（旧数据没快照的
+/// 标「已删除的服务器」），没选过服务器的归「单独聊天」组。
+enum AIHistoryGrouping {
+    static let standaloneTitle = "单独聊天"
+    static let deletedUnknownTitle = "已删除的服务器"
+    static let unnamedServerTitle = "未命名服务器"
+
+    /// 一行/一组要显示的服务器标签。
+    struct ServerTag: Equatable {
+        var text: String
+        var isStandalone: Bool
+        var isDeleted: Bool
+    }
+
+    struct Group: Identifiable, Equatable {
+        /// 服务器 UUID 字符串；单独聊天组为 "standalone"
+        var id: String
+        var tag: ServerTag
+        var conversations: [AIConversation]
+        var title: String { tag.text }
+    }
+
+    /// - Parameter currentServerNames: 现存服务器 id → 显示名。
+    static func serverTag(for conversation: AIConversation,
+                          currentServerNames: [UUID: String]) -> ServerTag {
+        guard let serverID = conversation.serverID else {
+            return ServerTag(text: standaloneTitle, isStandalone: true, isDeleted: false)
+        }
+        if let current = currentServerNames[serverID] {
+            let name = current.trimmingCharacters(in: .whitespaces)
+            return ServerTag(text: name.isEmpty ? unnamedServerTitle : name,
+                             isStandalone: false, isDeleted: false)
+        }
+        let snapshot = conversation.serverName?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        if !snapshot.isEmpty {
+            return ServerTag(text: "\(snapshot)（已删除）",
+                             isStandalone: false, isDeleted: true)
+        }
+        return ServerTag(text: deletedUnknownTitle, isStandalone: false, isDeleted: true)
+    }
+
+    /// 搜索匹配：标题、摘要、服务器现名/快照名/「单独聊天」都算。
+    static func matches(_ conversation: AIConversation,
+                        search: String,
+                        currentServerNames: [UUID: String]) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        if query.isEmpty { return true }
+        if conversation.title.localizedCaseInsensitiveContains(query) { return true }
+        if conversation.summary.localizedCaseInsensitiveContains(query) { return true }
+        if serverTag(for: conversation, currentServerNames: currentServerNames)
+            .text.localizedCaseInsensitiveContains(query) { return true }
+        if let snapshot = conversation.serverName,
+           snapshot.localizedCaseInsensitiveContains(query) { return true }
+        return false
+    }
+
+    /// 分组：组内保持输入顺序（调用方传入已按 updatedAt 倒序的列表），
+    /// 服务器组按首次出现（即组内最近活跃）排序，「单独聊天」组放最后。
+    static func groups(conversations: [AIConversation],
+                       currentServerNames: [UUID: String],
+                       search: String = "") -> [Group] {
+        var order: [String] = []
+        var byKey: [String: Group] = [:]
+        for conversation in conversations
+        where matches(conversation, search: search, currentServerNames: currentServerNames) {
+            let key = conversation.serverID?.uuidString ?? "standalone"
+            if byKey[key] == nil {
+                order.append(key)
+                byKey[key] = Group(
+                    id: key,
+                    tag: serverTag(for: conversation, currentServerNames: currentServerNames),
+                    conversations: [])
+            }
+            byKey[key]?.conversations.append(conversation)
+        }
+        var result = order.compactMap { byKey[$0] }
+        if let index = result.firstIndex(where: { $0.tag.isStandalone }) {
+            result.append(result.remove(at: index))
+        }
+        return result
     }
 }
 

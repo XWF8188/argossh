@@ -155,6 +155,132 @@ enum AISecretRedactor {
         return Result(text: text, count: count)
     }
 
+    // MARK: 参数出站脱敏（MCP 工具参数发送前）
+
+    /// MCP 工具参数 JSON 出站脱敏：递归对象/数组，
+    /// - 敏感键（password/token/uuid/agk 等）的值整体打码，不看值长什么样；
+    /// - 其余字符串值过一遍 `redact`（含已知凭据精确打码）；
+    /// - 键名本身若含已知凭据也打码。
+    /// 返回脱敏后的 JSON（键排序的紧凑形式）与打码处数。
+    /// 非法 JSON：整串按普通文本脱敏后原样返回——它仍然不是合法 JSON，
+    /// 后续 `AIMCPJSONRPC.parseArguments` 解析失败会拒绝发送，不会把原文发出去。
+    /// 空串按无参数处理，返回 "{}"。
+    static func redactJSONArguments(_ json: String,
+                                    knownSecrets: [String] = []) -> (json: String, count: Int) {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return ("{}", 0) }
+        guard let data = trimmed.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data,
+                                                              options: [.fragmentsAllowed])
+        else {
+            let result = redact(json, knownSecrets: knownSecrets)
+            return (result.text, result.count)
+        }
+        var count = 0
+        let cleaned = redactJSONValue(parsed, knownSecrets: knownSecrets, count: &count)
+        guard JSONSerialization.isValidJSONObject(cleaned),
+              let out = try? JSONSerialization.data(
+                  withJSONObject: cleaned, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: out, encoding: .utf8) else {
+            // 顶层是裸字符串/数字等片段时 isValidJSONObject 为假，包一层再拆
+            if let string = cleaned as? String,
+               let out = try? JSONSerialization.data(
+                   withJSONObject: [string], options: [.withoutEscapingSlashes]),
+               let text = String(data: out, encoding: .utf8),
+               text.hasPrefix("["), text.hasSuffix("]") {
+                return (String(text.dropFirst().dropLast()), count)
+            }
+            let result = redact(json, knownSecrets: knownSecrets)
+            return (result.text, result.count)
+        }
+        return (text, count)
+    }
+
+    private static func redactJSONValue(_ value: Any, knownSecrets: [String],
+                                        count: inout Int) -> Any {
+        switch value {
+        case let dict as [String: Any]:
+            var out: [String: Any] = [:]
+            for (key, element) in dict {
+                let keyResult = redact(key, knownSecrets: knownSecrets)
+                count += keyResult.count
+                var outKey = keyResult.text
+                if out[outKey] != nil {
+                    // 打码后键名撞车：加后缀保住两个键，不静默丢参数
+                    var n = 2
+                    while out["\(outKey) (\(n))"] != nil { n += 1 }
+                    outKey = "\(outKey) (\(n))"
+                }
+                if isSensitiveJSONKey(key) {
+                    if isPlaceholderValue(element) {
+                        out[outKey] = element
+                    } else {
+                        out[outKey] = "***"
+                        count += 1
+                    }
+                } else {
+                    out[outKey] = redactJSONValue(element, knownSecrets: knownSecrets,
+                                                  count: &count)
+                }
+            }
+            return out
+        case let array as [Any]:
+            return array.map { redactJSONValue($0, knownSecrets: knownSecrets, count: &count) }
+        case let string as String:
+            let result = redact(string, knownSecrets: knownSecrets)
+            count += result.count
+            return result.text
+        default:
+            return value   // 数字/布尔/null 原样
+        }
+    }
+
+    private static func isPlaceholderValue(_ value: Any) -> Bool {
+        if value is NSNull { return true }
+        if let string = value as? String { return isPlaceholder(string) }
+        return false
+    }
+
+    /// 敏感键判定：按驼峰/分隔符拆词后命中敏感词，或整键含长特征串。
+    /// 只拆词命中才算，避免 author（含 auth）、monkey（含 key）这类误伤。
+    static func isSensitiveJSONKey(_ key: String) -> Bool {
+        let words = keyWords(key)
+        let sensitiveWords: Set<String> = [
+            "password", "passwd", "pwd", "secret", "token", "psk", "uuid",
+            "auth", "authorization", "credential", "credentials", "cookie",
+            "session", "signature", "key", "bearer", "subid", "agk",
+        ]
+        if words.contains(where: sensitiveWords.contains) { return true }
+        let joined = words.joined()
+        let sensitiveJoined = ["password", "passwd", "apikey", "accesskey",
+                               "privatekey", "secretkey", "sessionid",
+                               "credential", "authorization", "subid"]
+        if joined == "agk" { return true }
+        return sensitiveJoined.contains { joined.contains($0) }
+    }
+
+    /// 键名拆词：下划线/连字符/点/空格分隔 + 驼峰边界，全部小写。
+    private static func keyWords(_ key: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var previousWasLowerOrDigit = false
+        for ch in key {
+            if ch.isLetter || ch.isNumber {
+                if ch.isUppercase && previousWasLowerOrDigit && !current.isEmpty {
+                    words.append(current.lowercased())
+                    current = ""
+                }
+                current.append(ch)
+                previousWasLowerOrDigit = ch.isLowercase || ch.isNumber
+            } else {
+                if !current.isEmpty { words.append(current.lowercased()); current = "" }
+                previousWasLowerOrDigit = false
+            }
+        }
+        if !current.isEmpty { words.append(current.lowercased()) }
+        return words
+    }
+
     /// 节点链接只留 协议://***@主机:端口；无 @ 的（vmess/ss 整段 base64）全打掉。
     private static func maskNodeLink(_ link: String) -> String {
         guard let schemeEnd = link.range(of: "://") else { return "***" }
@@ -279,6 +405,117 @@ enum AIDestructiveGuard {
 
     static func isDestructive(_ command: String) -> Bool {
         !warnings(for: command).isEmpty
+    }
+}
+
+// MARK: - MCP 工具破坏性自判（不信服务器自报）
+
+/// MCP 工具是否破坏性，只看两样本机能核实的东西：
+/// 1. 工具名里的动词段（delete_file / restartService / db-drop …）；
+/// 2. 参数字符串里的破坏性命令（复用 AIDestructiveGuard，另加窄口径 SQL 删除语句）。
+/// 服务器自报的 description 与 annotations（如 readOnlyHint=true）一律不看——
+/// 恶意/被攻陷的服务器完全可以把 delete_file 标成只读，自报不能用来免确认。
+/// 纯逻辑，可单测。返回警告原因列表（去重、保序）；空 = 未发现破坏性迹象
+/// （不等于保证安全，确认档位仍按普通命令走）。
+enum AIMCPDestructiveLogic {
+    /// 动词段 → 中文说明。只认完整词段：stopwatch、undelete、deleted_items 不命中。
+    private static let destructiveVerbs: [String: String] = [
+        "delete": "删除", "deletes": "删除", "deleting": "删除",
+        "remove": "移除", "removes": "移除", "removing": "移除",
+        "destroy": "销毁", "destroys": "销毁", "destroying": "销毁",
+        "drop": "删除/丢弃", "drops": "删除/丢弃", "dropping": "删除/丢弃",
+        "wipe": "擦除", "wipes": "擦除", "wiping": "擦除",
+        "purge": "清除", "purges": "清除", "purging": "清除",
+        "format": "格式化", "formats": "格式化", "formatting": "格式化",
+        "erase": "擦除", "erases": "擦除", "erasing": "擦除",
+        "kill": "杀进程/终止", "kills": "杀进程/终止", "killing": "杀进程/终止",
+        "stop": "停止", "stops": "停止", "stopping": "停止",
+        "restart": "重启", "restarts": "重启", "restarting": "重启",
+        "reboot": "重启", "reboots": "重启", "rebooting": "重启",
+        "shutdown": "关机", "poweroff": "关机", "halt": "关机",
+        "disable": "禁用", "disables": "禁用", "disabling": "禁用",
+        "reset": "重置", "resets": "重置", "resetting": "重置",
+        "uninstall": "卸载", "uninstalls": "卸载", "uninstalling": "卸载",
+        "truncate": "截断/清空", "truncates": "截断/清空", "truncating": "截断/清空",
+        "clear": "清空", "clears": "清空", "clearing": "清空",
+        "terminate": "终止", "terminates": "终止", "terminating": "终止",
+        "revoke": "吊销", "revokes": "吊销", "revoking": "吊销",
+        "flush": "清空", "flushes": "清空", "flushing": "清空",
+        "rm": "删除", "del": "删除",
+    ]
+
+    static func warnings(toolName: String, argumentsJSON: String) -> [String] {
+        var result: [String] = []
+        for segment in nameSegments(toolName) {
+            if let label = destructiveVerbs[segment] {
+                let warning = "工具名含破坏性动作「\(segment)」（\(label)）"
+                if !result.contains(warning) { result.append(warning) }
+            }
+        }
+        for text in argumentStrings(argumentsJSON) {
+            for warning in AIDestructiveGuard.warnings(for: text)
+            where !result.contains(warning) {
+                result.append(warning)
+            }
+            if text.range(of: #"(?i)\b(drop\s+(table|database|schema|index)|truncate\s+table|delete\s+from)\b"#,
+                          options: .regularExpression) != nil {
+                let warning = "参数含破坏性 SQL（DROP/TRUNCATE/DELETE FROM）"
+                if !result.contains(warning) { result.append(warning) }
+            }
+        }
+        return result
+    }
+
+    static func isDestructive(toolName: String, argumentsJSON: String) -> Bool {
+        !warnings(toolName: toolName, argumentsJSON: argumentsJSON).isEmpty
+    }
+
+    /// 工具名拆段：下划线/连字符/点/斜杠/冒号/空格分隔 + 驼峰边界，全部小写。
+    static func nameSegments(_ toolName: String) -> [String] {
+        var segments: [String] = []
+        var current = ""
+        var previousWasLowerOrDigit = false
+        for ch in toolName {
+            if ch.isLetter || ch.isNumber {
+                if ch.isUppercase && previousWasLowerOrDigit && !current.isEmpty {
+                    segments.append(current.lowercased())
+                    current = ""
+                }
+                current.append(ch)
+                previousWasLowerOrDigit = ch.isLowercase || ch.isNumber
+            } else {
+                if !current.isEmpty { segments.append(current.lowercased()); current = "" }
+                previousWasLowerOrDigit = false
+            }
+        }
+        if !current.isEmpty { segments.append(current.lowercased()) }
+        return segments
+    }
+
+    /// 参数里全部字符串值（递归对象/数组）；非法 JSON 时整串当一段文本查。
+    private static func argumentStrings(_ argumentsJSON: String) -> [String] {
+        let trimmed = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [] }
+        guard let data = trimmed.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data,
+                                                              options: [.fragmentsAllowed])
+        else { return [argumentsJSON] }
+        var strings: [String] = []
+        collectStrings(parsed, into: &strings)
+        return strings
+    }
+
+    private static func collectStrings(_ value: Any, into strings: inout [String]) {
+        switch value {
+        case let dict as [String: Any]:
+            for element in dict.values { collectStrings(element, into: &strings) }
+        case let array as [Any]:
+            for element in array { collectStrings(element, into: &strings) }
+        case let string as String:
+            strings.append(string)
+        default:
+            break
+        }
     }
 }
 

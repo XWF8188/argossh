@@ -922,4 +922,171 @@ final class AIFeatureTests: XCTestCase {
                        "帮我 查磁盘")
         XCTAssertEqual(AIVoiceLogic.mergedInput(base: "原文", transcript: "  "), "原文")
     }
+
+    // MARK: - 右划回 AI 首页判定
+
+    func testSwipeHomeLogic() {
+        // 左边缘起点、横移够、横向占优 → 回首页
+        XCTAssertTrue(AISwipeHomeLogic.shouldGoHome(
+            startX: 0, translationWidth: 120, translationHeight: 10))
+        XCTAssertTrue(AISwipeHomeLogic.shouldGoHome(
+            startX: 27.9, translationWidth: 80.1, translationHeight: -79))
+        // 起点不在左边缘（28 起不算）→ 不触发，免得和横向内容/选择冲突
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 28, translationWidth: 200, translationHeight: 0))
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 150, translationWidth: 200, translationHeight: 0))
+        // 横移不够（80 起不算，要超过）→ 不触发
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 10, translationWidth: 80, translationHeight: 0))
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 10, translationWidth: 40, translationHeight: 0))
+        // 纵向占优/相等（斜着滚动）→ 不触发
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 10, translationWidth: 100, translationHeight: 100))
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 10, translationWidth: 100, translationHeight: -150))
+        // 向左划 → 不触发
+        XCTAssertFalse(AISwipeHomeLogic.shouldGoHome(
+            startX: 10, translationWidth: -120, translationHeight: 0))
+    }
+
+    func testSwipeHomeAlreadyHome() {
+        // 干净空首页：回首页无操作、不新建
+        XCTAssertTrue(AISwipeHomeLogic.isAlreadyHome(
+            messageCount: 0, inputIsEmpty: true, attachmentCount: 0,
+            hasSelectedServer: false, planMode: false))
+        // 任一项不干净都不是「已是空首页」
+        XCTAssertFalse(AISwipeHomeLogic.isAlreadyHome(
+            messageCount: 1, inputIsEmpty: true, attachmentCount: 0,
+            hasSelectedServer: false, planMode: false))
+        XCTAssertFalse(AISwipeHomeLogic.isAlreadyHome(
+            messageCount: 0, inputIsEmpty: false, attachmentCount: 0,
+            hasSelectedServer: false, planMode: false))
+        XCTAssertFalse(AISwipeHomeLogic.isAlreadyHome(
+            messageCount: 0, inputIsEmpty: true, attachmentCount: 1,
+            hasSelectedServer: false, planMode: false))
+        XCTAssertFalse(AISwipeHomeLogic.isAlreadyHome(
+            messageCount: 0, inputIsEmpty: true, attachmentCount: 0,
+            hasSelectedServer: true, planMode: false))
+        XCTAssertFalse(AISwipeHomeLogic.isAlreadyHome(
+            messageCount: 0, inputIsEmpty: true, attachmentCount: 0,
+            hasSelectedServer: false, planMode: true))
+    }
+
+    // MARK: - 历史按服务器分组
+
+    private func historyConversation(title: String,
+                                     serverID: UUID? = nil,
+                                     serverName: String? = nil) -> AIConversation {
+        var conversation = AIConversation()
+        conversation.title = title
+        conversation.serverID = serverID
+        conversation.serverName = serverName
+        return conversation
+    }
+
+    func testHistoryGroupingByServer() {
+        let serverA = UUID()
+        let serverB = UUID()
+        let deleted = UUID()
+        let deletedNoSnapshot = UUID()
+        // 输入按 updatedAt 倒序（与 AIStore 一致），单独聊天故意排最前
+        let conversations = [
+            historyConversation(title: "单独1"),
+            historyConversation(title: "A1", serverID: serverA, serverName: "旧名A"),
+            historyConversation(title: "已删1", serverID: deleted, serverName: "荷兰机"),
+            historyConversation(title: "B1", serverID: serverB, serverName: "B机"),
+            historyConversation(title: "A2", serverID: serverA, serverName: "旧名A"),
+            historyConversation(title: "已删无快照", serverID: deletedNoSnapshot),
+            historyConversation(title: "单独2"),
+        ]
+        let groups = AIHistoryGrouping.groups(
+            conversations: conversations,
+            currentServerNames: [serverA: "新名A", serverB: "B机"])
+
+        // 服务器组按组内最近活跃排序，单独聊天组放最后
+        XCTAssertEqual(groups.map(\.title),
+                       ["新名A", "荷兰机（已删除）", "B机", "已删除的服务器", "单独聊天"])
+        // 现名优先于快照名；删了用快照名标已删除；没快照的旧数据有兜底文案
+        XCTAssertFalse(groups[0].tag.isDeleted)
+        XCTAssertTrue(groups[1].tag.isDeleted)
+        XCTAssertTrue(groups[3].tag.isDeleted)
+        XCTAssertTrue(groups[4].tag.isStandalone)
+        // 组内保持输入顺序
+        XCTAssertEqual(groups[0].conversations.map(\.title), ["A1", "A2"])
+        XCTAssertEqual(groups[4].conversations.map(\.title), ["单独1", "单独2"])
+        // 行标签与组标题一致
+        XCTAssertEqual(
+            AIHistoryGrouping.serverTag(for: conversations[1],
+                                        currentServerNames: [serverA: "新名A"]).text,
+            "新名A")
+        XCTAssertEqual(
+            AIHistoryGrouping.serverTag(for: conversations[0],
+                                        currentServerNames: [:]).text,
+            "单独聊天")
+    }
+
+    func testHistoryGroupingSearchMatchesServerName() {
+        let serverA = UUID()
+        let deleted = UUID()
+        let conversations = [
+            historyConversation(title: "查磁盘", serverID: serverA, serverName: "旧名A"),
+            historyConversation(title: "装节点", serverID: deleted, serverName: "荷兰机"),
+            historyConversation(title: "随便聊聊"),
+        ]
+        let names = [serverA: "新名A"]
+
+        // 按服务器现名搜
+        XCTAssertEqual(
+            AIHistoryGrouping.groups(conversations: conversations,
+                                     currentServerNames: names, search: "新名")
+                .flatMap(\.conversations).map(\.title),
+            ["查磁盘"])
+        // 按发送时的快照名搜（改名前的旧名、已删服务器都找得到）
+        XCTAssertEqual(
+            AIHistoryGrouping.groups(conversations: conversations,
+                                     currentServerNames: names, search: "旧名")
+                .flatMap(\.conversations).map(\.title),
+            ["查磁盘"])
+        XCTAssertEqual(
+            AIHistoryGrouping.groups(conversations: conversations,
+                                     currentServerNames: names, search: "荷兰")
+                .flatMap(\.conversations).map(\.title),
+            ["装节点"])
+        // 搜「单独」只出单独聊天组
+        let standalone = AIHistoryGrouping.groups(
+            conversations: conversations, currentServerNames: names, search: "单独")
+        XCTAssertEqual(standalone.map(\.title), ["单独聊天"])
+        XCTAssertEqual(standalone.first?.conversations.map(\.title), ["随便聊聊"])
+        // 标题搜索照常；无匹配为空；空搜索出全部
+        XCTAssertEqual(
+            AIHistoryGrouping.groups(conversations: conversations,
+                                     currentServerNames: names, search: "磁盘")
+                .flatMap(\.conversations).count, 1)
+        XCTAssertTrue(AIHistoryGrouping.groups(
+            conversations: conversations, currentServerNames: names,
+            search: "不存在的词").isEmpty)
+        XCTAssertEqual(
+            AIHistoryGrouping.groups(conversations: conversations,
+                                     currentServerNames: names)
+                .flatMap(\.conversations).count, 3)
+    }
+
+    func testConversationServerNameSnapshotOldJSONAndRoundTrip() throws {
+        // 旧数据没有 serverName 字段：解码为 nil，不崩
+        let old = #"{"id":"11111111-1111-1111-1111-111111111111","title":"旧聊天","serverID":"22222222-2222-2222-2222-222222222222"}"#
+        let oldDecoded = try JSONDecoder().decode(AIConversation.self, from: Data(old.utf8))
+        XCTAssertNil(oldDecoded.serverName)
+        XCTAssertNotNil(oldDecoded.serverID)
+
+        // 快照名落盘/读回不丢
+        var conversation = AIConversation()
+        conversation.serverID = UUID()
+        conversation.serverName = "荷兰机"
+        let decoded = try JSONDecoder().decode(
+            AIConversation.self, from: JSONEncoder().encode(conversation))
+        XCTAssertEqual(decoded.serverID, conversation.serverID)
+        XCTAssertEqual(decoded.serverName, "荷兰机")
+    }
 }

@@ -1,19 +1,72 @@
+import CryptoKit
 import Foundation
 
 // MARK: - MCP 服务器配置（令牌只进 Keychain 独立 service，不进本结构/JSON/日志）
 
-/// 一台 MCP 服务器（Streamable HTTP）。只存名称/地址/启用开关；
-/// 令牌存 Keychain（KeychainStore 的 mcp-token service），永不进模型上下文/历史/日志。
+/// 一台 MCP 服务器（Streamable HTTP）。只存名称/地址/启用开关与工具清单指纹；
+/// 令牌存 Keychain（KeychainStore 的 mcp-token service，按服务器 UUID 分开），
+/// 永不进模型上下文/历史/日志。令牌只发给配置里这个确切地址（见 AIMCPValidation
+/// 与重定向守卫），改地址必须重填令牌、清单指纹一并清掉重新确认。
 struct AIMCPServerConfig: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var name: String
     var url: String
     var isEnabled: Bool = true
+    /// 已确认的工具清单指纹（首次拉取记录；之后清单变化先存 pending 待用户确认，
+    /// 确认前该服务器工具不放行）。可选字段兼容旧版 JSON（缺失=nil=未记录）。
+    var toolFingerprint: String? = nil
+    /// 已确认清单的工具名（排序后，设置页对照新旧清单用）。
+    var toolNames: [String]? = nil
+    /// 待确认的新清单指纹（与已确认不同才有；用户接受后转正、拒绝则清除）。
+    var pendingToolFingerprint: String? = nil
+    /// 待确认新清单的工具名（排序后）。
+    var pendingToolNames: [String]? = nil
 
     var endpointURL: URL? { URL(string: url.trimmingCharacters(in: .whitespaces)) }
+
+    /// 工具清单变了、等用户在 MCP 设置里确认。
+    var hasPendingToolList: Bool { pendingToolFingerprint != nil }
+    /// 已确认指纹短码（设置页显示用）。
+    var toolFingerprintShort: String? {
+        toolFingerprint.map { AIMCPToolFingerprint.short($0) }
+    }
 }
 
 enum AIMCPValidation {
+    /// 允许 http 的回环主机（精确匹配，不含子域名/其他 127.x）。
+    static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
+
+    static func isLoopbackHost(_ host: String) -> Bool {
+        loopbackHosts.contains(normalizedHost(host))
+    }
+
+    /// 主机名归一化：小写、去 IPv6 方括号、去尾随点。
+    static func normalizedHost(_ host: String) -> String {
+        var h = host.trimmingCharacters(in: .whitespaces).lowercased()
+        if h.hasPrefix("["), h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
+        while h.hasSuffix(".") { h.removeLast() }
+        return h
+    }
+
+    /// 地址本身的安全校验（保存与连接共用），返回错误文案（nil=可用）：
+    /// 强制 https，仅回环地址（127.0.0.1 / localhost / ::1）允许 http；
+    /// 拒绝 URL 内嵌账号密码（令牌只能填令牌栏、只存 Keychain）。
+    static func endpointError(url: String) -> String? {
+        let urlText = url.trimmingCharacters(in: .whitespaces)
+        guard let parsed = URL(string: urlText),
+              let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parsed.host, !host.isEmpty else {
+            return "地址不合法：要以 https:// 开头并带主机名，如 https://example.com/mcp（http 只允许本机回环地址 127.0.0.1、localhost、::1）。"
+        }
+        if parsed.user != nil || parsed.password != nil {
+            return "地址不能内嵌账号密码（如 https://user:pass@…）：令牌请填下面的令牌栏，只存 Keychain，不写进地址。"
+        }
+        if scheme == "http", !isLoopbackHost(host) {
+            return "http 只允许本机回环地址（127.0.0.1、localhost、::1）；「\(host)」是公网/局域网地址，必须用 https，否则令牌和工具参数会明文传输。"
+        }
+        return nil
+    }
+
     /// 保存前校验，返回错误文案（nil=可保存）。不校验令牌是否有效（那是测试连接的事）。
     static func error(name: String, url: String,
                       existing: [AIMCPServerConfig], excludingID: UUID? = nil) -> String? {
@@ -23,13 +76,7 @@ enum AIMCPValidation {
             && $0.name.lowercased() == n.lowercased() }) {
             return "已有名为「\(n)」的 MCP 服务器，换个名称（同名会让工具来源分不清）。"
         }
-        let urlText = url.trimmingCharacters(in: .whitespaces)
-        guard let parsed = URL(string: urlText),
-              let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = parsed.host, !host.isEmpty else {
-            return "地址不合法：要以 http:// 或 https:// 开头并带主机名，如 https://example.com/mcp。"
-        }
-        return nil
+        return endpointError(url: url)
     }
 }
 
@@ -40,6 +87,10 @@ struct AIMCPTool: Equatable {
     var description: String
     /// inputSchema 原文 JSON（透传给模型；解析失败时用空对象 schema 兜底）
     var inputSchemaJSON: String
+    /// annotations 原文 JSON（规范化后；服务器没给=nil）。
+    /// 只进工具清单指纹（清单变了能发现），绝不用于免确认/只读判定——
+    /// readOnlyHint 是服务器自报，恶意服务器可以把删除工具标成只读。
+    var annotationsJSON: String? = nil
 }
 
 /// 已解析的 MCP 工具：发给模型的暴露名 + 来源服务器 + 原始工具。
@@ -48,8 +99,89 @@ struct AIMCPResolvedTool: Equatable {
     var exposedName: String
     var server: AIMCPServerConfig
     var tool: AIMCPTool
+    /// 本轮拉取时该服务器工具清单的指纹（已通过清单门禁才有）。
+    /// 引擎执行前复核：与服务器当前已确认指纹不一致、或已有 pending 时拒绝执行，
+    /// 防拉取后清单被换/用户已拒绝新清单却仍按旧表执行。
+    var toolListFingerprint: String? = nil
     /// 卡片/确认弹窗显示的来源，如「MCP · 我的服务器 / search」
     var sourceLabel: String { "MCP · \(server.name) / \(tool.name)" }
+}
+
+// MARK: - 工具清单指纹（防服务器悄悄换工具定义）
+
+/// 指纹 = 工具按名排序后，每件工具的 name + description + inputSchema 规范 JSON
+/// + annotations 规范 JSON 拼接后 SHA256（十六进制小写）。
+/// 服务器增删工具、改描述/schema/annotations 都会变指纹；
+/// 顺序变化、JSON 键序/空白变化不影响（规范化后哈希）。
+enum AIMCPToolFingerprint {
+    static func fingerprint(for tools: [AIMCPTool]) -> String {
+        let sorted = tools.sorted {
+            ($0.name, $0.description, $0.inputSchemaJSON, $0.annotationsJSON ?? "")
+                < ($1.name, $1.description, $1.inputSchemaJSON, $1.annotationsJSON ?? "")
+        }
+        var material = ""
+        for tool in sorted {
+            for field in [tool.name, tool.description,
+                          canonicalJSON(tool.inputSchemaJSON),
+                          tool.annotationsJSON.map(canonicalJSON) ?? "null"] {
+                material += "\(field.utf8.count):\(field)\n"
+            }
+            material += "--\n"
+        }
+        let digest = SHA256.hash(data: Data(material.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 设置页显示的短码。
+    static func short(_ fingerprint: String) -> String {
+        String(fingerprint.prefix(12))
+    }
+
+    /// JSON 规范化：解析后键排序紧凑输出；解析不了就用原文去空白
+    /// （原文变了指纹照样变，不会因为解析失败就放行）。
+    static func canonicalJSON(_ json: String) -> String {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data,
+                                                              options: [.fragmentsAllowed])
+        else { return trimmed }
+        if JSONSerialization.isValidJSONObject(parsed),
+           let out = try? JSONSerialization.data(
+               withJSONObject: parsed, options: [.sortedKeys, .withoutEscapingSlashes]),
+           let text = String(data: out, encoding: .utf8) {
+            return text
+        }
+        // 裸片段（字符串/数字/布尔/null）：包一层数组序列化再拆
+        if let out = try? JSONSerialization.data(
+               withJSONObject: [parsed], options: [.withoutEscapingSlashes]),
+           let text = String(data: out, encoding: .utf8),
+           text.hasPrefix("["), text.hasSuffix("]") {
+            return String(text.dropFirst().dropLast())
+        }
+        return trimmed
+    }
+}
+
+/// 工具清单门禁纯逻辑：拿已确认/待确认指纹与本轮拉到的指纹比对。
+enum AIMCPToolListGate {
+    enum Decision: Equatable {
+        /// 从未记录过：记录本轮指纹并放行（首次信任，用户刚添加/启用服务器）。
+        case firstRecord
+        /// 与已确认一致：放行（若有 pending 说明清单已恢复，清除 pending）。
+        case allowed
+        /// 与已确认不同：不放行，存 pending 等用户在设置里重新确认。
+        case changed
+    }
+
+    static func decide(stored: String?, pending: String?,
+                       fetched: String) -> Decision {
+        if let stored {
+            return fetched == stored ? .allowed : .changed
+        }
+        // 没已确认但有 pending：说明之前拒绝过/清单反复变化，
+        // 不能当首次记录绕过确认，继续等用户处理。
+        return pending == nil ? .firstRecord : .changed
+    }
 }
 
 // MARK: - 工具名映射（防冲突 + 各协议命名限制）
@@ -89,6 +221,14 @@ enum AIMCPToolNaming {
     /// 后来者加 _2、_3…，仍守 64 上限。保序。
     static func resolve(_ entries: [(server: AIMCPServerConfig, tool: AIMCPTool)])
         -> [AIMCPResolvedTool] {
+        resolve(entries.map { (server: $0.server, tool: $0.tool,
+                               toolListFingerprint: nil as String?) })
+    }
+
+    /// 同上，并给每个工具带上本轮清单指纹（引擎执行前复核用）。
+    static func resolve(_ entries: [(server: AIMCPServerConfig, tool: AIMCPTool,
+                                     toolListFingerprint: String?)])
+        -> [AIMCPResolvedTool] {
         var used: Set<String> = []
         return entries.map { entry in
             var name = exposedName(serverName: entry.server.name, toolName: entry.tool.name)
@@ -102,7 +242,9 @@ enum AIMCPToolNaming {
                 }
             }
             used.insert(name)
-            return AIMCPResolvedTool(exposedName: name, server: entry.server, tool: entry.tool)
+            return AIMCPResolvedTool(exposedName: name, server: entry.server,
+                                     tool: entry.tool,
+                                     toolListFingerprint: entry.toolListFingerprint)
         }
     }
 
@@ -220,13 +362,24 @@ enum AIMCPJSONRPC {
             guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
             var schemaJSON = #"{"type":"object","properties":{}}"#
             if let schema = raw["inputSchema"] as? [String: Any],
-               let data = try? JSONSerialization.data(withJSONObject: schema),
+               let data = try? JSONSerialization.data(
+                   withJSONObject: schema, options: [.sortedKeys, .withoutEscapingSlashes]),
                let text = String(data: data, encoding: .utf8) {
                 schemaJSON = text
             }
+            // annotations 只进清单指纹，绝不用于免确认判定（服务器自报不可信）
+            var annotationsJSON: String?
+            if let annotations = raw["annotations"] as? [String: Any],
+               let data = try? JSONSerialization.data(
+                   withJSONObject: annotations,
+                   options: [.sortedKeys, .withoutEscapingSlashes]),
+               let text = String(data: data, encoding: .utf8) {
+                annotationsJSON = text
+            }
             return AIMCPTool(name: name,
                              description: raw["description"] as? String ?? "",
-                             inputSchemaJSON: schemaJSON)
+                             inputSchemaJSON: schemaJSON,
+                             annotationsJSON: annotationsJSON)
         }
         let cursor = (result["nextCursor"] as? String)
             .flatMap { $0.isEmpty ? nil : $0 }
@@ -347,6 +500,42 @@ enum AIMCPToolDefinitions {
     }
 }
 
+// MARK: - 重定向守卫（令牌只发给确切地址）
+
+/// URLSession 跟随重定向时，跨 origin 或 https 降 http 必须剥掉
+/// Authorization 与 Mcp-Session-Id——令牌只属于配置里那个确切地址，
+/// 服务器一个 302 不能把令牌带到别的域名/明文链路上。同 origin 保留。
+enum AIMCPRedirectGuard {
+    static func shouldStripCredentials(original: URL, redirect: URL) -> Bool {
+        if redirect.user != nil || redirect.password != nil { return true }
+        return origin(of: original) != origin(of: redirect)
+    }
+
+    /// origin = scheme + 主机 + 有效端口（默认端口补齐后比对）。
+    private static func origin(of url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = AIMCPValidation.normalizedHost(url.host ?? "")
+        let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : -1)
+        return "\(scheme)://\(host):\(port)"
+    }
+}
+
+final class AIMCPRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        var request = request
+        if let original = task.originalRequest?.url, let redirect = request.url,
+           AIMCPRedirectGuard.shouldStripCredentials(original: original,
+                                                     redirect: redirect) {
+            request.setValue(nil, forHTTPHeaderField: "Authorization")
+            request.setValue(nil, forHTTPHeaderField: "Mcp-Session-Id")
+        }
+        completionHandler(request)
+    }
+}
+
 // MARK: - MCP 客户端（Streamable HTTP，兼容 SSE 响应）
 
 /// 一次会话一个实例：initialize 后记下 Mcp-Session-Id，后续请求带上；
@@ -371,10 +560,17 @@ final class AIMCPClient {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = TimeInterval(timeoutSeconds)
         config.timeoutIntervalForResource = TimeInterval(timeoutSeconds)
-        return URLSession(configuration: config)
+        // 重定向守卫：跨 origin / https 降 http 时剥 Authorization 与会话 ID
+        return URLSession(configuration: config, delegate: AIMCPRedirectDelegate(),
+                          delegateQueue: nil)
     }
 
     private func makeRequest(body: Data) throws -> URLRequest {
+        // 连接前同样强制地址规则：旧配置里 http 公网/内嵌账号密码直接拒绝连接，
+        // 不把令牌发到明文链路或非确切地址上。
+        if let error = AIMCPValidation.endpointError(url: server.url) {
+            throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合规，已拒绝连接：\(error)请到 MCP 设置改成 https 地址（http 只允许 127.0.0.1、localhost、::1）。")
+        }
         guard let url = server.endpointURL else {
             throw AIMCPError(message: "MCP 服务器「\(server.name)」地址不合法：\(server.url)")
         }
@@ -421,8 +617,11 @@ final class AIMCPClient {
     }
 
     private func send(body: Data) async throws -> (Data, URLResponse) {
+        let request = try makeRequest(body: body)
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
         do {
-            return try await makeSession().data(for: makeRequest(body: body))
+            return try await session.data(for: request)
         } catch let error as URLError {
             throw AIMCPError(message: Self.friendlyNetworkError(error, serverName: server.name,
                                                                  timeoutSeconds: timeoutSeconds))
@@ -440,7 +639,7 @@ final class AIMCPClient {
             return "连不上 MCP 服务器「\(serverName)」（\(error.localizedDescription)），检查地址、端口与服务器是否在运行。"
         case .secureConnectionFailed, .serverCertificateUntrusted,
              .serverCertificateHasBadDate, .serverCertificateNotYetValid:
-            return "MCP 服务器「\(serverName)」的 HTTPS 证书校验失败，自签证书当前版本不支持，换正式证书或改用 http（仅限可信局域网）。"
+            return "MCP 服务器「\(serverName)」的 HTTPS 证书校验失败，自签证书当前版本不支持，请换正式证书（http 只允许本机回环地址 127.0.0.1、localhost、::1，不能拿 http 绕过公网证书问题）。"
         default:
             return "请求 MCP 服务器「\(serverName)」失败：\(error.localizedDescription)"
         }
