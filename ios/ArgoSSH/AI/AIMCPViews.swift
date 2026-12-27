@@ -32,10 +32,13 @@ struct AIMCPServersView: View {
                                                      : GlassTheme.readableSecondary)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(server.name).font(.headline)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Text(verbatim: server.url)
                                         .font(.caption)
                                         .foregroundStyle(GlassTheme.readableSecondary)
-                                        .lineLimit(1).minimumScaleFactor(0.6)
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .minimumScaleFactor(0.85)
                                     if AIMCPValidation.usesPrivateHTTP(url: server.url) {
                                         Text(L10n.t("mcpv.privateHttpBadge", language))
                                             .font(.caption2)
@@ -130,11 +133,22 @@ struct AIMCPToolListChangeWarning: View {
             Text(L10n.t("mcpv.listChangedNote", language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
-            HStack(spacing: 8) {
-                Button(L10n.t("mcpv.acceptList", language)) { ai.acceptPendingMCPTools(server) }
-                    .buttonStyle(.glass)
-                Button(L10n.t("mcpv.rejectDisable", language), role: .destructive) {
+            AdaptiveButtonPair(spacing: 8) {
+                Button { ai.acceptPendingMCPTools(server) } label: {
+                    Text(L10n.t("mcpv.acceptList", language))
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.glass)
+            } second: {
+                Button(role: .destructive) {
                     ai.rejectPendingMCPTools(server, disable: true)
+                } label: {
+                    Text(L10n.t("mcpv.rejectDisable", language))
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.glass)
             }
@@ -255,7 +269,7 @@ struct AIMCPServerEditView: View {
                             Text(L10n.t("mcpv.tokenNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Toggle(L10n.t("mcpv.enableToggle", language), isOn: $server.isEnabled)
+                            AdaptiveToggle(L10n.t("mcpv.enableToggle", language), isOn: $server.isEnabled)
                                 .tint(GlassTheme.accent)
                             Text(L10n.t("mcpv.disableNote", language))
                                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
@@ -288,6 +302,9 @@ struct AIMCPServerEditView: View {
                             } label: {
                                 Label(L10n.t("aiset.testConnection", language),
                                       systemImage: "bolt.horizontal.circle")
+                                    .lineLimit(2).minimumScaleFactor(0.85)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
                             }
                             .buttonStyle(.glass)
                             .disabled(busy || validationError != nil)
@@ -314,6 +331,8 @@ struct AIMCPServerEditView: View {
                     if !isNew {
                         Button(role: .destructive) { confirmDelete = true } label: {
                             Label(L10n.t("mcpv.deleteServer", language), systemImage: "trash")
+                                .lineLimit(2).minimumScaleFactor(0.85)
+                                .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)

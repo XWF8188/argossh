@@ -113,11 +113,13 @@ struct CommandSnippetListView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(snippet.title)
                                         .font(.headline)
+                                        .lineLimit(2)
                                         .foregroundStyle(.primary)
                                     Text(snippet.command)
                                         .font(.subheadline.monospaced())
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .minimumScaleFactor(0.85)
                                 }
                                 .padding(.vertical, 4)
                             }
@@ -172,6 +174,8 @@ struct CommandSnippetListView: View {
                      : L10n.t("snip.hintDisconnected", language))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(10)
             }
             .sheet(isPresented: $adding) {
@@ -197,6 +201,8 @@ struct CommandSnippetEditor: View {
     var onSave: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    /// 命令编辑区最小高（固定小字体）。
+    private let editorMinHeight: CGFloat = 96
 
     private var valid: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -212,7 +218,7 @@ struct CommandSnippetEditor: View {
                 Section(L10n.t("snip.commandSection", language)) {
                     TextEditor(text: $command)
                         .font(.body.monospaced())
-                        .frame(minHeight: 120)
+                        .frame(minHeight: editorMinHeight)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                 }

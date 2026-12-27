@@ -26,7 +26,9 @@ struct AboutSettingsSection: View {
         } label: {
             HStack {
                 Label(title, systemImage: icon)
-                Spacer()
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
@@ -50,28 +52,36 @@ struct AboutAppView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: GlassTheme.cardSpacing) {
-                // 居中图标 + 名称 + 版本 + 一句话简介（布局借鉴 Wen 截图）
-                VStack(spacing: 10) {
-                    appIcon
-                        .frame(width: 96, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    Text("ArgoSSH")
-                        .font(.title.bold())
-                    Text(String(format: L10n.t("about.version", language), appVersionText))
-                        .foregroundStyle(GlassTheme.readableSecondary)
+                // 图标与名称/版本横排填满，简介整行在下，不留大块空缺
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 14) {
+                        appIcon
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("ArgoSSH")
+                                .font(.title.bold())
+                            Text(String(format: L10n.t("about.version", language), appVersionText))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(GlassTheme.readableSecondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
                     Text(L10n.t("about.intro", language))
                         .font(.callout)
                         .foregroundStyle(GlassTheme.readableSecondary)
-                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 GlassCard(title: L10n.t("about.links", language)) {
-                    linkRow(L10n.t("about.homepage", language), icon: "globe",
-                            url: "https://argossh.weibreeze.com")
-                }
-                GlassCard(title: L10n.t("about.acknowledgements", language)) {
+                    VStack(spacing: 0) {
+                        linkRow(L10n.t("about.homepage", language), icon: "globe",
+                                url: "https://argossh.weibreeze.com")
+                        GlassDivider()
+                    }
+                    Text(L10n.t("about.acknowledgements", language))
+                        .font(.headline)
                     Text(L10n.t("about.ackBody", language))
                         .font(.callout)
                 }
@@ -104,7 +114,9 @@ struct AboutAppView: View {
         Link(destination: URL(string: url)!) {
             HStack {
                 Label(title, systemImage: icon)
-                Spacer()
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 Image(systemName: "arrow.up.right.square")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)

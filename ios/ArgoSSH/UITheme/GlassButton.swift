@@ -37,7 +37,8 @@ struct GlassButton: View {
                 }
                 Text(title)
                     .font(.app(size: m.fontSize, weight: .semibold))
-                    .lineLimit(1)
+                    .lineLimit(2).minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
                 if let icon, iconPosition == .end {
                     Image(systemName: icon)
                         .font(.system(size: m.iconSize, weight: .semibold))
@@ -45,7 +46,7 @@ struct GlassButton: View {
             }
             .foregroundStyle(paneTint != nil ? .white : (tint ?? themeManager.accentForeground))
             .padding(.horizontal, m.hPadding)
-            .frame(height: m.height)
+            .frame(minHeight: m.height)
             .contentShape(Capsule())
         }
         .buttonStyle(LiquidGlassPressStyle(swell: 1.03))

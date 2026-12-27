@@ -26,38 +26,36 @@ struct ServerStatusSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let status {
-                HStack(spacing: 14) {
-                    StatusRing(label: "CPU", percent: status.cpuPercent,
-                               fixedColor: GlassTheme.statusBlue,
-                               level: level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
-                    StatusRing(label: L10n.t("status.memory", language), percent: status.memPercent,
-                               fixedColor: GlassTheme.statusPurple,
-                               level: level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
-                    StatusRing(label: L10n.t("status.disk", language), percent: status.diskPercent,
-                               fixedColor: GlassTheme.statusPink,
-                               level: level(percent: status.diskPercent, yellow: diskYellow, red: diskRed))
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("↑ \(ServerStatus.formatBytes(status.netTxBytesPerSec))/s")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(GlassTheme.statusPink)
-                        Text("↓ \(ServerStatus.formatBytes(status.netRxBytesPerSec))/s")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(GlassTheme.statusCyan)
-                        Text(L10n.t("status.network", language))
-                            .font(.caption)
-                            .foregroundStyle(GlassTheme.readableSecondary)
+                // 圆环+网速+刷新同排填满；长语言网速标签放不下才上下排
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        statusRings(status)
+                        Spacer(minLength: 0)
+                        networkStack(status)
+                        Spacer(minLength: 0)
+                        refreshButton
                     }
-                    Spacer()
-                    refreshButton
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            statusRings(status)
+                            Spacer(minLength: 0)
+                        }
+                        HStack(spacing: 8) {
+                            networkStack(status)
+                            Spacer(minLength: 0)
+                            refreshButton
+                        }
+                    }
                 }
                 Text(detailLine(status))
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .lineLimit(detailed ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if detailed {
                     Text(L10n.tf("status.detailLine", language, ServerStatus.formatKB(status.memUsedKB), ServerStatus.formatKB(status.memTotalKB), ServerStatus.formatKB(status.diskUsedKB), ServerStatus.formatKB(status.diskTotalKB), ServerStatus.formatBytes(Double(status.netTxTotalBytes)), ServerStatus.formatBytes(Double(status.netRxTotalBytes))))
                         .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(GlassTheme.readableSecondary)
                 }
             } else if let errorMessage {
@@ -67,7 +65,8 @@ struct ServerStatusSection: View {
                     Text(errorMessage)
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
-                        .lineLimit(3)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     refreshButton
                 }
@@ -77,6 +76,7 @@ struct ServerStatusSection: View {
                     Text(L10n.t("status.loading", language))
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
             }
@@ -101,6 +101,38 @@ struct ServerStatusSection: View {
         return StatusThresholds.level(percent: percent, yellow: yellow, red: red)
     }
 
+    @ViewBuilder
+    private func statusRings(_ status: ServerStatus) -> some View {
+        StatusRing(label: "CPU", percent: status.cpuPercent,
+                   fixedColor: GlassTheme.statusBlue,
+                   level: level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
+        StatusRing(label: L10n.t("status.memory", language), percent: status.memPercent,
+                   fixedColor: GlassTheme.statusPurple,
+                   level: level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
+        StatusRing(label: L10n.t("status.disk", language), percent: status.diskPercent,
+                   fixedColor: GlassTheme.statusPink,
+                   level: level(percent: status.diskPercent, yellow: diskYellow, red: diskRed))
+    }
+
+    private func networkStack(_ status: ServerStatus) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("↑ \(ServerStatus.formatBytes(status.netTxBytesPerSec))/s")
+                .font(.subheadline.bold())
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(GlassTheme.statusPink)
+            Text("↓ \(ServerStatus.formatBytes(status.netRxBytesPerSec))/s")
+                .font(.subheadline.bold())
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(GlassTheme.statusCyan)
+            Text(L10n.t("status.network", language))
+                .font(.caption)
+                .lineLimit(2).minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(GlassTheme.readableSecondary)
+        }
+        .layoutPriority(1)
+    }
+
     private var refreshButton: some View {
         Button {
             localToken += 1
@@ -112,6 +144,7 @@ struct ServerStatusSection: View {
             }
         }
         .buttonStyle(.glass)
+        .frame(width: 44, height: 44)
         .accessibilityLabel(L10n.t("status.refresh", language))
     }
 
@@ -162,9 +195,11 @@ struct StatusRing: View {
 
     /// 线条与数字共用的颜色：阈值色优先，否则固定色。
     private var mainColor: Color { level?.color ?? fixedColor }
+    private let ringSize: CGFloat = 48
+    private let labelWidth: CGFloat = 54
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             ZStack {
                 Circle()
                     .stroke(Color.primary.opacity(0.12), lineWidth: 6)
@@ -175,13 +210,20 @@ struct StatusRing: View {
                     .shadow(color: mainColor.opacity(0.35), radius: 2)
                 Text("\(Int(percent.rounded()))%")
                     .font(.caption.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(mainColor)
             }
-            .frame(width: 52, height: 52)
+            .frame(width: ringSize, height: ringSize)
             .animation(.easeInOut(duration: 0.4), value: percent)
             .animation(.easeInOut(duration: 0.45), value: level)
             Text(label)
                 .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: labelWidth)
                 .foregroundStyle(GlassTheme.readableSecondary)
         }
     }
@@ -202,6 +244,8 @@ struct StatusThresholdSettingsSection: View {
     /// 正在手输的阈值（点百分比弹出）；nil 表示没在编辑，取消不改任何值。
     @State private var editing: ThresholdEditTarget?
     @State private var editDraft = ""
+    private let sliderLabelWidth: CGFloat = 104
+    private let sliderValueWidth: CGFloat = 48
 
     /// 一次手输的目标：哪个指标的哪条线。标题在点按时拼好存下。
     private struct ThresholdEditTarget: Identifiable {
@@ -214,7 +258,7 @@ struct StatusThresholdSettingsSection: View {
     var body: some View {
         GlassCard(title: L10n.t("settings.statusThresholds", language),
                   collapseKey: "statusThresholds", defaultExpanded: false) {
-            Toggle(isOn: $enabled) {
+            AdaptiveToggle(isOn: $enabled) {
                 Label(L10n.t("thresholds.enable", language), systemImage: "gauge.with.dots.needle.67percent")
             }
             .tint(GlassTheme.accent)
@@ -224,11 +268,19 @@ struct StatusThresholdSettingsSection: View {
             Text(L10n.t("thresholds.desc", language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
-            HStack(spacing: 14) {
-                legendDot(color: GlassTheme.statusGreen, key: "thresholds.normal")
-                legendDot(color: GlassTheme.statusYellow, key: "thresholds.high")
-                legendDot(color: GlassTheme.statusRed, key: "thresholds.critical")
-                Spacer()
+            // 图例三项：长语言同排放不下改竖排，不缩字硬挤
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    legendDot(color: GlassTheme.statusGreen, key: "thresholds.normal")
+                    legendDot(color: GlassTheme.statusYellow, key: "thresholds.high")
+                    legendDot(color: GlassTheme.statusRed, key: "thresholds.critical")
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    legendDot(color: GlassTheme.statusGreen, key: "thresholds.normal")
+                    legendDot(color: GlassTheme.statusYellow, key: "thresholds.high")
+                    legendDot(color: GlassTheme.statusRed, key: "thresholds.critical")
+                }
             }
 
             GlassDivider()
@@ -293,6 +345,8 @@ struct StatusThresholdSettingsSection: View {
             Circle().fill(color).frame(width: 10, height: 10)
             Text(L10n.t(key, language))
                 .font(.footnote)
+                .lineLimit(2).minimumScaleFactor(0.85)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(GlassTheme.readableSecondary)
         }
     }
@@ -319,34 +373,73 @@ struct StatusThresholdSettingsSection: View {
         .opacity(enabled ? 1 : 0.55)
     }
 
+    @ViewBuilder
     private func sliderRow(metric: StatusMetric, metricTitle: String, isYellow: Bool,
                            labelKey: String, tint: Color, value: Int,
                            binding: Binding<Double>) -> some View {
-        HStack(spacing: 10) {
-            Text(L10n.t(labelKey, language))
-                .font(.subheadline)
-                .frame(width: 80, alignment: .leading)
-            Slider(value: binding, in: 0...100, step: 1)
-                .tint(tint)
-                .accessibilityLabel(L10n.t(labelKey, language))
-                .accessibilityValue("\(value)%")
-            // 百分比可点：弹出数字输入直接改（总开关关时整块 disabled，点不动）。
-            Button {
-                editDraft = "\(value)"
-                editing = ThresholdEditTarget(
-                    metric: metric, isYellow: isYellow,
-                    title: "\(metricTitle) · \(L10n.t(labelKey, language))")
-            } label: {
-                Text("\(value)%")
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(GlassTheme.accent)
-                    .frame(width: 48, alignment: .trailing)
-                    .contentShape(Rectangle())
+        // 只按语言文案长度自适应：长标签改标签行+滑杆全宽，
+        // 短标签同排紧凑填满，不预留空缺。
+        if L10n.t(labelKey, language).count > 14 {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    sliderLabel(labelKey)
+                    Spacer(minLength: 8)
+                    sliderValueButton(metric: metric, metricTitle: metricTitle,
+                                      isYellow: isYellow, labelKey: labelKey,
+                                      value: value)
+                }
+                sliderControl(labelKey: labelKey, tint: tint,
+                              value: value, binding: binding)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(metricTitle) \(L10n.t(labelKey, language)) \(value)%")
+        } else {
+            HStack(spacing: 10) {
+                sliderLabel(labelKey)
+                    .frame(minWidth: 48, maxWidth: sliderLabelWidth, alignment: .leading)
+                    .layoutPriority(1)
+                sliderControl(labelKey: labelKey, tint: tint,
+                              value: value, binding: binding)
+                sliderValueButton(metric: metric, metricTitle: metricTitle,
+                                  isYellow: isYellow, labelKey: labelKey,
+                                  value: value)
+            }
         }
+    }
+
+    private func sliderLabel(_ labelKey: String) -> some View {
+        Text(L10n.t(labelKey, language))
+            .font(.subheadline)
+            .lineLimit(2).minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func sliderControl(labelKey: String, tint: Color, value: Int,
+                               binding: Binding<Double>) -> some View {
+        Slider(value: binding, in: 0...100, step: 1)
+            .tint(tint)
+            .accessibilityLabel(L10n.t(labelKey, language))
+            .accessibilityValue("\(value)%")
+    }
+
+    /// 百分比可点：弹出数字输入直接改（总开关关时整块 disabled，点不动）。
+    private func sliderValueButton(metric: StatusMetric, metricTitle: String,
+                                   isYellow: Bool, labelKey: String,
+                                   value: Int) -> some View {
+        Button {
+            editDraft = "\(value)"
+            editing = ThresholdEditTarget(
+                metric: metric, isYellow: isYellow,
+                title: "\(metricTitle) · \(L10n.t(labelKey, language))")
+        } label: {
+            Text("\(value)%")
+                .font(.subheadline)
+                .monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .foregroundStyle(GlassTheme.accent)
+                .frame(width: sliderValueWidth, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(metricTitle) \(L10n.t(labelKey, language)) \(value)%")
     }
 
     /// 拖黄线：写回时把红线一并修正（拖过红线时红线自动让开）。

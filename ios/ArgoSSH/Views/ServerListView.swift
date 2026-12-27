@@ -17,7 +17,7 @@ struct ServerListView: View {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
                     if store.servers.isEmpty {
                         emptyState
-                            .padding(.top, 60)
+                            .padding(.top, 32)
                     } else {
                         LazyVStack(spacing: GlassTheme.cardSpacing) {
                             ForEach(store.servers) { server in
@@ -92,24 +92,26 @@ struct ServerListView: View {
 
     private var emptyState: some View {
         GlassCard {
-            VStack(spacing: 12) {
+            VStack(spacing: 8) {
                 Image(systemName: "server.rack")
                     .font(.largeTitle)
                     .foregroundStyle(GlassTheme.accent)
                 Text(L10n.t("servers.empty", language))
                     .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(L10n.t("servers.emptyHint", language))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(GlassTheme.readableSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .padding(.vertical, 6)
         }
     }
 
     private func serverRow(_ server: ServerProfile) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 NavigationLink {
                     DeployView(server: server, scrollSensor: scrollSensor).id(server.id)  // 每台独立页面状态，防止串台
                 } label: {
@@ -120,12 +122,15 @@ struct ServerListView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(server.displayName)
                                 .font(.headline)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                                 .foregroundStyle(.primary)
                             Text(verbatim: "\(server.username)@\(server.host):\(server.port)")
                                 .font(.subheadline)
                                 .foregroundStyle(GlassTheme.readableSecondary)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.5)
+                                .truncationMode(.middle)
+                                .minimumScaleFactor(0.75)
                                 .allowsTightening(true)
                         }
                         Spacer()
@@ -211,6 +216,8 @@ struct ServerEditView: View {
     @State private var showPassphrase = false
     @State private var errorMessage: String?
     @State private var showDeleteConfirm = false
+    private let portFieldWidth: CGFloat = 80
+    private let privateKeyEditorMinHeight: CGFloat = 110
 
     private let isNew: Bool
 
@@ -236,15 +243,7 @@ struct ServerEditView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .glassField()
-                            HStack {
-                                Text(L10n.t("server.sshPort", language))
-                                Spacer()
-                                TextField("22", text: $portText)
-                                    .keyboardType(.numberPad)
-                                    .multilineTextAlignment(.trailing)
-                                    .frame(width: 110)
-                                    .glassField()
-                            }
+                            portRow
                         }
                     }
 
@@ -258,14 +257,9 @@ struct ServerEditView: View {
                                 .autocorrectionDisabled()
                                 .glassField()
 
-                            // 密码与私钥可同时保存；优先顺序决定先试哪种，失败自动回退
-                            Picker(L10n.t("server.authPriority", language), selection: $draft.authPriority) {
-                                Text(L10n.t("server.privateKeyFirst", language))
-                                    .tag(SSHAuthPriority.privateKeyFirst)
-                                Text(L10n.t("server.passwordFirst", language))
-                                    .tag(SSHAuthPriority.passwordFirst)
-                            }
-                            .pickerStyle(.segmented)
+                            // 密码与私钥可同时保存；优先顺序决定先试哪种，失败自动回退。
+                            // 长语言分段放不下时改菜单行，放得下保持分段填满。
+                            authPriorityPicker
 
                             HStack(spacing: 8) {
                                 Group {
@@ -300,6 +294,7 @@ struct ServerEditView: View {
                                              ? L10n.t("server.privateKeyEmpty", language)
                                              : L10n.t("server.privateKeySaved", language))
                                             .foregroundStyle(GlassTheme.readableSecondary)
+                                            .lineLimit(2)
                                             .multilineTextAlignment(.leading)
                                         Spacer()
                                     }
@@ -320,7 +315,7 @@ struct ServerEditView: View {
                             if showPrivateKey {
                                 TextEditor(text: $privateKey)
                                     .font(.system(.caption, design: .monospaced))
-                                    .frame(minHeight: 130)
+                                    .frame(minHeight: privateKeyEditorMinHeight)
                                     .scrollContentBackground(.hidden)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
@@ -373,6 +368,8 @@ struct ServerEditView: View {
                             showDeleteConfirm = true
                         } label: {
                             Label(L10n.t("servers.deleteThis", language), systemImage: "trash")
+                                .lineLimit(2).minimumScaleFactor(0.85)
+                                .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
@@ -383,6 +380,7 @@ struct ServerEditView: View {
                     if let errorMessage {
                         GlassCard {
                             Label(errorMessage, systemImage: "exclamationmark.triangle")
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(GlassTheme.statusRed)
                         }
                     }
@@ -411,6 +409,63 @@ struct ServerEditView: View {
                     Button(L10n.t("common.save", language)) { save() }
                 }
             }
+        }
+    }
+
+    /// 端口行：横排优先，长标签放不下改上下排全宽。
+    @ViewBuilder
+    private var portRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(L10n.t("server.sshPort", language))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                portField.frame(width: portFieldWidth)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.t("server.sshPort", language))
+                    .fixedSize(horizontal: false, vertical: true)
+                portField.frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var portField: some View {
+        TextField("22", text: $portText)
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .glassField()
+    }
+
+    @ViewBuilder
+    private var authPriorityPicker: some View {
+        ViewThatFits(in: .horizontal) {
+            Picker(L10n.t("server.authPriority", language), selection: $draft.authPriority) {
+                Text(L10n.t("server.privateKeyFirst", language))
+                    .tag(SSHAuthPriority.privateKeyFirst)
+                Text(L10n.t("server.passwordFirst", language))
+                    .tag(SSHAuthPriority.passwordFirst)
+            }
+            .pickerStyle(.segmented)
+            authPriorityMenuRow
+        }
+    }
+
+    private var authPriorityMenuRow: some View {
+        HStack(spacing: 8) {
+            Text(L10n.t("server.authPriority", language))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Picker(L10n.t("server.authPriority", language), selection: $draft.authPriority) {
+                Text(L10n.t("server.privateKeyFirst", language))
+                    .tag(SSHAuthPriority.privateKeyFirst)
+                Text(L10n.t("server.passwordFirst", language))
+                    .tag(SSHAuthPriority.passwordFirst)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
         }
     }
 

@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 /// Liquid Glass 主题层（iOS 26+ 原生 API）。
-/// 统一尺度：页面边距 16、卡片间距 14、卡片圆角 24、卡内边距 16。
+/// 统一尺度：页面边距 14、卡片间距 12、卡片圆角 24、卡内边距 14。
+/// 全 App 固定小字体，布局只随语言文案长度自适应：横排优先、
+/// 放不下才上下排，不为长语言预留空缺。
 /// 原则：玻璃不叠玻璃——卡片是玻璃，卡内的输入框/代码块只用半透明填充，不再套 glassEffect。
 /// 显示模式：日间 / 夜间 / 跟随系统，存 AppStorage("appearance")。
 enum AppearanceMode: String, CaseIterable {
@@ -30,10 +32,10 @@ enum AppearanceMode: String, CaseIterable {
 }
 
 enum GlassTheme {
-    static let pagePadding: CGFloat = 16
-    static let cardSpacing: CGFloat = 14
+    static let pagePadding: CGFloat = 14
+    static let cardSpacing: CGFloat = 12
     static let cardRadius: CGFloat = 24
-    static let cardPadding: CGFloat = 16
+    static let cardPadding: CGFloat = 14
     /// 人体工程学色彩（WCAG 对比度审计后）：日间加深、夜间柔化降饱和，
     /// 卡面各强度下正文 ≥4.5:1；主文字不用纯黑/纯白防眩光。
     static func uiColor(light: String, dark: String, alpha: CGFloat = 1) -> UIColor {
@@ -142,7 +144,7 @@ struct GlassCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if let title {
                 if isCollapsible {
                     Button {
@@ -151,15 +153,17 @@ struct GlassCard<Content: View>: View {
                         HStack(spacing: 8) {
                             Text(title)
                                 .font(.headline)
-                            Spacer()
+                                .lineLimit(3)
+                                .minimumScaleFactor(0.85)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
                             Image(systemName: "chevron.down")
                                 .font(.footnote.bold())
                                 .foregroundStyle(GlassTheme.readableSecondary)
                                 .rotationEffect(.degrees(expanded ? 0 : -90))
                         }
-                        // 热区至少 44pt 高：原来只有标题文字一行约 22pt，
-                        // 卡片上下内边距点不到，真机表现为按多次无效
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        // 折叠整卡有覆盖层可点，标题行 32 高足够，不撑空缺
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -167,6 +171,9 @@ struct GlassCard<Content: View>: View {
                 } else {
                     Text(title)
                         .font(.headline)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -175,12 +182,14 @@ struct GlassCard<Content: View>: View {
                 if let footer {
                     Text(footer)
                         .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .padding(GlassTheme.cardPadding)
+        .padding(.horizontal, GlassTheme.cardPadding)
+        .padding(.vertical, showsContent ? GlassTheme.cardPadding : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .themedGlassCard(cornerRadius: GlassTheme.cardRadius, shadow: shadow)
         // 折叠时整卡可点（含内边距与玻璃面）：覆盖层在最上，
@@ -204,7 +213,7 @@ struct GlassFieldModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.04))
@@ -261,6 +270,11 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
+                // 3 行兜底：长语言先换行长高，不截断关键文字
+                .lineLimit(3)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
+                .frame(minHeight: 24)
                 .foregroundStyle(isEnabled ? foreground : GlassTheme.solidButtonDisabledText)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -270,6 +284,64 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
                 )
                 .contentShape(Capsule(style: .continuous))
                 .opacity(configuration.isPressed ? 0.82 : 1)
+        }
+    }
+}
+
+/// 自适应开关行：标签强制换行不截断（8 语长文案时
+/// 开关不挤压文字，与部署页 deployToggle 同口径）。空标签的纯开关
+/// （列表行右侧）仍用系统 Toggle，不走这里。
+struct AdaptiveToggle<Label: View>: View {
+    @Binding var isOn: Bool
+    var label: Label
+
+    init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {
+        _isOn = isOn
+        self.label = label()
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            label
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+extension AdaptiveToggle where Label == Text {
+    init(_ title: String, isOn: Binding<Bool>) {
+        self.init(isOn: isOn) { Text(title) }
+    }
+}
+
+/// 双按钮组：固定小字体下只按语言文案实际宽度自适应。
+/// 短文案并排等宽填满一行、不留空缺；长文案（德/法/西等）
+/// 并排会挤压时才上下排全宽。两个按钮标签须自带
+/// frame(maxWidth: .infinity) 以便两种排法都填满。
+struct AdaptiveButtonPair<First: View, Second: View>: View {
+    var spacing: CGFloat = 10
+    var first: First
+    var second: Second
+
+    init(spacing: CGFloat = 10,
+         @ViewBuilder first: () -> First,
+         @ViewBuilder second: () -> Second) {
+        self.spacing = spacing
+        self.first = first()
+        self.second = second()
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: spacing) {
+                first
+                second
+            }
+            VStack(spacing: spacing) {
+                first
+                second
+            }
         }
     }
 }

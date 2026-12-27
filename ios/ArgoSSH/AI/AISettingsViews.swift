@@ -25,14 +25,17 @@ struct AIModelSettingsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(provider.name).font(.headline)
+                                            .lineLimit(1).truncationMode(.tail)
                                         Text(provider.protocolKind.title)
                                             .font(.caption2)
+                                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 6).padding(.vertical, 2)
                                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                                     }
                                     Text(provider.baseURL)
                                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
-                                        .lineLimit(1).minimumScaleFactor(0.6)
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .minimumScaleFactor(0.85)
                                 }
                                 Spacer()
                                 Button { editing = provider } label: {
@@ -51,10 +54,12 @@ struct AIModelSettingsView: View {
                                               ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(isActive(provider, model)
                                                              ? GlassTheme.accent : GlassTheme.readableSecondary)
-                                        Text(model).foregroundStyle(.primary).lineLimit(1)
+                                        Text(model).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
                                         Spacer()
                                         if isActive(provider, model) {
                                             Text(L10n.t("aiset.inUse", language)).font(.caption)
+                                                .lineLimit(2).minimumScaleFactor(0.85)
+                                                .multilineTextAlignment(.trailing)
                                                 .foregroundStyle(GlassTheme.accent)
                                         }
                                     }
@@ -137,6 +142,8 @@ struct AIProviderEditView: View {
                                     Text(proto.title).tag(proto)
                                 }
                             }
+                            .labelsHidden()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             HStack(spacing: 8) {
                                 if showAPIKey {
                                     TextField(L10n.t("aiset.apiKeyPlaceholder", language), text: $apiKey)
@@ -182,11 +189,11 @@ struct AIProviderEditView: View {
                                     Image(systemName: provider.selectedModel == model
                                           ? "checkmark.circle.fill" : "cpu")
                                         .foregroundStyle(GlassTheme.accent)
-                                    Text(model).lineLimit(1)
+                                    Text(model).lineLimit(1).truncationMode(.middle)
                                         .onTapGesture { provider.selectedModel = model }
                                     Spacer()
                                     if provider.selectedModel == model {
-                                        Text(L10n.t("aiset.inUse", language)).font(.caption).foregroundStyle(GlassTheme.accent)
+                                        Text(L10n.t("aiset.inUse", language)).font(.caption).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).foregroundStyle(GlassTheme.accent)
                                     }
                                     Button(role: .destructive) {
                                         provider.models.removeAll { $0 == model }
@@ -194,32 +201,37 @@ struct AIProviderEditView: View {
                                 }
                                 .padding(.vertical, 3)
                             }
-                            HStack(spacing: 8) {
-                                TextField("Model ID, e.g. gpt-4o", text: $newModel)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .glassField()
-                                Button(L10n.t("aiset.add", language)) {
-                                    let m = newModel.trimmingCharacters(in: .whitespaces)
-                                    guard !m.isEmpty, !provider.models.contains(m) else { return }
-                                    provider.models.append(m)
-                                    if provider.selectedModel.isEmpty { provider.selectedModel = m }
-                                    newModel = ""
+                            // 添加模型行：长语言放不下
+                            // 改上下排，输入框不被按钮挤窄
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) {
+                                    newModelField
+                                    addModelButton
                                 }
-                                .buttonStyle(.glass)
+                                VStack(spacing: 8) {
+                                    newModelField
+                                    addModelButton.frame(maxWidth: .infinity)
+                                }
                             }
-                            HStack(spacing: 10) {
+                            AdaptiveButtonPair {
                                 Button {
                                     Task { await syncModels() }
                                 } label: {
                                     Label(L10n.t("aiset.syncModels", language), systemImage: "arrow.triangle.2.circlepath")
+                                        .lineLimit(2).minimumScaleFactor(0.85)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity, minHeight: 36)
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(busy)
+                            } second: {
                                 Button {
                                     Task { await test() }
                                 } label: {
                                     Label(L10n.t("aiset.testConnection", language), systemImage: "bolt.horizontal.circle")
+                                        .lineLimit(2).minimumScaleFactor(0.85)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity, minHeight: 36)
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(busy)
@@ -234,6 +246,8 @@ struct AIProviderEditView: View {
                     if !isNew {
                         Button(role: .destructive) { confirmDelete = true } label: {
                             Label(L10n.t("aiset.deleteProvider", language), systemImage: "trash")
+                                .lineLimit(2).minimumScaleFactor(0.85)
+                                .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
@@ -266,6 +280,26 @@ struct AIProviderEditView: View {
                 if apiKey.isEmpty { apiKey = ai.apiKey(for: provider) }
             }
         }
+    }
+
+    private var newModelField: some View {
+        TextField("Model ID, e.g. gpt-4o", text: $newModel)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .glassField()
+    }
+
+    private var addModelButton: some View {
+        Button(L10n.t("aiset.add", language)) {
+            let m = newModel.trimmingCharacters(in: .whitespaces)
+            guard !m.isEmpty, !provider.models.contains(m) else { return }
+            provider.models.append(m)
+            if provider.selectedModel.isEmpty { provider.selectedModel = m }
+            newModel = ""
+        }
+        .lineLimit(2).minimumScaleFactor(0.85)
+        .multilineTextAlignment(.center)
+        .buttonStyle(.glass)
     }
 
     private func client() -> AIClient {
@@ -325,15 +359,18 @@ struct AIChatSettingsView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @State private var socks5Password: String = ""
+    private let temperatureValueWidth: CGFloat = 40
+    private let socksPortWidth: CGFloat = 80
+    private let promptEditorMinHeight: CGFloat = 72
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 section(L10n.t("aiset.systemPrompt", language),
                         L10n.t("aiset.systemPromptNote", language)) {
                     GlassCard {
                         TextEditor(text: $ai.settings.systemPrompt)
-                            .frame(minHeight: 90)
+                            .frame(minHeight: promptEditorMinHeight)
                             .scrollContentBackground(.hidden)
                             .glassField()
                     }
@@ -343,13 +380,15 @@ struct AIChatSettingsView: View {
                         L10n.t("aiset.temperatureNote", language)) {
                     GlassCard {
                         VStack(spacing: 12) {
-                            Toggle(L10n.t("aiset.enableTemperature", language), isOn: $ai.settings.temperatureEnabled)
+                            AdaptiveToggle(L10n.t("aiset.enableTemperature", language), isOn: $ai.settings.temperatureEnabled)
                                 .tint(GlassTheme.accent)
                             if ai.settings.temperatureEnabled {
                                 HStack {
                                     Slider(value: $ai.settings.temperature, in: 0...1, step: 0.01)
                                     Text(String(format: "%.2f", ai.settings.temperature))
-                                        .monospacedDigit().frame(width: 44, alignment: .trailing)
+                                        .monospacedDigit()
+                                        .lineLimit(1).minimumScaleFactor(0.85)
+                                        .frame(width: temperatureValueWidth, alignment: .trailing)
                                 }
                             }
                         }
@@ -365,6 +404,9 @@ struct AIChatSettingsView: View {
                             Text("2000").tag(2000)
                             Text("8000").tag(8000)
                         }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: .infinity)
                     }
                 }
 
@@ -376,6 +418,8 @@ struct AIChatSettingsView: View {
                                 Text(e.title).tag(e)
                             }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
 
@@ -387,6 +431,8 @@ struct AIChatSettingsView: View {
                                 Text(replyLanguageTitle(lang)).tag(lang)
                             }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
 
@@ -399,6 +445,8 @@ struct AIChatSettingsView: View {
                                     Text(mode.title).tag(mode)
                                 }
                             }
+                            .labelsHidden()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .onChange(of: ai.settings.confirmMode) { _, mode in
                                 ai.settings.confirmCommands = mode != .destructiveOnly
                             }
@@ -417,13 +465,15 @@ struct AIChatSettingsView: View {
                                 Text(L10n.tf("aiset.minutes", language, seconds / 60)).tag(seconds)
                             }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
 
                 section(L10n.t("aiset.browserSkill", language),
                         L10n.t("aiset.browserSkillNote", language)) {
                     GlassCard {
-                        Toggle(L10n.t("aiset.enableBrowserSkill", language), isOn: $ai.settings.browserSkillEnabled)
+                        AdaptiveToggle(L10n.t("aiset.enableBrowserSkill", language), isOn: $ai.settings.browserSkillEnabled)
                             .tint(GlassTheme.accent)
                     }
                 }
@@ -438,9 +488,13 @@ struct AIChatSettingsView: View {
                                 Image(systemName: "wand.and.stars")
                                     .foregroundStyle(GlassTheme.accent)
                                 Text(L10n.t("aiset.userSkills", language))
-                                Spacer()
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
                                 Text(L10n.tf("aiset.enabledCount", language, ai.enabledSkills.count, ai.skills.count))
                                     .foregroundStyle(GlassTheme.readableSecondary)
+                                    .lineLimit(2).minimumScaleFactor(0.85)
+                                    .multilineTextAlignment(.trailing)
                                 Image(systemName: "chevron.right")
                                     .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                             }
@@ -459,6 +513,8 @@ struct AIChatSettingsView: View {
                                 Text("\(rounds)").tag(rounds)
                             }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
 
@@ -470,6 +526,8 @@ struct AIChatSettingsView: View {
                                 Text(L10n.t("aiset.uaDefault", language)).tag("默认")
                                 Text(L10n.t("aiset.uaCustom", language)).tag("自定义")
                             }
+                            .labelsHidden()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             if ai.settings.userAgentMode == "自定义" {
                                 TextField(L10n.t("aiset.uaCustomPlaceholder", language), text: $ai.settings.customUserAgent)
                                     .textInputAutocapitalization(.never)
@@ -484,7 +542,7 @@ struct AIChatSettingsView: View {
                         L10n.t("aiset.networkNote", language)) {
                     GlassCard {
                         VStack(spacing: 10) {
-                            Toggle(L10n.t("aiset.useSocks5", language), isOn: Binding(
+                            AdaptiveToggle(L10n.t("aiset.useSocks5", language), isOn: Binding(
                                 get: { ai.settings.socks5Selection != "无" },
                                 set: { ai.settings.socks5Selection = $0 ? "自定义 SOCKS5" : "无" }
                             ))
@@ -498,15 +556,7 @@ struct AIChatSettingsView: View {
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .glassField()
-                                HStack {
-                                    Text(L10n.t("aiset.port", language))
-                                    Spacer()
-                                    TextField("1080", value: $ai.settings.socks5Port, format: .number)
-                                        .keyboardType(.numberPad)
-                                        .multilineTextAlignment(.trailing)
-                                        .frame(width: 110)
-                                        .glassField()
-                                }
+                                socksPortRow
                                 TextField(L10n.t("aiset.usernameOptional", language), text: $ai.settings.socks5Username)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
@@ -540,6 +590,32 @@ struct AIChatSettingsView: View {
             ai.saveSettings()
         }
         .onChange(of: ai.settings) { _, _ in ai.saveSettings() }
+    }
+
+    /// 代理端口行：横排优先，长标签放不下改上下排全宽。
+    @ViewBuilder
+    private var socksPortRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(L10n.t("aiset.port", language))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                socksPortField.frame(width: socksPortWidth)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.t("aiset.port", language))
+                    .fixedSize(horizontal: false, vertical: true)
+                socksPortField.frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var socksPortField: some View {
+        TextField("1080", value: $ai.settings.socks5Port, format: .number)
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .glassField()
     }
 
     /// 回复语言存值是中文哨兵（发给模型/兼容旧数据），只译显示名。
@@ -616,8 +692,11 @@ struct AISkillsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(skill.name).font(.headline)
+                                        .lineLimit(1).truncationMode(.tail)
                                     if skill.isBuiltIn {
                                         Text(L10n.t("aiset.builtInBadge", language)).font(.caption2)
+                                            .lineLimit(2).minimumScaleFactor(0.85)
+                                            .fixedSize(horizontal: false, vertical: true)
                                             .padding(.horizontal, 6).padding(.vertical, 2)
                                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                                     }
@@ -666,6 +745,8 @@ struct AISkillEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State var skill: AISkill
     let isNew: Bool
+    /// 指令编辑区最小高（固定小字体）。
+    private let instructionsMinHeight: CGFloat = 128
 
     private var validationError: String? {
         AISkill.validationError(name: skill.name, description: skill.description,
@@ -684,7 +765,7 @@ struct AISkillEditView: View {
                                 .autocorrectionDisabled()
                                 .glassField()
                             TextField(L10n.t("aiset.skillDescPlaceholder", language), text: $skill.description).glassField()
-                            Toggle(L10n.t("aiset.enable", language), isOn: $skill.isEnabled).tint(GlassTheme.accent)
+                            AdaptiveToggle(L10n.t("aiset.enable", language), isOn: $skill.isEnabled).tint(GlassTheme.accent)
                         }
                     }
                     if let error = validationError {
@@ -695,7 +776,7 @@ struct AISkillEditView: View {
                     }
                     GlassCard(title: L10n.t("aiset.instructions", language), footer: L10n.t("aiset.instructionsFooter", language)) {
                         TextEditor(text: $skill.instructions)
-                            .frame(minHeight: 160)
+                            .frame(minHeight: instructionsMinHeight)
                             .scrollContentBackground(.hidden)
                             .glassField()
                     }
@@ -704,7 +785,10 @@ struct AISkillEditView: View {
                             ai.deleteSkill(skill)
                             dismiss()
                         } label: {
-                            Label(L10n.t("aiset.deleteSkill", language), systemImage: "trash").frame(maxWidth: .infinity)
+                            Label(L10n.t("aiset.deleteSkill", language), systemImage: "trash")
+                                .lineLimit(2).minimumScaleFactor(0.85)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
                     }

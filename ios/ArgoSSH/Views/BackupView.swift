@@ -7,7 +7,7 @@ import UIKit
 
 /// 备份与恢复：导出/导入 App 全部数据。
 /// 含：服务器配置、部署预设、主机指纹、终端命令片段、AI 服务商/设置/聊天历史/
-/// 已发送消息/Open Chats、技能、记忆库、MCP 配置、阈值/外观/语言/文字大小等设置。
+/// 已发送消息/Open Chats、技能、记忆库、MCP 配置、阈值/外观/语言等设置。
 /// 凭据（SSH 密码/私钥/口令、API Key、SOCKS5 密码、MCP 令牌）只进加密备份
 /// （PBKDF2-HMAC-SHA256 21 万轮 + AES-256-GCM，用户自设密码）；
 /// 明文备份不含任何凭据，导入后需重填。面容解锁开关是本机安全设置，不随备份迁移。
@@ -61,7 +61,7 @@ enum BackupService {
         "ai.conversations.v1", "ai.skills.v1", "ai.sentMessages.v1",
         "ai.memories.v1", "ai.mcpServers.v1", "ai.openChatIDs.v1",
         "ai.usageStats.v1", "appLog.entries.v1",
-        "appearance", "appLanguage", "appTextSize", "terminal.snippets.v1",
+        "appearance", "appLanguage", "terminal.snippets.v1",
         "Feather.userInterfaceStyle",
     ]
     static let keyPrefixes = [
@@ -70,11 +70,11 @@ enum BackupService {
     ]
     /// 本机安全设置不迁移：换机后由用户在新机重新开启。
     static let excludedKeys: Set<String> = ["faceIDLockEnabled"]
-    /// v1.1.4 已移除桌面小组件：旧备份里的这些键导入时静默丢弃，
-    /// 不让整份旧备份因已删功能被判损坏。
+    /// 已移除功能（桌面小组件/文字大小选择）：旧备份里的这些键
+    /// 导入时静默丢弃，不让整份旧备份因已删功能被判损坏。
     static let legacyIgnoredKeys: Set<String> = [
         "widget.serverName", "widget.host", "widget.port",
-        "settingsSectionExpanded.widget",
+        "settingsSectionExpanded.widget", "appTextSize",
     ]
 
     static func isBackupKey(_ key: String) -> Bool {
@@ -346,6 +346,7 @@ struct BackupSettingsSection: View {
         GlassCard(title: L10n.t("backup.title", language), collapseKey: "backup", defaultExpanded: false) {
             Text(L10n.t("backup.includes", language))
                 .font(.subheadline.bold())
+            VStack(alignment: .leading, spacing: 5) {
             ForEach(BackupService.manifestLines(language), id: \.self) { line in
                 Label(line, systemImage: "checkmark.circle")
                     .font(.footnote)
@@ -356,29 +357,32 @@ struct BackupSettingsSection: View {
                 .font(.footnote)
                 .foregroundStyle(includeCredentials
                                  ? GlassTheme.readableSecondary : GlassTheme.statusRed)
+            }
             Text(L10n.t(includeCredentials ? "backup.noteEncrypted" : "backup.notePlain",
                         language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)
 
-            Toggle(L10n.t("backup.encryptedToggle", language), isOn: $includeCredentials)
+            AdaptiveToggle(L10n.t("backup.encryptedToggle", language), isOn: $includeCredentials)
             if includeCredentials {
                 SecureField(L10n.t("backup.passwordPlaceholder", language), text: $exportPassword)
                     .glassField()
                 SecureField(L10n.t("backup.passwordConfirm", language), text: $exportPasswordConfirm)
                     .glassField()
             }
+            AdaptiveButtonPair {
             Button {
                 export()
             } label: {
                 Label(L10n.t("backup.export", language), systemImage: "square.and.arrow.up")
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 36)
             }
             .buttonStyle(.glassProminent)
             .disabled(busy || (includeCredentials &&
                         (exportPassword.count < 8 || exportPassword != exportPasswordConfirm)))
-
-            GlassDivider()
-
+            } second: {
             Button {
                 pickerPresenter.present { url in
                     loadImport(url)
@@ -388,9 +392,13 @@ struct BackupSettingsSection: View {
                 }
             } label: {
                 Label(L10n.t("backup.import", language), systemImage: "square.and.arrow.down")
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 36)
             }
             .buttonStyle(.glass)
             .disabled(busy)
+            }
             Text(L10n.t("backup.importNote", language))
                 .font(.footnote)
                 .foregroundStyle(GlassTheme.readableSecondary)

@@ -747,8 +747,26 @@ final class AIChatScrollFollowState {
     var scrollToBottomTask: Task<Void, Never>?
 }
 
+/// 胶囊行自然尺寸 / 可用宽度上报（单行等比缩放用）
+private struct CapsuleRowSizePreferenceKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
+private struct CapsuleRowWidthPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct AIChatView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    /// 全 App 固定小字体，布局只随语言文案自适应。输入栏下方
+    /// 胶囊行始终单行，放不下时整行等比缩小，见 inputCapsuleRow。
+    private let attachmentMaxWidth: CGFloat = 240
     @EnvironmentObject private var ai: AIStore
     @EnvironmentObject private var serverStore: ServerStore
     @StateObject private var sessions: AIChatSessionManager
@@ -787,10 +805,22 @@ struct AIChatView: View {
     /// 且不在底部、未生成时出现；思考运行中和屏幕静止时隐藏
     @State private var isScrollActive = false
     @State private var scrollIdleTask: Task<Void, Never>?
+    /// 输入栏胶囊行未缩放时的自然尺寸（单行等比缩放用）
+    @State private var capsuleRowNaturalSize: CGSize = .zero
+    @State private var capsuleRowAvailableWidth: CGFloat = 0
 
     private var engine: AIChatEngine { sessions.current }
 
-    init(conversation: AIConversation = AIConversation(), preselectedServer: ServerProfile? = nil) {
+    /// 部署页「问 AI」推入时为 true：仍在服务器标签内，须通知
+    /// 根视图缩起标签栏并给输入栏留长条高度，否则完整标签栏
+    /// 盖住输入栏胶囊。AI 标签内实例为 false（切页逻辑已处理）。
+    var collapsesTabBar = false
+    /// 缩起长条高度（与 RootTabView collapsedBarHeight 同口径）
+    private let collapsedBarHeight: CGFloat = 22
+
+    init(conversation: AIConversation = AIConversation(), preselectedServer: ServerProfile? = nil,
+         collapsesTabBar: Bool = false) {
+        self.collapsesTabBar = collapsesTabBar
         _sessions = StateObject(wrappedValue: AIChatSessionManager(conversation: conversation))
         _selectedServerID = State(initialValue: preselectedServer?.id ?? conversation.serverID)
     }
@@ -863,6 +893,9 @@ struct AIChatView: View {
                                         } label: {
                                             Label(L10n.t("chat.retry", language),
                                                   systemImage: "arrow.clockwise")
+                                                .lineLimit(2).minimumScaleFactor(0.85)
+                                                .multilineTextAlignment(.leading)
+                                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                                         }
                                         .buttonStyle(.glass)
                                     }
@@ -1009,13 +1042,29 @@ struct AIChatView: View {
                 Label(L10n.t("chat.planBanner", language), systemImage: "list.bullet.clipboard")
                     .font(.footnote.bold())
                     .foregroundStyle(GlassTheme.onAccent)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, GlassTheme.pagePadding)
                     .padding(.vertical, 8)
                     .background(GlassTheme.accent.opacity(0.85))
             }
             inputBar
         }
+        // 推入实例底部给缩起长条留位（AI 标签内由 RootTabView 预留，
+        // 此处不重复垫高）
+        .padding(.bottom, collapsesTabBar ? collapsedBarHeight + 8 : 0)
         .glassPage()
+        .onAppear {
+            if collapsesTabBar {
+                NotificationCenter.default.post(
+                    name: .argosshAIChatAppeared, object: nil)
+            }
+        }
+        .onDisappear {
+            if collapsesTabBar {
+                NotificationCenter.default.post(
+                    name: .argosshAIChatDisappeared, object: nil)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshBackupRestored)) { _ in
             sessions.resetAfterRestore(
@@ -1068,7 +1117,8 @@ struct AIChatView: View {
                     HStack(spacing: 4) {
                         Text(ai.activeProvider?.selectedModel.isEmpty == false
                              ? ai.activeProvider!.selectedModel : L10n.t("tab.ai", language))
-                            .font(.headline).lineLimit(1)
+                            .font(.headline).lineLimit(1).truncationMode(.middle)
+                            .minimumScaleFactor(0.85)
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }
                     .foregroundStyle(.primary)
@@ -1270,9 +1320,11 @@ struct AIChatView: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 34))
                     .foregroundStyle(GlassTheme.accent)
-                    .frame(width: 76, height: 76)
+                    .frame(width: 60, height: 60)
                     .glassEffect(.regular, in: .circle)
                 Text(L10n.t("chat.empty.title", language)).font(.title3.bold())
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(selectedServer == nil
                      ? L10n.t("chat.empty.noServer", language)
                      : L10n.tf("chat.empty.withServer", language,
@@ -1282,11 +1334,14 @@ struct AIChatView: View {
                 if selectedServer == nil {
                     Button { showServerPicker = true } label: {
                         Label(L10n.t("chat.selectServer", language), systemImage: "server.rack")
+                            .lineLimit(2).minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.center)
                     }
                     .buttonStyle(.glass)
                 }
             }
-            .padding(.top, 24)
+            .padding(.top, 8)
+            // 快捷提问卡固定双列填满宽度，长语言文案在卡内换行
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                       spacing: GlassTheme.cardSpacing) {
                 ForEach(AIQuickPrompt.all) { prompt in
@@ -1302,7 +1357,7 @@ struct AIChatView: View {
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(GlassTheme.cardPadding)
                         .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
                     }
@@ -1330,6 +1385,8 @@ struct AIChatView: View {
                               systemImage: att.kind == .image
                               ? "photo" : (att.kind == .video ? "film" : "doc"))
                             .font(.caption)
+                            .lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: attachmentMaxWidth)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
                     }
@@ -1387,7 +1444,7 @@ struct AIChatView: View {
                                 Image(systemName: att.kind == .image
                                       ? "photo" : (att.kind == .video ? "film" : "doc"))
                                 Text(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                                 Button {
                                     attachments.removeAll { $0.id == att.id }
                                 } label: { Image(systemName: "xmark.circle.fill") }
@@ -1438,70 +1495,138 @@ struct AIChatView: View {
                     .accessibilityLabel(L10n.t("chat.send", language))
                 }
             }
-            HStack(spacing: 8) {
-                Menu {
-                    Button { showFileImporter = true } label: {
-                        Label(L10n.t("chat.attach.file", language), systemImage: "doc")
-                    }
-                    Button { showPhotoPicker = true } label: {
-                        Label(L10n.t("chat.attach.photo", language), systemImage: "photo")
-                    }
-                    Button { showVideoPicker = true } label: {
-                        Label(L10n.t("chat.attach.video", language), systemImage: "film")
-                    }
-                    Button {
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            showCamera = true
-                        } else {
-                            cameraUnavailable = true
-                        }
-                    } label: {
-                        Label(L10n.t("chat.attach.camera", language), systemImage: "camera")
-                    }
-                    Divider()
-                    Button { showSentMessages = true } label: {
-                        Label(L10n.t("chat.sent", language), systemImage: "paperplane")
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.glass)
-                .accessibilityLabel(L10n.t("chat.attach.add", language))
-                Button { showSkillPanel = true } label: {
-                    Text("/").font(.headline)
-                }
-                .buttonStyle(.glass)
-                .accessibilityLabel(L10n.t("chat.skillsSlashA11y", language))
-                Button {
-                    engine.planMode.toggle()
-                } label: {
-                    Label(L10n.t("chat.plan", language), systemImage: "list.bullet.clipboard")
-                        .foregroundStyle(engine.planMode ? GlassTheme.onAccent : Color.primary)
-                }
-                .buttonStyle(.glass)
-                .background(engine.planMode
-                            ? RoundedRectangle(cornerRadius: 999).fill(GlassTheme.accent)
-                            : RoundedRectangle(cornerRadius: 999).fill(Color.clear))
-                Button { showServerPicker = true } label: {
-                    Label(selectedServer?.displayName ?? L10n.t("chat.selectServer", language),
-                          systemImage: "server.rack")
-                        .lineLimit(1)
-                }
-                .buttonStyle(.glass)
-                .disabled(engine.isStreaming)
-                Spacer()
-                Button { showUsage = true } label: {
-                    Label(TokenUsage.format(engine.conversation.usage.totalTokens),
-                          systemImage: "chart.bar")
-                        .font(.caption).monospacedDigit()
-                }
-                .buttonStyle(.glass)
-                .accessibilityLabel(L10n.t("chat.usage.a11y", language))
-            }
-            .font(.subheadline)
+            inputCapsuleRow
         }
         .padding(.horizontal, GlassTheme.pagePadding)
         .padding(.vertical, 10)
+    }
+
+    /// 输入栏下方胶囊行：始终保持一排。胶囊内文字与图标不截断、
+    /// 不换行；一行放不下（长语言/长服务器名）时整行
+    /// 等比缩小（字体、图标、内边距同比例）塞进可用宽度，
+    /// 放得下时不放大、左对齐紧凑相邻。
+    private var capsuleRowScale: CGFloat {
+        guard capsuleRowNaturalSize.width > 0,
+              capsuleRowAvailableWidth > 0 else { return 1 }
+        return min(1, capsuleRowAvailableWidth / capsuleRowNaturalSize.width)
+    }
+
+    private var inputCapsuleRow: some View {
+        GeometryReader { geo in
+            let scale = capsuleRowNaturalSize.width > 0
+                ? min(1, geo.size.width / capsuleRowNaturalSize.width) : 1
+            HStack(spacing: 6) {
+                attachMenuButton
+                skillSlashButton
+                planModeButton
+                serverCapsuleButton
+                tokenCapsuleButton
+            }
+            .font(.subheadline)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(
+                GeometryReader { inner in
+                    Color.clear.preference(
+                        key: CapsuleRowSizePreferenceKey.self,
+                        value: inner.size)
+                }
+            )
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: geo.size.width,
+                   height: capsuleRowNaturalSize.height > 0
+                       ? capsuleRowNaturalSize.height * scale : 38,
+                   alignment: .topLeading)
+            .preference(key: CapsuleRowWidthPreferenceKey.self,
+                        value: geo.size.width)
+        }
+        .frame(height: capsuleRowNaturalSize.height > 0
+               ? capsuleRowNaturalSize.height * capsuleRowScale : 38)
+        .onPreferenceChange(CapsuleRowSizePreferenceKey.self) { size in
+            if size != capsuleRowNaturalSize {
+                capsuleRowNaturalSize = size
+            }
+        }
+        .onPreferenceChange(CapsuleRowWidthPreferenceKey.self) { width in
+            if width != capsuleRowAvailableWidth {
+                capsuleRowAvailableWidth = width
+            }
+        }
+    }
+
+    private var attachMenuButton: some View {
+        Menu {
+            Button { showFileImporter = true } label: {
+                Label(L10n.t("chat.attach.file", language), systemImage: "doc")
+            }
+            Button { showPhotoPicker = true } label: {
+                Label(L10n.t("chat.attach.photo", language), systemImage: "photo")
+            }
+            Button { showVideoPicker = true } label: {
+                Label(L10n.t("chat.attach.video", language), systemImage: "film")
+            }
+            Button {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    showCamera = true
+                } else {
+                    cameraUnavailable = true
+                }
+            } label: {
+                Label(L10n.t("chat.attach.camera", language), systemImage: "camera")
+            }
+            Divider()
+            Button { showSentMessages = true } label: {
+                Label(L10n.t("chat.sent", language), systemImage: "paperplane")
+            }
+        } label: {
+            Image(systemName: "plus")
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel(L10n.t("chat.attach.add", language))
+    }
+
+    private var skillSlashButton: some View {
+        Button { showSkillPanel = true } label: {
+            Text("/").font(.headline)
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel(L10n.t("chat.skillsSlashA11y", language))
+    }
+
+    private var planModeButton: some View {
+        Button {
+            engine.planMode.toggle()
+        } label: {
+            Label(L10n.t("chat.plan", language), systemImage: "list.bullet.clipboard")
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(engine.planMode ? GlassTheme.onAccent : Color.primary)
+        }
+        .buttonStyle(.glass)
+        .background(engine.planMode
+                    ? RoundedRectangle(cornerRadius: 999).fill(GlassTheme.accent)
+                    : RoundedRectangle(cornerRadius: 999).fill(Color.clear))
+    }
+
+    private var serverCapsuleButton: some View {
+        Button { showServerPicker = true } label: {
+            Label(selectedServer?.displayName ?? L10n.t("chat.selectServer", language),
+                  systemImage: "server.rack")
+                // 不截断不换行：整行等比缩小时随行一起缩小保完整
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.glass)
+        .disabled(engine.isStreaming)
+    }
+
+    private var tokenCapsuleButton: some View {
+        Button { showUsage = true } label: {
+            Label(TokenUsage.format(engine.conversation.usage.totalTokens),
+                  systemImage: "chart.bar")
+                .font(.caption).monospacedDigit()
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel(L10n.t("chat.usage.a11y", language))
     }
 
     private func newChat() {
@@ -1728,9 +1853,10 @@ struct AIHistoryView: View {
                 .font(.subheadline)
                 .foregroundStyle(group.tag.isDeleted
                                  ? GlassTheme.readableSecondary : GlassTheme.accent)
-            Text(group.title).font(.headline).lineLimit(1)
+            Text(group.title).font(.headline).lineLimit(1).truncationMode(.middle)
             Text("· \(group.conversations.count)")
                 .font(.subheadline).foregroundStyle(GlassTheme.readableSecondary)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Spacer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1749,6 +1875,7 @@ struct AIHistoryView: View {
                     AIServerLabelChip(tag: tag)
                     Text(L10n.tf("chat.history.meta", language, conversation.updatedAt.formatted(date: .abbreviated, time: .shortened), conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens)))
                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button(role: .destructive) {
@@ -1815,9 +1942,12 @@ struct AIServerPickerView: View {
                                     .foregroundStyle(GlassTheme.accent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(server.displayName).font(.headline)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Text(verbatim: "\(server.username)@\(server.host):\(server.port)")
                                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
-                                        .lineLimit(1).minimumScaleFactor(0.5)
+                                        .lineLimit(1).truncationMode(.middle)
+                                        .minimumScaleFactor(0.85)
                                 }
                                 Spacer()
                                 Image(systemName: selectedServerID == server.id
@@ -1856,6 +1986,8 @@ struct AIServerPickerView: View {
 
 struct AIConfirmSheetView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    /// 命令区最大高（区内可滚）。
+    private let commandMaxHeight: CGFloat = 320
     var pending: AIChatEngine.PendingCommand
     var onResolve: (Bool) -> Void
     /// 破坏性命令第一下「执行」只进入待确认态，第二下红色按钮才真执行，防误触。
@@ -1871,6 +2003,7 @@ struct AIConfirmSheetView: View {
                   systemImage: isDestructive ? "exclamationmark.triangle.fill"
                                 : (pending.isMCP ? "puzzlepiece.extension" : "terminal"))
                 .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(isDestructive ? GlassTheme.statusRed : Color.primary)
             Text(pending.detail ?? L10n.tf("chat.confirm.detail", language, pending.toolName))
                 .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
@@ -1898,7 +2031,7 @@ struct AIConfirmSheetView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: commandMaxHeight)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color(red: 0.07, green: 0.07, blue: 0.12)))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1907,18 +2040,25 @@ struct AIConfirmSheetView: View {
                 AICopyButton(text: pending.command, label: L10n.t(pending.isMCP ? "chat.confirm.copyParams" : "chat.confirm.copyCommand", language))
                 Spacer()
             }
-            HStack(spacing: 12) {
+            AdaptiveButtonPair(spacing: 10) {
                 Button(role: .cancel) {
                     onResolve(false)
                 } label: {
-                    Text(L10n.t("chat.confirm.reject", language)).frame(maxWidth: .infinity)
+                    Text(L10n.t("chat.confirm.reject", language))
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.glass)
+            } second: {
                 if isDestructive && !armed {
                     Button {
                         armed = true
                     } label: {
-                        Text(L10n.t("chat.confirm.understood", language)).frame(maxWidth: .infinity)
+                        Text(L10n.t("chat.confirm.understood", language))
+                            .lineLimit(2).minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                     }
                     // 实色底保证白字对比：橙 5.02:1、红 6.47:1、深紫 8.10:1
                     .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
@@ -1930,7 +2070,9 @@ struct AIConfirmSheetView: View {
                         Text(L10n.t(isDestructive
                              ? (pending.isMCP ? "chat.confirm.againMCP" : "chat.confirm.againCommand")
                              : (pending.isMCP ? "chat.confirm.call" : "chat.confirm.execute"), language))
-                            .frame(maxWidth: .infinity)
+                            .lineLimit(2).minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(
                         fill: isDestructive ? GlassTheme.solidRed : GlassTheme.deployPurple,

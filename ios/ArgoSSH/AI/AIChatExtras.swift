@@ -13,7 +13,8 @@ struct AIServerLabelChip: View {
     var body: some View {
         Label(tag.text, systemImage: tag.isStandalone ? "bubble.left" : "server.rack")
             .font(.caption2.bold())
-            .lineLimit(1)
+            .lineLimit(1).truncationMode(.middle)
+            .minimumScaleFactor(0.85)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(Capsule().fill(tag.isDeleted
@@ -81,7 +82,6 @@ struct AIOpenChatsView: View {
     var onRename: (AIConversation, String) -> Void = { _, _ in }
     @State private var renameTarget: AIConversation?
     @State private var renameDraft = ""
-
     /// 现存服务器 id → 显示名（行标签现名优先，删了用快照名）
     private var currentServerNames: [UUID: String] {
         Dictionary(uniqueKeysWithValues: serverStore.servers.map { ($0.id, $0.displayName) })
@@ -96,43 +96,12 @@ struct AIOpenChatsView: View {
                     }
                     ForEach(ai.openConversations, id: \.id) { (conversation: AIConversation) in
                         GlassCard {
-                            HStack(spacing: 10) {
-                                Image(systemName: conversation.id == currentID
-                                      ? "bubble.left.fill" : "bubble.left")
-                                    .foregroundStyle(GlassTheme.accent)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(conversation.title).font(.headline).lineLimit(1)
-                                    AIServerLabelChip(tag: AIHistoryGrouping.serverTag(
-                                        for: conversation,
-                                        currentServerNames: currentServerNames))
-                                    Text(L10n.tf("extras.openChats.meta", language, conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens), conversation.updatedAt.formatted(date: .omitted, time: .shortened)))
-                                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                            openChatRow(conversation)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    onPick(conversation)
+                                    dismiss()
                                 }
-                                Spacer()
-                                if let badgeText = badge(conversation.id) {
-                                    Text(badgeText)
-                                        .font(.caption.bold())
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(Capsule().fill(
-                                            badgeText == L10n.t("chat.badge.pending", language)
-                                                ? GlassTheme.statusOrange.opacity(0.14)
-                                                : GlassTheme.accent.opacity(0.12)))
-                                        .foregroundStyle(badgeText == L10n.t("chat.badge.pending", language) ? GlassTheme.statusOrange : GlassTheme.accent)
-                                }
-                                if conversation.id == currentID {
-                                    Text(L10n.t("extras.current", language)).font(.caption).foregroundStyle(GlassTheme.accent)
-                                }
-                                Button {
-                                    close(conversation)
-                                } label: { Image(systemName: "xmark.circle") }
-                                .buttonStyle(.glass)
-                                .accessibilityLabel(L10n.t("extras.closeChatA11y", language))
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                onPick(conversation)
-                                dismiss()
-                            }
                         }
                         // 卡片列表非 List，无左滑；长按菜单重命名/关闭
                         .contextMenu {
@@ -173,6 +142,89 @@ struct AIOpenChatsView: View {
                 onRename(conversation, title)
             }
         }
+    }
+
+    /// Open Chats 行：横排优先填满；长语言徽标（如法语待确认）
+    /// 同排会挤标题时，ViewThatFits 自动改上下排兜底。
+    @ViewBuilder
+    private func openChatRow(_ conversation: AIConversation) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                chatIcon(conversation)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(conversation.title).font(.headline).lineLimit(1)
+                    AIServerLabelChip(tag: AIHistoryGrouping.serverTag(
+                        for: conversation, currentServerNames: currentServerNames))
+                    metaText(conversation)
+                }
+                Spacer(minLength: 8)
+                badgeView(conversation)
+                currentView(conversation)
+                closeButton(conversation)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    chatIcon(conversation)
+                    Text(conversation.title).font(.headline).lineLimit(2)
+                    Spacer(minLength: 8)
+                    closeButton(conversation)
+                }
+                AIServerLabelChip(tag: AIHistoryGrouping.serverTag(
+                    for: conversation, currentServerNames: currentServerNames))
+                metaText(conversation)
+                HStack(spacing: 8) {
+                    badgeView(conversation)
+                    currentView(conversation)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private func chatIcon(_ conversation: AIConversation) -> some View {
+        Image(systemName: conversation.id == currentID
+              ? "bubble.left.fill" : "bubble.left")
+            .foregroundStyle(GlassTheme.accent)
+    }
+
+    private func metaText(_ conversation: AIConversation) -> some View {
+        Text(L10n.tf("extras.openChats.meta", language, conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens), conversation.updatedAt.formatted(date: .omitted, time: .shortened)))
+            .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+            .lineLimit(2).minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func badgeView(_ conversation: AIConversation) -> some View {
+        if let badgeText = badge(conversation.id) {
+            Text(badgeText)
+                .font(.caption.bold())
+                .lineLimit(2).minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(
+                    badgeText == L10n.t("chat.badge.pending", language)
+                        ? GlassTheme.statusOrange.opacity(0.14)
+                        : GlassTheme.accent.opacity(0.12)))
+                .foregroundStyle(badgeText == L10n.t("chat.badge.pending", language) ? GlassTheme.statusOrange : GlassTheme.accent)
+        }
+    }
+
+    @ViewBuilder
+    private func currentView(_ conversation: AIConversation) -> some View {
+        if conversation.id == currentID {
+            Text(L10n.t("extras.current", language)).font(.caption)
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .foregroundStyle(GlassTheme.accent)
+        }
+    }
+
+    private func closeButton(_ conversation: AIConversation) -> some View {
+        Button {
+            close(conversation)
+        } label: { Image(systemName: "xmark.circle") }
+        .buttonStyle(.glass)
+        .accessibilityLabel(L10n.t("extras.closeChatA11y", language))
     }
 
     private func beginRename(_ conversation: AIConversation) {
@@ -270,10 +322,14 @@ struct AIUsageDetailView: View {
                         VStack(spacing: 10) {
                             usageRows(conversation.usage)
                             GlassDivider()
-                            HStack {
+                            HStack(spacing: 12) {
                                 Text(L10n.t("extras.usage.context", language))
-                                Spacer()
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
                                 Text(TokenUsage.exact(conversation.contextTokens)).monospacedDigit()
+                                    .lineLimit(1).minimumScaleFactor(0.85)
+                                    .layoutPriority(1)
                             }
                             if conversation.usage.requestCount == 0 {
                                 Text(L10n.t("extras.usage.zeroNote", language))
@@ -296,23 +352,29 @@ struct AIUsageDetailView: View {
                             }
                             ForEach(sortedStats) { stat in
                                 VStack(spacing: 6) {
-                                    HStack {
+                                    HStack(spacing: 8) {
                                         Text(stat.model)
                                             .font(.subheadline.weight(.semibold))
-                                            .lineLimit(1)
-                                        Spacer()
+                                            .lineLimit(1).truncationMode(.middle)
+                                            .layoutPriority(1)
+                                        Spacer(minLength: 8)
                                         Text(stat.providerName)
                                             .font(.footnote)
                                             .foregroundStyle(GlassTheme.readableSecondary)
-                                            .lineLimit(1)
+                                            .lineLimit(1).truncationMode(.tail)
+                                            .minimumScaleFactor(0.85)
                                     }
                                     row(L10n.t("extras.usage.total", language), stat.usage.totalTokens)
                                     row(L10n.t("extras.usage.input", language), stat.usage.inputTokens)
                                     row(L10n.t("extras.usage.output", language), stat.usage.outputTokens)
                                     HStack {
                                         Text(L10n.t("extras.usage.requests", language))
-                                        Spacer()
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 8)
                                         Text("\(stat.usage.requestCount)").monospacedDigit()
+                                            .lineLimit(1).minimumScaleFactor(0.85)
+                                            .layoutPriority(1)
                                     }
                                 }
                                 if stat.id != sortedStats.last?.id {
@@ -350,16 +412,22 @@ struct AIUsageDetailView: View {
         GlassDivider()
         HStack {
             Text(L10n.t("extras.usage.requests", language))
-            Spacer()
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             Text("\(usage.requestCount)").monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .layoutPriority(1)
         }
     }
 
     private func row(_ title: String, _ value: Int) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
+        HStack(spacing: 12) {
+            Text(title).lineLimit(2)
+            Spacer(minLength: 8)
             Text(TokenUsage.exact(value)).monospacedDigit()
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
         }
     }
 }
@@ -379,6 +447,7 @@ struct AISkillPanelView: View {
 
     @State private var localMemoryEnabled: Bool?
     @State private var localThinking: AIReasoningEffort?
+    private let commandIconWidth: CGFloat = 24
 
     private var memoryOn: Bool { localMemoryEnabled ?? memoryEnabled }
     private var thinking: AIReasoningEffort { localThinking ?? thinkingEffort }
@@ -389,9 +458,10 @@ struct AISkillPanelView: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: icon)
                     .font(.title3).foregroundStyle(GlassTheme.readableSecondary)
-                    .frame(width: 28)
+                    .frame(width: commandIconWidth)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(detail).font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .multilineTextAlignment(.leading)
                 }
@@ -400,6 +470,55 @@ struct AISkillPanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// 思考档位选择：分段优先；长语言分段放不下时改菜单行。
+    @ViewBuilder
+    private var thinkingPicker: some View {
+        ViewThatFits(in: .horizontal) {
+            thinkingSegmented
+            thinkingMenuRow
+        }
+    }
+
+    private var thinkingSelection: Binding<AIReasoningEffort> {
+        Binding(
+            get: {
+                switch thinking {
+                case .off: return AIReasoningEffort.off
+                case .minimal, .low: return .low
+                case .medium, .high, .xhigh: return .high
+                case .max: return .max
+                }
+            },
+            set: { localThinking = $0; onSetThinking($0) })
+    }
+
+    private var thinkingSegmented: some View {
+        Picker(L10n.t("extras.thinking.title", language),
+               selection: thinkingSelection) {
+            Text(L10n.t("extras.thinking.low", language)).tag(AIReasoningEffort.low)
+            Text(L10n.t("extras.thinking.high", language)).tag(AIReasoningEffort.high)
+            Text(L10n.t("extras.thinking.max", language)).tag(AIReasoningEffort.max)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private var thinkingMenuRow: some View {
+        HStack(spacing: 8) {
+            Text(L10n.t("extras.thinking.title", language))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Picker(L10n.t("extras.thinking.title", language),
+                   selection: thinkingSelection) {
+                Text(L10n.t("extras.thinking.low", language)).tag(AIReasoningEffort.low)
+                Text(L10n.t("extras.thinking.high", language)).tag(AIReasoningEffort.high)
+                Text(L10n.t("extras.thinking.max", language)).tag(AIReasoningEffort.max)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+        }
     }
 
     var body: some View {
@@ -414,13 +533,14 @@ struct AISkillPanelView: View {
                                 Image(systemName: "star.fill").foregroundStyle(GlassTheme.accent)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(skill.name).font(.headline)
+                                        .lineLimit(1).truncationMode(.tail)
                                     Text(skill.description)
                                         .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
+                                    Text(L10n.t(skill.isEnabled ? "extras.skill.enabled" : "extras.skill.disabled", language))
+                                        .font(.caption)
+                                        .foregroundStyle(skill.isEnabled ? GlassTheme.readableSecondary : GlassTheme.statusOrange)
                                 }
-                                Spacer()
-                                Text(L10n.t(skill.isEnabled ? "extras.skill.enabled" : "extras.skill.disabled", language))
-                                    .font(.caption)
-                                    .foregroundStyle(skill.isEnabled ? GlassTheme.readableSecondary : GlassTheme.statusOrange)
+                                Spacer(minLength: 0)
                             }
                             .opacity(skill.isEnabled ? 1 : 0.55)
                             .contentShape(Rectangle())
@@ -456,7 +576,7 @@ struct AISkillPanelView: View {
                                     Image(systemName: "lightbulb.max")
                                         .font(.title3)
                                         .foregroundStyle(thinking == .off ? GlassTheme.readableSecondary : GlassTheme.accent)
-                                        .frame(width: 28)
+                                        .frame(width: commandIconWidth)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text("/thinking").font(.headline)
                                             .foregroundStyle(thinking == .off ? Color.primary : GlassTheme.accent)
@@ -470,23 +590,11 @@ struct AISkillPanelView: View {
                                             onSetThinking(.off)
                                         }
                                         .font(.footnote)
+                                        .lineLimit(2).minimumScaleFactor(0.85)
+                                        .multilineTextAlignment(.trailing)
                                     }
                                 }
-                                Picker(L10n.t("extras.thinking.title", language), selection: Binding(
-                                    get: {
-                                        switch thinking {
-                                        case .off: return AIReasoningEffort.off
-                                        case .minimal, .low: return .low
-                                        case .medium, .high, .xhigh: return .high
-                                        case .max: return .max
-                                        }
-                                    },
-                                    set: { localThinking = $0; onSetThinking($0) })) {
-                                    Text(L10n.t("extras.thinking.low", language)).tag(AIReasoningEffort.low)
-                                    Text(L10n.t("extras.thinking.high", language)).tag(AIReasoningEffort.high)
-                                    Text(L10n.t("extras.thinking.max", language)).tag(AIReasoningEffort.max)
-                                }
-                                .pickerStyle(.segmented)
+                                thinkingPicker
                             }
                             Divider()
                             ForEach(["/new " + L10n.t("chat.new", language),
@@ -631,6 +739,8 @@ struct AIBrowserView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var browserTabs = AIBrowserTabs.shared
+    /// 标签标题上限随字体缩放（标题尾部截断，地址类截断可接受）。
+    private let tabTitleMaxWidth: CGFloat = 130
     @State private var urlText: String
     @State private var addressError: String?
 
@@ -641,15 +751,17 @@ struct AIBrowserView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    TextField("https://example.com", text: $urlText)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .glassField()
-                        .onSubmit { openFromAddressBar() }
-                    Button(L10n.t("extras.browser.open", language)) { openFromAddressBar() }
-                        .buttonStyle(.glass)
+                // 地址栏 + 打开钮：长文案放不下改上下排，
+                // 输入框不被按钮挤窄、按钮文字不截断
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        addressField
+                        openButton
+                    }
+                    VStack(spacing: 8) {
+                        addressField
+                        openButton.frame(maxWidth: .infinity)
+                    }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
                 .padding(.top, 10)
@@ -672,7 +784,7 @@ struct AIBrowserView: View {
                             ForEach(browserTabs.tabs) { tab in
                                 HStack(spacing: 6) {
                                     Image(systemName: "globe").font(.caption)
-                                    Text(tab.title).lineLimit(1)
+                                    Text(tab.title).lineLimit(1).truncationMode(.tail).frame(maxWidth: tabTitleMaxWidth)
                                     Button {
                                         browserTabs.close(tab)
                                     } label: {
@@ -708,12 +820,14 @@ struct AIBrowserView: View {
                         Image(systemName: "safari.fill")
                             .font(.system(size: 54))
                             .foregroundStyle(.white)
-                            .frame(width: 92, height: 92)
+                            .frame(width: 72, height: 72)
                             .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
                                 .fill(LinearGradient(
                                     colors: [Color(hex: "#0B63CE"), Color(hex: "#0B6E8C")],
                                     startPoint: .topLeading, endPoint: .bottomTrailing)))
                         Text(L10n.t("extras.browser.noTabs", language)).font(.title3.bold())
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(L10n.t("extras.browser.noTabsHint", language))
                             .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                             .multilineTextAlignment(.center)
@@ -742,6 +856,22 @@ struct AIBrowserView: View {
                 }
             }
         }
+    }
+
+    private var addressField: some View {
+        TextField("https://example.com", text: $urlText)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .glassField()
+            .onSubmit { openFromAddressBar() }
+    }
+
+    private var openButton: some View {
+        Button(L10n.t("extras.browser.open", language)) { openFromAddressBar() }
+            .lineLimit(2).minimumScaleFactor(0.85)
+            .multilineTextAlignment(.center)
+            .buttonStyle(.glass)
     }
 
     private func openFromAddressBar() {

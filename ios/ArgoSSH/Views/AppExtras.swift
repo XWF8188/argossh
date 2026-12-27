@@ -103,7 +103,7 @@ enum L10n {
         "backup.m.memory": ["记忆库", "記憶庫", "Memory library", "メモリライブラリ", "메모리 라이브러리", "Gedächtnisbibliothek", "Bibliothèque de mémoire", "Biblioteca de memoria"],
         "backup.m.mcp": ["MCP 服务器配置与工具清单指纹", "MCP 伺服器設定與工具清單指紋", "MCP server configs and tool-list fingerprints", "MCP サーバー設定とツールリストのフィンガープリント", "MCP 서버 설정과 도구 목록 지문", "MCP-Serverkonfigurationen und Tool-Listen-Fingerabdrücke", "Configurations des serveurs MCP et empreintes des listes d’outils", "Configuraciones de servidores MCP y huellas de listas de herramientas"],
         "backup.m.usageStats": ["各模型 Token 用量统计（全局累计）", "各模型 Token 用量統計（全域累計）", "Per-model token usage stats (global totals)", "モデル別 Token 使用量統計（全体累計）", "모델별 토큰 사용량 통계(전체 누적)", "Token-Verbrauchsstatistik nach Modell (Gesamtsummen)", "Statistiques d’utilisation de tokens par modèle (totaux globaux)", "Estadísticas de uso de tokens por modelo (totales globales)"],
-        "backup.m.settings": ["状态阈值、外观/液态玻璃、语言、文字大小、设置页折叠状态", "狀態閾值、外觀/液態玻璃、語言、文字大小、設定頁折疊狀態", "Status thresholds, appearance/Liquid Glass, language, text size, settings collapse state", "状態のしきい値、外観/Liquid Glass、言語、文字サイズ、設定の折りたたみ状態", "상태 임계값, 외관/Liquid Glass, 언어, 글자 크기, 설정 접힘 상태", "Status-Schwellen, Darstellung/Liquid Glass, Sprache, Textgröße, Einklappstatus der Einstellungen", "Seuils d’état, apparence/Liquid Glass, langue, taille du texte, état replié des réglages", "Umbrales de estado, apariencia/Liquid Glass, idioma, tamaño del texto, estado contraído de ajustes"],
+        "backup.m.settings": ["状态阈值、外观/液态玻璃、语言、设置页折叠状态", "狀態閾值、外觀/液態玻璃、語言、設定頁折疊狀態", "Status thresholds, appearance/Liquid Glass, language, settings collapse state", "状態のしきい値、外観/Liquid Glass、言語、設定の折りたたみ状態", "상태 임계값, 외관/Liquid Glass, 언어, 설정 접힘 상태", "Status-Schwellen, Darstellung/Liquid Glass, Sprache, Einklappstatus der Einstellungen", "Seuils d’état, apparence/Liquid Glass, langue, état replié des réglages", "Umbrales de estado, apariencia/Liquid Glass, idioma, estado contraído de ajustes"],
         "backup.m.snippets": ["终端命令片段", "終端命令片段", "Terminal command snippets", "ターミナルコマンドスニペット", "터미널 명령 스니펫", "Terminal-Befehlsschnipsel", "Extraits de commandes du terminal", "Fragmentos de comandos del terminal"],
         "backup.m.credentials": ["凭据：SSH 密码/私钥/私钥口令、API Key、SOCKS5 密码、MCP 令牌", "憑據：SSH 密碼/私鑰/私鑰口令、API Key、SOCKS5 密碼、MCP 令牌", "Credentials: SSH password/private key/passphrase, API keys, SOCKS5 password, MCP tokens", "認証情報：SSH パスワード/秘密鍵/パスフレーズ、API Key、SOCKS5 パスワード、MCP トークン", "자격 증명: SSH 비밀번호/개인 키/패스프레이즈, API Key, SOCKS5 비밀번호, MCP 토큰", "Zugangsdaten: SSH-Passwort/Privatschlüssel/Passphrase, API-Keys, SOCKS5-Passwort, MCP-Tokens", "Identifiants : mot de passe SSH/clé privée/phrase secrète, clés API, mot de passe SOCKS5, jetons MCP", "Credenciales: contraseña SSH/clave privada/frase de paso, claves API, contraseña SOCKS5, tokens MCP"],
         "backup.noteEncrypted": [
@@ -259,23 +259,6 @@ enum L10n {
             "Die gesamte App-Oberfläche folgt dieser Sprache (außer Protokollen und Befehlsausgaben).",
             "Toute l’interface de l’app suit cette langue (sauf journaux et sorties de commandes).",
             "Toda la interfaz de la app sigue este idioma (excepto registros y salida de comandos)."
-        ],
-
-        "settings.textSize": ["文字大小", "文字大小", "Text size", "文字サイズ", "글자 크기", "Textgröße", "Taille du texte", "Tamaño del texto"],
-        "textSize.small": ["小", "小", "Small", "小", "작게", "Klein", "Petit", "Pequeño"],
-        "textSize.standard": ["标准", "標準", "Standard", "標準", "표준", "Standard", "Standard", "Estándar"],
-        "textSize.large": ["大", "大", "Large", "大", "크게", "Groß", "Grand", "Grande"],
-        "textSize.xlarge": ["特大", "特大", "Extra large", "特大", "아주 크게", "Sehr groß", "Très grand", "Muy grande"],
-        "textSize.preview": ["预览：服务器连接正常", "預覽：伺服器連線正常", "Preview: server connected", "プレビュー：サーバー接続正常", "미리보기: 서버 연결 정상", "Vorschau: Server verbunden", "Aperçu : serveur connecté", "Vista previa: servidor conectado"],
-        "textSize.note": [
-            "全 App 生效，覆盖系统动态字体设置。",
-            "全 App 生效，覆蓋系統動態字體設定。",
-            "Applies app-wide, overriding the system Dynamic Type setting.",
-            "アプリ全体に適用され、システムの Dynamic Type 設定を上書きします。",
-            "앱 전체에 적용되며 시스템 Dynamic Type 설정을 덮어씁니다.",
-            "Gilt für die ganze App und überschreibt die Dynamic-Type-Einstellung des Systems.",
-            "S’applique à toute l’app et remplace le réglage Dynamic Type du système.",
-            "Se aplica a toda la app y sustituye el ajuste Dynamic Type del sistema."
         ],
 
         "settings.faceID": ["面容解锁", "面容解鎖", "Face ID unlock", "Face ID ロック", "Face ID 잠금 해제", "Face ID-Entsperrung", "Déverrouillage Face ID", "Desbloqueo con Face ID"],
@@ -444,28 +427,6 @@ enum L10n {
     static func tf(_ key: String, _ language: AppLanguage, _ args: CVarArg...) -> String {
         String(format: t(key, language), locale: Locale(identifier: language.localeID),
                arguments: args)
-    }
-}
-
-// MARK: - 文字大小
-
-enum AppTextSize: String, CaseIterable, Identifiable {
-    case small, standard, large, xlarge
-    var id: String { rawValue }
-
-    /// 真缩放：经 dynamicTypeSize 环境作用全 App。
-    /// 边界：固定档位会覆盖系统动态字体（无障碍特大字号也会被压到所选档）。
-    var dynamicTypeSize: DynamicTypeSize {
-        switch self {
-        case .small: return .small
-        case .standard: return .large
-        case .large: return .xLarge
-        case .xlarge: return .xxLarge
-        }
-    }
-
-    func title(_ language: AppLanguage) -> String {
-        L10n.t("textSize.\(rawValue)", language)
     }
 }
 
@@ -766,6 +727,8 @@ struct AppLockView: View {
                 Text(L10n.t("lock.title", language))
                     .font(.title2.bold())
                 Text(L10n.t("lock.subtitle", language))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(GlassTheme.readableSecondary)
                 if let errorKey = lockManager.errorKey {
                     Text(L10n.t(errorKey, language))
@@ -780,6 +743,8 @@ struct AppLockView: View {
                         ProgressView()
                     } else {
                         Text(L10n.t("lock.unlock", language))
+                            .lineLimit(2).minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.center)
                     }
                 }
                 .buttonStyle(.glassProminent)
@@ -812,7 +777,6 @@ struct AppPrivacyCover: View {
 
 struct AppExtrasSettingsSections: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
-    @AppStorage("appTextSize") private var textSize: AppTextSize = .standard
     @AppStorage("faceIDLockEnabled") private var faceIDEnabled = false
 
     @State private var faceIDBusy = false
@@ -828,16 +792,20 @@ struct AppExtrasSettingsSections: View {
     var body: some View {
         GlassCard(title: L10n.t("settings.general", language),
                   collapseKey: "general", defaultExpanded: false) {
-            HStack {
-                Label(L10n.t("settings.language", language), systemImage: "globe")
-                Spacer()
-                Picker(L10n.t("settings.language", language), selection: $language) {
-                    ForEach(AppLanguage.allCases) { lang in
-                        Text(lang.displayName).tag(lang)
-                    }
+            // 语言行：长语言名放不下时改上下排，菜单不挤压标签
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Label(L10n.t("settings.language", language), systemImage: "globe")
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
+                    languagePicker
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(L10n.t("settings.language", language), systemImage: "globe")
+                        .fixedSize(horizontal: false, vertical: true)
+                    languagePicker
+                }
             }
             Text(L10n.t("settings.languageCoverage", language))
                 .font(.footnote)
@@ -845,28 +813,7 @@ struct AppExtrasSettingsSections: View {
 
             GlassDivider()
 
-            VStack(alignment: .leading, spacing: 8) {
-                // 不用 textformat.size：中文系统下该符号本地化成「大小」二字，
-                // 与标题「文字大小」重复。改纯图形的缩放箭头图标。
-                Label(L10n.t("settings.textSize", language),
-                      systemImage: "arrow.up.left.and.arrow.down.right")
-                Picker(L10n.t("settings.textSize", language), selection: $textSize) {
-                    ForEach(AppTextSize.allCases) { size in
-                        Text(size.title(language)).tag(size)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(L10n.t("textSize.preview", language))
-                    .font(.body)
-                Text(L10n.t("textSize.note", language))
-                    .font(.footnote)
-                    .foregroundStyle(GlassTheme.readableSecondary)
-            }
-
-            GlassDivider()
-
-            Toggle(isOn: faceIDBinding) {
+            AdaptiveToggle(isOn: faceIDBinding) {
                 Label(L10n.t("settings.faceID", language), systemImage: "faceid")
             }
             .disabled(faceIDBusy)
@@ -883,6 +830,7 @@ struct AppExtrasSettingsSections: View {
         GlassCard(title: L10n.t("settings.storage", language),
                   collapseKey: "storage", defaultExpanded: false) {
             if let breakdown {
+                VStack(alignment: .leading, spacing: 6) {
                 cacheRow("cache.total", breakdown.total, bold: true)
                 Text(L10n.t("cache.selectHint", language))
                     .font(.footnote)
@@ -892,6 +840,7 @@ struct AppExtrasSettingsSections: View {
                 }
                 cacheRow("cache.selectedTotal",
                          breakdown.selectedTotal(selectedCache), bold: true)
+                }
             } else {
                 HStack {
                     Text(L10n.t("cache.total", language))
@@ -907,21 +856,27 @@ struct AppExtrasSettingsSections: View {
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.accent)
             }
-            HStack {
+            AdaptiveButtonPair {
                 Button {
                     Task { await refreshBreakdown() }
                 } label: {
                     Label(L10n.t("cache.refresh", language), systemImage: "arrow.clockwise")
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.glass)
                 .disabled(cacheBusy)
-                Spacer()
+            } second: {
                 Button(role: .destructive) {
                     showClearConfirm = true
                 } label: {
                     Label(cacheBusy ? L10n.t("cache.clearing", language)
                                     : L10n.t("cache.clearSelected", language),
                           systemImage: "trash")
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.glass)
                 .disabled(cacheBusy || selectedCache.isEmpty
@@ -941,6 +896,16 @@ struct AppExtrasSettingsSections: View {
             Text(clearConfirmMessage)
         }
         .task { await refreshBreakdown() }
+    }
+
+    private var languagePicker: some View {
+        Picker(L10n.t("settings.language", language), selection: $language) {
+            ForEach(AppLanguage.allCases) { lang in
+                Text(lang.displayName).tag(lang)
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
     }
 
     // MARK: 面容开关（开/关都要先验证；不可用时不开并提示）
@@ -993,10 +958,14 @@ struct AppExtrasSettingsSections: View {
                     .foregroundStyle(checked ? GlassTheme.accent
                                              : GlassTheme.readableSecondary)
                 Text(L10n.t(category.titleKey, language))
-                Spacer()
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 Text(CacheManager.format(bytes))
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .layoutPriority(1)
             }
             .contentShape(Rectangle())
         }
@@ -1021,10 +990,14 @@ struct AppExtrasSettingsSections: View {
         HStack {
             Text(L10n.t(key, language))
                 .fontWeight(bold ? .semibold : .regular)
-            Spacer()
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             Text(CacheManager.format(bytes))
                 .foregroundStyle(GlassTheme.readableSecondary)
                 .monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .layoutPriority(1)
         }
     }
 

@@ -217,7 +217,10 @@ enum AIInlineMarkdown {
 struct AICopyButton: View {
     var text: String
     var label: String? = nil
+    var iconOnly: Bool = false
     @State private var copied = false
+    /// 纯图标复制钮热区随 caption 缩放。
+    private let iconButtonSize: CGFloat = 36
 
     var body: some View {
         Button {
@@ -228,9 +231,18 @@ struct AICopyButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? L10n.c("md.copied") : (label ?? L10n.c("md.copy")),
-                  systemImage: copied ? "checkmark" : "doc.on.doc")
-                .font(.caption)
+            if iconOnly {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption)
+                    .frame(width: iconButtonSize, height: iconButtonSize)
+                    .contentShape(Rectangle())
+            } else {
+                Label(copied ? L10n.c("md.copied") : (label ?? L10n.c("md.copy")),
+                      systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(copied ? GlassTheme.statusGreen : GlassTheme.accent)
@@ -438,6 +450,7 @@ struct AICodeBlockView: View {
             HStack(spacing: 8) {
                 Text(language.isEmpty ? L10n.c("md.code") : language)
                     .font(.caption.bold())
+                    .lineLimit(1).truncationMode(.tail)
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer()
                 if isMermaid {
@@ -446,6 +459,8 @@ struct AICodeBlockView: View {
                     } label: {
                         Label(L10n.c("md.fullscreen"), systemImage: "arrow.up.left.and.arrow.down.right")
                             .font(.caption)
+                            .lineLimit(2).minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.trailing)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(GlassTheme.accent)
@@ -474,6 +489,8 @@ struct AIMermaidView: View {
     @Environment(\.dismiss) private var dismiss
     var code: String
     @State private var showSource = false
+    /// 源码区最大高随字体缩放（区内可滚）。
+    private let sourceMaxHeight: CGFloat = 220
 
     var body: some View {
         NavigationStack {
@@ -486,10 +503,13 @@ struct AIMermaidView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding()
                     }
-                    .frame(maxHeight: 220)
+                    .frame(maxHeight: sourceMaxHeight)
                 }
                 Text(L10n.c("md.mermaidNote"))
                     .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, GlassTheme.pagePadding)
                     .padding(.vertical, 8)
             }
             .navigationTitle(L10n.c("md.flowchart"))
@@ -500,7 +520,7 @@ struct AIMermaidView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 14) {
-                        AICopyButton(text: code)
+                        AICopyButton(text: code, iconOnly: true)
                         Button(showSource ? L10n.c("md.hideSource") : L10n.c("md.source")) {
                             showSource.toggle()
                         }

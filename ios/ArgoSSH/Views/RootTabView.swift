@@ -4,6 +4,10 @@ import UIKit
 extension Notification.Name {
     /// AI 聊天消息列表手势滚动开始（RootTabView 收到即缩回展开的标签栏）
     static let argosshChatScrollBegan = Notification.Name("argossh.chatScrollBegan")
+    /// 部署页「问 AI」推入聊天页出现/消失（仍在服务器标签内，
+    /// 出现即缩长条免盖输入栏，消失恢复完整栏）
+    static let argosshAIChatAppeared = Notification.Name("argossh.aiChatAppeared")
+    static let argosshAIChatDisappeared = Notification.Name("argossh.aiChatDisappeared")
 }
 
 
@@ -164,12 +168,25 @@ struct RootTabView: View {
     /// 键盘弹出时服务器/设置页隐藏标签栏（同系统栏行为，免遮终端快捷栏）；
     /// AI 页保持原样（长条在输入栏下方）。
     @State private var keyboardVisible = false
+    /// 部署页推入的聊天页是否在前（展开后同样 3.5 秒自动再缩）
+    @State private var pushedAIChatVisible = false
+    /// 标签栏固定小字体尺寸；单项宽度按当前语言最长标签自适应
+    /// （短语言窄、德语 Einstellungen 宽），不留空缺不压截。
+    private var tabItemWidth: CGFloat {
+        let longest = ["tab.servers", "tab.ai", "tab.settings"]
+            .map { L10n.t($0, language).count }.max() ?? 3
+        return min(max(72, 58 + CGFloat(longest) * 4.5), 112)
+    }
+    private let tabItemHeight: CGFloat = 48
+    private let tabIconSize: CGFloat = 20
+    private let collapsedBarWidth: CGFloat = 240
+    private let collapsedBarHeight: CGFloat = 22
 
     var body: some View {
         TabView(selection: $selectedTab) {
             ServerListView(scrollSensor: scrollSensor)
                 // 浮层栏不占布局：滚动内容底部留白，最后一张卡可滚到栏上方
-                .contentMargins(.bottom, 84, for: .scrollContent)
+                .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
                 .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label(L10n.t("tab.servers", language), systemImage: "server.rack") }
                 .tag(0)
@@ -179,12 +196,12 @@ struct RootTabView: View {
             // 只给缩起长条预留固定高度；展开栏是 overlay 浮层不占布局。
             // 若预留高度随展开变化，弹簧动画会让消息列表+输入栏逐帧重排
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
-            .padding(.bottom, 30)
+            .padding(.bottom, collapsedBarHeight + 8)
             .toolbar(.hidden, for: .tabBar)
             .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
             .tag(1)
             AppSettingsView(scrollSensor: scrollSensor)
-                .contentMargins(.bottom, 84, for: .scrollContent)
+                .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
                 .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
                 .tag(2)
@@ -200,7 +217,7 @@ struct RootTabView: View {
                         .allowsHitTesting(!tabExpanded)
                     expandedTabBar
                         .opacity(tabExpanded ? 1 : 0)
-                        .offset(y: tabExpanded ? 0 : 72)
+                        .offset(y: tabExpanded ? 0 : tabItemHeight + 20)
                         .allowsHitTesting(tabExpanded)
                 }
                 .animation(.spring(response: 0.32, dampingFraction: 0.9),
@@ -212,7 +229,21 @@ struct RootTabView: View {
         // 并取消 3.5 秒计时，避免计时在滚动中途触发与手势抢帧。
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshChatScrollBegan)) { _ in
-            if selectedTab == 1, tabExpanded { collapseTabBar() }
+            if tabExpanded { collapseTabBar() }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshAIChatAppeared)) { _ in
+            pushedAIChatVisible = true
+            collapseTabBar()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshAIChatDisappeared)) { _ in
+            pushedAIChatVisible = false
+            // 返回部署页恢复完整栏（AI 标签内不走此路径）
+            if selectedTab != 1 {
+                tabExpanded = true
+                scrollSensor.reset(expanded: true)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshOpenBackupFile)) { _ in
@@ -260,9 +291,9 @@ struct RootTabView: View {
                 .overlay {
                     Capsule()
                         .fill(Color.primary.opacity(0.35))
-                        .frame(width: 56, height: 5)
+                        .frame(width: min(collapsedBarWidth * 0.24, 72), height: 5)
                 }
-                .frame(width: 240, height: 22)
+                .frame(width: min(collapsedBarWidth, 300), height: collapsedBarHeight)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -298,12 +329,14 @@ struct RootTabView: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: icon)
-                    .font(.system(size: 20))
+                    .font(.system(size: tabIconSize))
                 Text(title)
                     .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .foregroundStyle(selected ? GlassTheme.accent : GlassTheme.readableSecondary)
-            .frame(width: 72, height: 52)
+            .frame(width: tabItemWidth, height: tabItemHeight)
             .background {
                 if selected {
                     Capsule().fill(GlassTheme.accent.opacity(0.16))
@@ -317,15 +350,17 @@ struct RootTabView: View {
 
     private var bottomReserve: CGFloat {
         if selectedTab != 1, keyboardVisible { return 0 }
-        return tabExpanded ? 76 : 30
+        // 展开/缩起预留高，终端快捷栏不被遮
+        return tabExpanded ? tabItemHeight + 24 : collapsedBarHeight + 8
     }
 
     private func expandTabBar() {
         tabExpanded = true
         scrollSensor.reset(expanded: true)
         aiTabCollapseTask?.cancel()
-        // 只有 AI 页展开后自动再缩；服务器/部署/设置页滚动缩、停稳恢复
-        if selectedTab == 1 {
+        // 只有 AI 页（含部署页推入的聊天页）展开后自动再缩；
+        // 服务器/部署/设置页滚动缩、停稳恢复
+        if selectedTab == 1 || pushedAIChatVisible {
             aiTabCollapseTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
                 if !Task.isCancelled { tabExpanded = false }
@@ -352,6 +387,37 @@ struct AppSettingsView: View {
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @Environment(ThemeManager.self) private var themeManager
+    /// 显示模式选择：分段优先填满，长语言放不下切菜单行。
+    @ViewBuilder
+    private var appearancePicker: some View {
+        ViewThatFits(in: .horizontal) {
+            Picker(L10n.t("settings.displayMode", language), selection: $appearance) {
+                ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                    Label(L10n.t("appearance.\(mode.rawValue)", language),
+                          systemImage: mode.icon).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            appearanceMenuRow
+        }
+    }
+
+    private var appearanceMenuRow: some View {
+        HStack(spacing: 8) {
+            Text(L10n.t("settings.displayMode", language))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Picker(L10n.t("settings.displayMode", language), selection: $appearance) {
+                ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                    Label(L10n.t("appearance.\(mode.rawValue)", language),
+                          systemImage: mode.icon).tag(mode)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -359,19 +425,15 @@ struct AppSettingsView: View {
                 LazyVStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard(title: L10n.t("settings.appearance", language),
                               collapseKey: "appearance") {
-                        Picker(L10n.t("settings.displayMode", language), selection: $appearance) {
-                            ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                                Label(L10n.t("appearance.\(mode.rawValue)", language),
-                                      systemImage: mode.icon).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        Toggle(L10n.t("settings.liquidGlass", language), isOn: Binding(
+                        appearancePicker
+                        AdaptiveToggle(L10n.t("settings.liquidGlass", language), isOn: Binding(
                             get: { themeManager.liquidGlassEnabled },
                             set: { themeManager.liquidGlassEnabled = $0 }
                         ))
-                        HStack {
+                        HStack(spacing: 12) {
                             Text(L10n.t("settings.glassIntensity", language))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                             Slider(value: Binding(
                                 get: { themeManager.glassIntensity },
                                 set: { themeManager.glassIntensity = $0 }
@@ -387,6 +449,7 @@ struct AppSettingsView: View {
                     AppLogSettingsSection()
                     GlassCard(title: L10n.t("settings.ai", language),
                               collapseKey: "ai") {
+                        VStack(spacing: 0) {
                         settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }
                         GlassDivider()
                         settingsLink(L10n.t("settings.chat", language), icon: "bubble.left") { AIChatSettingsView() }
@@ -396,13 +459,13 @@ struct AppSettingsView: View {
                         settingsLink(L10n.t("settings.memory", language), icon: "brain") { AIMemoryLibraryView() }
                         GlassDivider()
                         settingsLink(L10n.t("settings.mcp", language), icon: "puzzlepiece.extension") { AIMCPServersView() }
+                        }
                     }
                     AboutSettingsSection()
                     Text(versionText)
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
                 }
                 .padding(GlassTheme.pagePadding)
             }
@@ -426,7 +489,9 @@ struct AppSettingsView: View {
         } label: {
             HStack {
                 Label(title, systemImage: icon)
-                Spacer()
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)

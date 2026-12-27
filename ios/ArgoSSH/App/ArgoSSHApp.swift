@@ -5,9 +5,10 @@ import UIKit
 struct ArgoSSHApp: App {
     init() {
         AppLog.success(.app, operation: "app.launch")
-        // v1.1.4 移除桌面小组件：清掉旧版残留配置与折叠状态，不再备份/恢复。
+        // v1.1.4 移除桌面小组件、v1.0.1 移除文字大小选择：
+        // 清掉旧版残留配置，不再备份/恢复。
         for key in ["widget.serverName", "widget.host", "widget.port",
-                    "settingsSectionExpanded.widget"] {
+                    "settingsSectionExpanded.widget", "appTextSize"] {
             UserDefaults.standard.removeObject(forKey: key)
         }
         // 未选中标签用次要色（日间 #55565C / 夜间 #C7CBD1），与选中强调紫拉开层级；
@@ -21,7 +22,6 @@ struct ArgoSSHApp: App {
     @StateObject private var lockManager = AppLockManager()
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
-    @AppStorage("appTextSize") private var textSize: AppTextSize = .standard
     @AppStorage("faceIDLockEnabled") private var faceIDEnabled = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -47,8 +47,9 @@ struct ArgoSSHApp: App {
             }
             .onAppear { lockManager.startUnlock() }
             .preferredColorScheme(appearance.colorScheme)
-            // 文字大小真缩放全 App（固定档位覆盖系统动态字体，见 AppTextSize 说明）
-            .dynamicTypeSize(textSize.dynamicTypeSize)
+            // 全 App 固定小字体为标准大小（已移除文字大小选择，
+            // 覆盖系统动态字体，长语言布局按此档自适应）
+            .dynamicTypeSize(.small)
             // 语言切换即时生效：locale 驱动系统控件/日期格式，文案走 L10n 查表
             .environment(\.locale, Locale(identifier: language.localeID))
             .onChange(of: scenePhase) { _, phase in

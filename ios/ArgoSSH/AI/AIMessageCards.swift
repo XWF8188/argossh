@@ -22,15 +22,17 @@ struct AIReasoningView: View {
                             .font(.caption)
                         Text(L10n.t(isStreaming ? "chat.thinking" : "cards.reasoning", language))
                             .font(.caption.bold())
+                            .lineLimit(1).minimumScaleFactor(0.8)
                         Text(L10n.tf("cards.lines", language, AIToolCardLogic.lineCount(text)))
                             .font(.caption)
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         Spacer()
                     }
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                AICopyButton(text: text, label: L10n.t(isStreaming ? "cards.copyGenerated" : "cards.copyFull", language))
+                AICopyButton(text: text, label: L10n.t(isStreaming ? "cards.copyGenerated" : "cards.copyFull", language), iconOnly: true)
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                 } label: {
@@ -85,6 +87,8 @@ struct AIScriptCard: View {
     var durationSeconds: Double?
     var succeeded: Bool
     @State private var expanded = AIToolCardLogic.defaultExpanded
+    /// 工具图标框（固定小字体）。
+    private let iconSize: CGFloat = 30
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -97,7 +101,7 @@ struct AIScriptCard: View {
                               ? "terminal.fill" : "puzzlepiece.extension.fill")
                             .font(.body)
                             .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
+                            .frame(width: iconSize, height: iconSize)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(GlassTheme.solidGreen))
                         Image(systemName: succeeded
@@ -108,7 +112,9 @@ struct AIScriptCard: View {
                             .offset(x: 4, y: 4)
                     }
                     Text(sourceLabel ?? AIToolCardLogic.scriptTitle(toolName: toolName))
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
                     let duration = AIToolCardLogic.durationText(durationSeconds)
@@ -117,6 +123,7 @@ struct AIScriptCard: View {
                             .font(.caption)
                             .foregroundStyle(GlassTheme.readableSecondary)
                             .monospacedDigit()
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                     Spacer()
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
@@ -177,6 +184,9 @@ struct AIToolOutputCard: View {
                                 .font(.caption.bold())
                             Text(L10n.t("cards.toolOutput", language))
                                 .font(.subheadline.bold())
+                                .lineLimit(2).minimumScaleFactor(0.85)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
                             Text("· \(AIToolCardLogic.lineCount(output))")
                                 .font(.caption)
                                 .foregroundStyle(GlassTheme.readableSecondary)

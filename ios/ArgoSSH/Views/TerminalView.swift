@@ -95,6 +95,9 @@ final class PTYTerminalSession: ObservableObject {
 struct TerminalTextView: UIViewRepresentable {
     let session: PTYTerminalSession
     @Binding var ctrlArmed: Bool
+    /// 终端字号固定小档（见 TerminalView.terminalFontSize）；
+    /// 列/行数按字宽重算并同步 PTY，不横向溢出。
+    var fontSize: CGFloat = 11.5
     var onSizeChange: (Int, Int) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -108,7 +111,7 @@ struct TerminalTextView: UIViewRepresentable {
         textView.delegate = context.coordinator
         textView.backgroundColor = UIColor(
             red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255, alpha: 1)
-        textView.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        textView.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         textView.textColor = .white
         // 深色终端上选区高亮与手柄用亮紫，系统默认色太暗看不清阴影
         textView.tintColor = UIColor(red: 0x9D / 255, green: 0x8C / 255, blue: 1, alpha: 1)
@@ -127,9 +130,13 @@ struct TerminalTextView: UIViewRepresentable {
 
     func updateUIView(_ textView: UITextView, context: Context) {
         context.coordinator.onSizeChange = onSizeChange
+        // 字号档位在终端打开期间被改时即时跟随（富文本在下方重建）
+        if textView.font?.pointSize != fontSize {
+            textView.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
         let size = textView.bounds.size
         if size.width > 0, size.height > 0 {
-            let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+            let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
             let charWidth = ("M" as NSString).size(withAttributes: [.font: font]).width
             let lineHeight = font.lineHeight * 1.15
             let cols = max(20, Int((size.width - 16) / charWidth))
@@ -140,7 +147,7 @@ struct TerminalTextView: UIViewRepresentable {
                 DispatchQueue.main.async { onSizeChange(cols, rows) }
             }
         }
-        let attributed = TerminalRenderer.attributedString(for: session.emulator)
+        let attributed = TerminalRenderer.attributedString(for: session.emulator, fontSize: fontSize)
         guard attributed != textView.attributedText else { return }
         let selection = textView.selectedRange
         let hadSelection = selection.length > 0
@@ -198,7 +205,8 @@ struct TerminalTextView: UIViewRepresentable {
 }
 
 enum TerminalRenderer {
-    static func attributedString(for emulator: TerminalEmulator) -> NSAttributedString {
+    static func attributedString(for emulator: TerminalEmulator,
+                                 fontSize: CGFloat = 11.5) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let lines = emulator.displayLines
         let cursorLine = emulator.cursorDisplayLine
@@ -219,7 +227,7 @@ enum TerminalRenderer {
             }
             for cell in cells {
                 let font = UIFont.monospacedSystemFont(
-                    ofSize: 13, weight: cell.bold ? .bold : .regular)
+                    ofSize: fontSize, weight: cell.bold ? .bold : .regular)
                 var attributes: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: uiColor(cell.fg),
@@ -248,6 +256,13 @@ enum TerminalRenderer {
 
 struct TerminalView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    /// 终端等宽字号固定原小档 11.5pt（与全 App 固定小字体一致）；
+    /// 列/行数按字宽重算，不挤压不溢出。
+    private var terminalFontSize: CGFloat { 11.5 }
+    /// 顶栏服务器名胶囊上限随字体缩放（名称中间/尾部截断让位，
+    /// 断开按钮不被挤出屏）；快捷键最小高随 caption 缩放。
+    private let serverNameMaxWidth: CGFloat = 150
+    private let shortcutKeyMinHeight: CGFloat = 32
     @StateObject private var store = ServerStore()
     @StateObject private var session = PTYTerminalSession()
     @State private var selectedID: UUID?
@@ -272,10 +287,14 @@ struct TerminalView: View {
             if server == nil {
                 Spacer()
                 Text(L10n.t("term.noServer", language))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, GlassTheme.pagePadding)
                     .foregroundStyle(.secondary)
                 Spacer()
             } else {
-                TerminalTextView(session: session, ctrlArmed: $ctrlArmed) { newCols, newRows in
+                TerminalTextView(session: session, ctrlArmed: $ctrlArmed,
+                                 fontSize: terminalFontSize) { newCols, newRows in
                     cols = newCols; rows = newRows
                     if session.state == .connected || session.state == .connecting {
                         session.resize(cols: newCols, rows: newRows)
@@ -339,6 +358,8 @@ struct TerminalView: View {
                             .frame(width: 8, height: 8)
                         Text(server?.displayName ?? L10n.t("term.selectServer", language))
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: serverNameMaxWidth)
                             .foregroundStyle(.white)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.caption2)
@@ -354,12 +375,14 @@ struct TerminalView: View {
                         .frame(width: 8, height: 8)
                     Text(server.displayName)
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: serverNameMaxWidth)
                         .foregroundStyle(.white)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Color.white.opacity(0.12), in: Capsule())
             }
-            Spacer()
+            Spacer(minLength: 4)
             Button { showingSnippets = true } label: {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .foregroundStyle(.white)
@@ -370,6 +393,9 @@ struct TerminalView: View {
             if session.state == .connected {
                 Button(L10n.t("term.disconnect", language)) { session.disconnect() }
                     .font(.caption)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(minHeight: 44)
+                    .layoutPriority(1)
                     .foregroundStyle(.red)
             }
         }
@@ -412,8 +438,10 @@ struct TerminalView: View {
                      action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.caption.monospaced())
+            .lineLimit(1).minimumScaleFactor(0.85)
             .foregroundStyle(highlighted ? Color.black : Color.white)
             .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(minHeight: shortcutKeyMinHeight)
             .background(highlighted ? Color.green : Color.white.opacity(0.14),
                         in: RoundedRectangle(cornerRadius: 7))
             .buttonStyle(.plain)

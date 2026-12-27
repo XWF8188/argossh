@@ -22,6 +22,8 @@ struct RunLogView: View {
     @State private var copiedAll = false
     /// SSH 执行中切后台保活（系统给的后台时间有限，长部署仍可能被挂起）
     @State private var backgroundKeeper = BackgroundTaskKeeper()
+    /// 链接区最大高（区内可滚）。
+    private let linksMaxHeight: CGFloat = 190
 
     var body: some View {
         NavigationStack {
@@ -65,10 +67,13 @@ struct RunLogView: View {
                     if isRunning {
                         ProgressView()
                     } else if !links.isEmpty {
-                        Button(copiedAll ? L10n.t("log.copiedAll", language) : L10n.t("log.copyAll", language)) {
+                        Button {
                             UIPasteboard.general.string = links.joined(separator: "\n")
                             copiedAll = true
+                        } label: {
+                            Image(systemName: copiedAll ? "checkmark" : "doc.on.doc")
                         }
+                        .accessibilityLabel(copiedAll ? L10n.t("log.copiedAll", language) : L10n.t("log.copyAll", language))
                     }
                 }
             }
@@ -142,7 +147,7 @@ struct RunLogView: View {
                     }
                 }
             }
-            .frame(maxHeight: 190)
+            .frame(maxHeight: linksMaxHeight)
         }
     }
 

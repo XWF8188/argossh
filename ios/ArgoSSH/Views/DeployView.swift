@@ -23,6 +23,11 @@ struct DeployView: View {
     var scrollSensor: TabBarScrollSensor
 
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    /// 全 App 固定小字体，布局只随语言文案实际宽度自适应：
+    /// 横排优先填满、放不下才上下排，不预留空缺。
+    private let portFieldWidth: CGFloat = 104
+    private let segmentedWidth: CGFloat = 132
+    private let labeledFieldWidth: CGFloat = 168
 
     @State private var config: DeployConfig
 
@@ -169,38 +174,59 @@ struct DeployView: View {
 
     private var serverSection: some View {
         GlassCard {
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(L10n.t("deploy.serverAddress", language))
-                        .font(.headline)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Spacer(minLength: 8)
-                    Text("\(server.username)@\(server.host):" + String(server.port))
-                        .foregroundStyle(GlassTheme.readableSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+            VStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("deploy.serverAddress", language))
+                            .font(.headline)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        Text("\(server.username)@\(server.host):" + String(server.port))
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .minimumScaleFactor(0.75)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("deploy.serverAddress", language))
+                            .font(.headline)
+                        Text("\(server.username)@\(server.host):" + String(server.port))
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .minimumScaleFactor(0.75)
+                    }
                 }
+                AdaptiveButtonPair(spacing: 8) {
                 NavigationLink {
-                    AIChatView(preselectedServer: server)
+                    AIChatView(preselectedServer: server, collapsesTabBar: true)
                 } label: {
                     Label(L10n.t("deploy.askAI", language), systemImage: "sparkles")
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(GlassTheme.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.glass)
                 .tint(GlassTheme.accent)
+                } second: {
                 NavigationLink {
                     TerminalView(fixedServer: server)
                 } label: {
                     Label(L10n.t("deploy.terminal", language), systemImage: "terminal")
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(GlassTheme.accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.glass)
                 .tint(GlassTheme.accent)
+                }
             }
         }
     }
@@ -241,23 +267,29 @@ struct DeployView: View {
         // Naiveproxy 依赖域名 IP 证书 TLS（alns）：未开启时变灰禁用，不能手动打开；
         // alns 开启后恢复可操作（默认关，白色），由用户手动打开才算最终开启
         let lockedByAlns = option.variable == "nvpt" && !config.alns
-        return HStack(spacing: 10) {
-            Toggle(isOn: bindingEnabled(option.variable)) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(option.title)
-                    Text(lockedByAlns ? L10n.tf("deploy.naiveLocked", language, option.variable) : option.variable)
-                        .font(.caption)
-                        .foregroundStyle(GlassTheme.readableSecondary)
-                }
+        let toggle = Toggle(isOn: bindingEnabled(option.variable)) {
+            VStack(alignment: .leading, spacing: 1) {
+                // 协议名允许换行（长名与端口框同排时不截断），
+                // 先换行、单行仍过宽才缩字。
+                Text(option.title)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(lockedByAlns ? L10n.tf("deploy.naiveLocked", language, option.variable) : option.variable)
+                    .font(.caption)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(GlassTheme.readableSecondary)
             }
-            .tint(GlassTheme.accent)
-            .disabled(lockedByOtherArgo || lockedByAlns)
+        }
+        .tint(GlassTheme.accent)
+        .disabled(lockedByOtherArgo || lockedByAlns)
+        // 启用行开关与端口框同排填满，协议名在剩余宽内换行不截断。
+        return HStack(spacing: 10) {
+            toggle
             if state.enabled {
-                TextField(L10n.t("deploy.randomPort", language), text: bindingPort(option.variable))
-                    .keyboardType(.numberPad)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 104)
-                    .glassField()
+                portField(option.variable)
+                    .frame(width: portFieldWidth)
             }
         }
         .padding(.vertical, 7)
@@ -267,6 +299,13 @@ struct DeployView: View {
                 .fill(state.enabled ? GlassTheme.accent.opacity(0.14) : Color.clear)
         )
         .opacity(lockedByOtherArgo || lockedByAlns ? 0.45 : 1)
+    }
+
+    private func portField(_ variable: String) -> some View {
+        TextField(L10n.t("deploy.randomPort", language), text: bindingPort(variable))
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .glassField()
     }
 
     private func bindingEnabled(_ variable: String) -> Binding<Bool> {
@@ -404,17 +443,17 @@ struct DeployView: View {
 
     private var globalSection: some View {
         GlassCard(title: L10n.t("deploy.globalParams", language)) {
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    TextField(L10n.t("deploy.uuidPlaceholder", language), text: $config.uuid)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.body, design: .monospaced))
-                        .glassField()
-                    Button(L10n.t("deploy.generate", language)) {
-                        config.uuid = UUID().uuidString.lowercased()
+            VStack(spacing: 8) {
+                // UUID 与生成按钮横排优先，长语言按钮放不下才上下排
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        uuidField
+                        generateButton(fullWidth: false)
                     }
-                    .buttonStyle(.glass)
+                    VStack(spacing: 8) {
+                        uuidField
+                        generateButton(fullWidth: true)
+                    }
                 }
                 labeledField(L10n.t("deploy.realityDomain", language), enabled: reymEnabled) {
                     TextField("apple.com", text: $config.reym)
@@ -426,10 +465,7 @@ struct DeployView: View {
                     TextField(L10n.t("deploy.nodeNamePlaceholder", language), text: $config.name)
                         .multilineTextAlignment(.trailing)
                 }
-                HStack(spacing: 12) {
-                    Text(L10n.t("deploy.warpOutbound", language))
-                        .fixedSize()
-                    Spacer()
+                pickerRow(L10n.t("deploy.warpOutbound", language)) {
                     Picker(L10n.t("deploy.warpOutbound", language), selection: $config.warp) {
                         ForEach(WarpOption.all) { option in
                             Text(L10n.t(option.titleKey, language)).tag(option.value)
@@ -442,6 +478,38 @@ struct DeployView: View {
         }
     }
 
+    private var uuidField: some View {
+        TextField(L10n.t("deploy.uuidPlaceholder", language), text: $config.uuid)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.system(.body, design: .monospaced))
+            .glassField()
+    }
+
+    private func generateButton(fullWidth: Bool) -> some View {
+        Button {
+            config.uuid = UUID().uuidString.lowercased()
+        } label: {
+            Text(L10n.t("deploy.generate", language))
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 36)
+        }
+        .buttonStyle(.glass)
+    }
+
+    /// 开关行：标签强制换行不截断（长语言时开关不挤压文字）。
+    private func deployToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .tint(GlassTheme.accent)
+    }
+
     // MARK: - 订阅
 
     private var subscriptionSection: some View {
@@ -449,9 +517,8 @@ struct DeployView: View {
             title: L10n.t("deploy.subscription", language),
             footer: L10n.t("deploy.subscriptionFooter", language)
         ) {
-            VStack(spacing: 10) {
-                Toggle(L10n.t("deploy.enableSubscription", language), isOn: $config.subEnabled)
-                    .tint(GlassTheme.accent)
+            VStack(spacing: 8) {
+                deployToggle(L10n.t("deploy.enableSubscription", language), isOn: $config.subEnabled)
                 if config.subEnabled {
                     labeledField(L10n.t("deploy.subscriptionPassword", language)) {
                         TextField(L10n.t("deploy.subscriptionPasswordPlaceholder", language), text: $config.subid)
@@ -476,11 +543,8 @@ struct DeployView: View {
             title: L10n.t("deploy.argoTitle", language),
             footer: L10n.t("deploy.argoFooter", language)
         ) {
-            VStack(spacing: 10) {
-                HStack(spacing: 12) {
-                    Text(L10n.t("deploy.argoTunnel", language))
-                        .fixedSize()
-                    Spacer()
+            VStack(spacing: 8) {
+                pickerRow(L10n.t("deploy.argoTunnel", language)) {
                     Picker(L10n.t("deploy.argoTunnel", language), selection: argoModeBinding) {
                         Text(L10n.t("deploy.argoOff", language)).tag("")
                         Text(L10n.t("deploy.argoVmess", language)).tag("vmpt")
@@ -491,8 +555,7 @@ struct DeployView: View {
                     .tint(GlassTheme.accent)
                 }
                 if !config.argoMode.isEmpty {
-                    Toggle(L10n.t("deploy.udpMode", language), isOn: $config.agqcUDP)
-                        .tint(GlassTheme.accent)
+                    deployToggle(L10n.t("deploy.udpMode", language), isOn: $config.agqcUDP)
                     labeledField(L10n.t("deploy.fixedDomain", language)) {
                         TextField(L10n.t("deploy.tempTunnelPlaceholder", language), text: $config.agn)
                             .multilineTextAlignment(.trailing)
@@ -529,7 +592,7 @@ struct DeployView: View {
     private var advancedSection: some View {
         GlassCard {
             DisclosureGroup {
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     labeledField(L10n.t("deploy.cdnPreferred", language), enabled: cfipEnabled) {
                         TextField(L10n.t("deploy.cdnPreferredPlaceholder", language), text: $config.cfip)
                             .multilineTextAlignment(.trailing)
@@ -542,18 +605,14 @@ struct DeployView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    Toggle(L10n.t("deploy.alnsToggle", language), isOn: alnsBinding)
-                        .tint(GlassTheme.accent)
+                    deployToggle(L10n.t("deploy.alnsToggle", language), isOn: alnsBinding)
                     labeledField(L10n.t("deploy.hy2PortHopping", language), enabled: hyjptEnabled) {
                         TextField(L10n.t("deploy.hy2Placeholder", language), text: $config.hyjpt)
                             .multilineTextAlignment(.trailing)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
-                    HStack(spacing: 12) {
-                        Text(L10n.t("deploy.exportIppz", language))
-                            .fixedSize()
-                        Spacer()
+                    pickerRow(L10n.t("deploy.exportIppz", language)) {
                         Picker(L10n.t("deploy.exportIppz", language), selection: $config.ippz) {
                             Text(L10n.t("deploy.auto", language)).tag("")
                             Text(L10n.t("deploy.exportIPv4", language)).tag("4")
@@ -562,8 +621,7 @@ struct DeployView: View {
                         .labelsHidden()
                         .tint(GlassTheme.accent)
                     }
-                    Toggle(L10n.t("deploy.openAllPorts", language), isOn: $config.oap)
-                        .tint(GlassTheme.accent)
+                    deployToggle(L10n.t("deploy.openAllPorts", language), isOn: $config.oap)
                     if config.oap {
                         Text(L10n.t("deploy.oapWarning", language))
                             .font(.footnote)
@@ -575,6 +633,9 @@ struct DeployView: View {
             } label: {
                 Text(L10n.t("deploy.advanced", language))
                     .font(.headline)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.primary)
             }
             .tint(.primary)
@@ -588,26 +649,32 @@ struct DeployView: View {
             title: L10n.t("deploy.previewTitle", language),
             footer: L10n.t("deploy.previewFooter", language)
         ) {
-            VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    Text(L10n.t("deploy.commandType", language))
-                        .fixedSize()
-                    Spacer()
-                    Picker(L10n.t("deploy.commandType", language), selection: commandTypeBinding) {
-                        Text("curl").tag("curl")
-                        Text("wget").tag("wget")
+            VStack(spacing: 8) {
+                // 命令类型 + curl/wget + 重置同排填满；长语言
+                // （法语 Réinitialiser）同排放不下才把重置拆到下一行右对齐，
+                // 不再无条件独占一行留左侧空缺。
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        commandTypeLabel
+                        Spacer(minLength: 4)
+                        commandTypePicker
+                            .frame(width: segmentedWidth)
+                            .layoutPriority(1)
+                        resetButton
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 170)
-                    Button(role: .destructive) {
-                        confirmResetParams = true
-                    } label: {
-                        Label(L10n.t("deploy.reset", language), systemImage: "arrow.counterclockwise")
-                            .foregroundStyle(GlassTheme.statusOrange)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 10) {
+                            commandTypeLabel
+                            Spacer(minLength: 4)
+                            commandTypePicker
+                                .frame(width: segmentedWidth)
+                                .layoutPriority(1)
+                        }
+                        HStack {
+                            Spacer()
+                            resetButton
+                        }
                     }
-                    .buttonStyle(.glass)
-                    .tint(GlassTheme.statusOrange)
                 }
                 TextField(L10n.t("deploy.deployCommand", language), text: $commandDraft, axis: .vertical)
                     .font(.system(.footnote, design: .monospaced))
@@ -624,31 +691,17 @@ struct DeployView: View {
                     .tint(GlassTheme.codeCyan)
 
                 if commandDraft != effectiveCommand {
-                    HStack(spacing: 10) {
-                        Button {
-                            applyPastedCommand()
-                        } label: {
-                            Label(L10n.t("deploy.parseApply", language), systemImage: "wand.and.stars")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
-                                                             foreground: .white))
-
-                        Button {
-                            commandDraft = effectiveCommand
-                            parseMessage = nil
-                        } label: {
-                            Label(L10n.t("deploy.restoreGenerated", language), systemImage: "arrow.uturn.backward")
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.glass)
+                    AdaptiveButtonPair {
+                        parseApplyButton
+                    } second: {
+                        restoreGeneratedButton
                     }
                 }
 
                 if let parseMessage {
                     Label(parseMessage, systemImage: "checkmark.circle")
                         .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(GlassTheme.statusGreen)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -658,45 +711,117 @@ struct DeployView: View {
                         ForEach(problems, id: \.self) { problem in
                             Label(problem, systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(GlassTheme.statusOrange)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        UIPasteboard.general.string = effectiveCommand
-                        copiedPreview = true
-                    } label: {
-                        Label(copiedPreview ? L10n.t("deploy.copied", language) : L10n.t("deploy.copyCommand", language), systemImage: "doc.on.doc")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.glass)
-
-                    Button {
-                        confirmDeploy = true
-                    } label: {
-                        Label(L10n.t("deploy.deploy", language), systemImage: "bolt.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
-                                                         foreground: GlassTheme.deployGreenText))
-                    .disabled(!problems.isEmpty)
+                AdaptiveButtonPair {
+                    copyCommandButton
+                } second: {
+                    deployButton
                 }
             }
         }
+    }
+
+    private var commandTypeLabel: some View {
+        Text(L10n.t("deploy.commandType", language))
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var commandTypePicker: some View {
+        Picker(L10n.t("deploy.commandType", language), selection: commandTypeBinding) {
+            Text("curl").tag("curl")
+            Text("wget").tag("wget")
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    private var resetButton: some View {
+        Button(role: .destructive) {
+            confirmResetParams = true
+        } label: {
+            Label(L10n.t("deploy.reset", language), systemImage: "arrow.counterclockwise")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 36)
+                .foregroundStyle(GlassTheme.statusOrange)
+        }
+        .buttonStyle(.glass)
+        .tint(GlassTheme.statusOrange)
+        .accessibilityLabel(L10n.t("deploy.reset", language))
+    }
+
+    /// 气泡按钮标签统一口径：允许换行到 3 行兜底、单行过宽才缩字，
+    /// 固定最小高，高度随文字生长，不横向拉长也不截断关键文字。
+    private func bubbleLabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .lineLimit(3)
+            .minimumScaleFactor(0.8)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 32)
+    }
+
+    private var parseApplyButton: some View {
+        Button {
+            applyPastedCommand()
+        } label: {
+            bubbleLabel(L10n.t("deploy.parseApply", language), icon: "wand.and.stars")
+        }
+        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
+                                             foreground: .white))
+    }
+
+    private var restoreGeneratedButton: some View {
+        Button {
+            commandDraft = effectiveCommand
+            parseMessage = nil
+        } label: {
+            bubbleLabel(L10n.t("deploy.restoreGenerated", language), icon: "arrow.uturn.backward")
+        }
+        .buttonStyle(.glass)
+    }
+
+    private var copyCommandButton: some View {
+        Button {
+            UIPasteboard.general.string = effectiveCommand
+            copiedPreview = true
+        } label: {
+            bubbleLabel(copiedPreview ? L10n.t("deploy.copied", language) : L10n.t("deploy.copyCommand", language),
+                        icon: "doc.on.doc")
+        }
+        .buttonStyle(.glass)
+    }
+
+    private var deployButton: some View {
+        Button {
+            confirmDeploy = true
+        } label: {
+            bubbleLabel(L10n.t("deploy.deploy", language), icon: "bolt.fill")
+                .font(.headline)
+        }
+        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
+                                             foreground: GlassTheme.deployGreenText))
+        .disabled(!problems.isEmpty)
     }
 
     // MARK: - 维护
 
     private var maintenanceSection: some View {
         GlassCard(title: L10n.t("deploy.maintenanceTitle", language)) {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
+                // 维护网格固定两列填满，长语言标题在气泡内换行
                 LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    columns: [GridItem(.flexible(), spacing: 10),
+                              GridItem(.flexible(), spacing: 10)],
                     spacing: 10
                 ) {
                     maintenanceButton(L10n.t("deploy.viewNodes", language), "list", icon: "list.bullet")
@@ -711,10 +836,8 @@ struct DeployView: View {
                     Button {
                         repMode.toggle()
                     } label: {
-                        Label(repMode ? L10n.t("deploy.repAdded", language) : L10n.t("deploy.repAdjust", language), systemImage: "arrow.triangle.2.circlepath")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .frame(maxWidth: .infinity)
+                        bubbleLabel(repMode ? L10n.t("deploy.repAdded", language) : L10n.t("deploy.repAdjust", language),
+                                    icon: "arrow.triangle.2.circlepath")
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
                                                          foreground: .white))
@@ -729,9 +852,9 @@ struct DeployView: View {
                         destructive: true
                     )
                 } label: {
-                    Label(L10n.t("deploy.uninstallButton", language), systemImage: "exclamationmark.triangle.fill")
+                    bubbleLabel(L10n.t("deploy.uninstallButton", language),
+                                icon: "exclamationmark.triangle.fill")
                         .font(.headline)
-                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidRed,
                                                      foreground: .white))
@@ -763,32 +886,64 @@ struct DeployView: View {
                 )
             }
         } label: {
-            Label(title, systemImage: icon)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+            bubbleLabel(title, icon: icon)
         }
         .buttonStyle(.glass)
     }
 
     // MARK: - 通用行
 
-    /// 左标签 + 右输入框，输入框带玻璃协调的半透明底。
+    /// 左标签 + 右输入框；长语言标签放不下时改上下排，输入框全宽，
+    /// 不再 fixedSize 硬撑把输入框压窄/占位符截断。
     private func labeledField<Field: View>(
         _ label: String,
         enabled: Bool = true,
         @ViewBuilder field: () -> Field
     ) -> some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .fixedSize()
-            Spacer()
-            field()
-                .frame(maxWidth: 200)
-                .glassField()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(label)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.9)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                field()
+                    .frame(minWidth: 120, maxWidth: labeledFieldWidth)
+                    .glassField()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                    .fixedSize(horizontal: false, vertical: true)
+                field()
+                    .frame(maxWidth: .infinity)
+                    .glassField()
+            }
         }
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
+    }
+
+    /// 标签 + Picker 行：长语言下改上下排，Picker 全宽左对齐看全选中项。
+    private func pickerRow<PickerContent: View>(
+        _ label: String,
+        @ViewBuilder picker: () -> PickerContent
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(label)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                picker()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label)
+                    .fixedSize(horizontal: false, vertical: true)
+                picker()
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }

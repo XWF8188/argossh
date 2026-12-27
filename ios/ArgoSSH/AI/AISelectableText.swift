@@ -172,25 +172,15 @@ extension AIInlineMarkdown {
     }
 }
 
-// MARK: - 常用字体（与 SwiftUI 字号对齐，跟随 App 文字大小设置缩放）
+// MARK: - 常用字体（与 SwiftUI 字号对齐，固定小字体）
 
 enum AIFont {
-    /// App 文字大小档位 → UIKit 内容大小类别，与 AppTextSize.dynamicTypeSize 对齐。
-    /// SwiftUI 的 dynamicTypeSize 环境传不到 UIKit 的 preferredFont，
-    /// 不映射的话聊天可选文本（气泡/工具卡/代码块）不跟设置页字号走。
-    static func contentSizeCategory(for size: AppTextSize) -> UIContentSizeCategory {
-        switch size {
-        case .small: return .small
-        case .standard: return .large
-        case .large: return .extraLarge
-        case .xlarge: return .extraExtraLarge
-        }
-    }
-
+    /// 全 App 固定小字体：UIKit 内容大小类别固定 .small，
+    /// 与 SwiftUI 的 dynamicTypeSize(.small) 对齐（SwiftUI 环境
+    /// 传不到 UIKit 的 preferredFont，不固定则聊天可选文本
+    /// 会跟系统字号走、与全 App 不一致）。
     private static var traits: UITraitCollection {
-        let raw = UserDefaults.standard.string(forKey: "appTextSize") ?? ""
-        let size = AppTextSize(rawValue: raw) ?? .standard
-        return UITraitCollection(preferredContentSizeCategory: contentSizeCategory(for: size))
+        UITraitCollection(preferredContentSizeCategory: .small)
     }
 
     private static func preferred(_ style: UIFont.TextStyle) -> UIFont {

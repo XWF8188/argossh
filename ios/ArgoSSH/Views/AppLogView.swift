@@ -14,14 +14,18 @@ struct AppLogSettingsSection: View {
             NavigationLink {
                 AppLogListView()
             } label: {
-                HStack {
+                HStack(spacing: 8) {
                     Label(L10n.t("applog.view", language),
                           systemImage: "list.bullet.rectangle")
-                    Spacer()
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
                     Text(String(format: L10n.t("applog.count", language),
                                 store.entries.count))
                         .foregroundStyle(GlassTheme.readableSecondary)
                         .monospacedDigit()
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.trailing)
                     Image(systemName: "chevron.right")
                         .font(.footnote)
                         .foregroundStyle(GlassTheme.readableSecondary)
@@ -109,24 +113,43 @@ struct AppLogListView: View {
 
     private func row(_ entry: AppLogEntry) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(L10n.t(entry.level.titleKey, language))
-                    .font(.caption.bold())
-                    .foregroundStyle(levelColor(entry.level))
-                Text(AppLogStore.operationTitle(entry.operation,
-                                                language: language))
-                    .font(.subheadline.bold())
-                Spacer()
-                Text(L10n.t(entry.category.titleKey, language))
-                    .font(.caption)
-                    .foregroundStyle(GlassTheme.readableSecondary)
+            // 级别 + 类别：长语言同排挤压时改上下排，不硬撑单行
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    levelText(entry)
+                    Spacer(minLength: 8)
+                    categoryText(entry)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    levelText(entry)
+                    categoryText(entry)
+                }
             }
+            Text(AppLogStore.operationTitle(entry.operation,
+                                            language: language))
+                .font(.subheadline.bold())
             Text(detailLine(entry))
                 .font(.caption)
                 .foregroundStyle(GlassTheme.readableSecondary)
                 .textSelection(.enabled)
         }
         .padding(.vertical, 2)
+    }
+
+    private func levelText(_ entry: AppLogEntry) -> some View {
+        Text(L10n.t(entry.level.titleKey, language))
+            .font(.caption.bold())
+            .lineLimit(2).minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(levelColor(entry.level))
+    }
+
+    private func categoryText(_ entry: AppLogEntry) -> some View {
+        Text(L10n.t(entry.category.titleKey, language))
+            .font(.caption)
+            .lineLimit(2).minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(GlassTheme.readableSecondary)
     }
 
     private func detailLine(_ entry: AppLogEntry) -> String {
