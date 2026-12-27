@@ -738,6 +738,15 @@ final class AIChatSessionManager: ObservableObject {
 
 // MARK: - 聊天页
 
+/// 滚动跟随状态盒（引用型）：延后滚底任务执行前读实时值，
+/// 用户刚上滑查看历史时待执行的滚底不会按旧状态强拉；
+/// 且状态变化不触发整页重绘。
+final class AIChatScrollFollowState {
+    var followBottom = true
+    var userScrolling = false
+    var scrollToBottomTask: Task<Void, Never>?
+}
+
 struct AIChatView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
@@ -768,9 +777,10 @@ struct AIChatView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var videoItem: PhotosPickerItem?
     @State private var selectedServerID: UUID?
-    /// 自动滚动跟随：流式时跟到底；手动上滑后停，滑回底部/点浮钮恢复
-    @State private var followBottom = true
-    @State private var userDragging = false
+    /// 自动滚动跟随状态：流式时跟到底；手动上滑后停，滑回底部/点浮钮
+    /// 恢复。只由用户滚动阶段（拖动/惯性）改变，程序自动跟随滚动是
+    /// animating 不算，见 AIScrollBottomLogic.followBottom
+    @State private var scrollFollow = AIChatScrollFollowState()
     /// 是否在底部（只由滚动位置决定，带滞回防闪烁）
     @State private var isNearBottom = true
     /// 用户滚动活跃（含停滚后约 1 秒淡出窗口）：回到底部浮钮只在此期间
@@ -789,11 +799,35 @@ struct AIChatView: View {
         serverStore.servers.first { $0.id == selectedServerID }
     }
 
-    /// 流式内容变化签名：正文/思考增长都触发跟随滚动
+    /// 流式内容变化签名：正文/思考/工具命令增长都触发跟随滚动
     private var streamSignature: Int {
         let last = engine.conversation.messages.last
         return (last?.content.count ?? 0) + (last?.reasoning?.count ?? 0)
+            + (last?.toolCommand?.count ?? 0)
             + engine.conversation.messages.count * 1_000_000
+    }
+
+    /// 延后一帧再滚底：流式签名变化时 LazyVStack 新高度还没测完，
+    /// 立即 scrollTo 落点偏短、之后无再触发就停在半空（思考卡折叠时
+    /// 高度不变、正文大块出现时最明显）。等布局落定后滚才准；
+    /// 高频触发合并为最后一次，执行前复查跟随状态，用户已上滑
+    /// 查看历史时不强拉。
+    private func scrollToBottomDeferred(_ proxy: ScrollViewProxy) {
+        guard AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: scrollFollow.followBottom,
+            userScrolling: scrollFollow.userScrolling) else { return }
+        scrollFollow.scrollToBottomTask?.cancel()
+        let state = scrollFollow
+        state.scrollToBottomTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            // 读实时状态：等待期间用户上滑查看历史则放弃这次滚底
+            guard !Task.isCancelled,
+                  AIScrollBottomLogic.shouldAutoScroll(
+                    followBottom: state.followBottom,
+                    userScrolling: state.userScrolling)
+            else { return }
+            proxy.scrollTo("chat-bottom", anchor: .bottom)
+        }
     }
 
     var body: some View {
@@ -840,15 +874,6 @@ struct AIChatView: View {
                     .padding(.horizontal, GlassTheme.pagePadding)
                     .padding(.vertical, GlassTheme.cardSpacing)
                 }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { _ in if !userDragging { userDragging = true } }
-                        .onEnded { _ in
-                            // 等惯性滑动结束再放开，避免误判跟随状态
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                                userDragging = false
-                            }
-                        })
                 // 左边缘右划回 AI 首页：simultaneous 不阻断纵向滚动与文本选择，
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
@@ -889,19 +914,32 @@ struct AIChatView: View {
                     Double(geo.contentSize.height - geo.contentOffset.y
                         - geo.containerSize.height)
                 } action: { _, distance in
-                    // 只在跨过滞回阈值时写状态：逐帧写 @State 会让整页
-                    // 每帧重绘（Markdown 重解析+全部 UITextView 重测），是拖影主因
+                    // 只在状态真正变化时写 @State：逐帧写会让整页每帧重绘
+                    //（Markdown 重解析+全部 UITextView 重测），是拖影主因
                     let near = AIScrollBottomLogic.isNearBottom(
                         distanceFromBottom: distance, wasNearBottom: isNearBottom)
-                    if near != isNearBottom {
-                        isNearBottom = near
-                        // 只有手动滑动才改变跟随状态；流式长高不算手动上滑
-                        if userDragging { followBottom = near }
+                    if near != isNearBottom { isNearBottom = near }
+                    // 只有用户本人滚动才改变跟随；流式长高/程序滚动不算上滑
+                    scrollFollow.followBottom = AIScrollBottomLogic.followBottom(
+                        current: scrollFollow.followBottom,
+                        distanceFromBottom: distance,
+                        userScrolling: scrollFollow.userScrolling)
+                }
+                // 内容高度变化（流式长高、卡片展开/折叠、懒加载实测高度
+                // 修正估算高度）后补滚底：这是签名触发滚偏短后的纠正通道，
+                // 高度落定才滚，思考/工具/正文任一长高都保持贴底
+                .onScrollGeometryChange(for: Double.self) { geo in
+                    Double(geo.contentSize.height)
+                } action: { oldHeight, newHeight in
+                    if newHeight != oldHeight {
+                        scrollToBottomDeferred(proxy)
                     }
                 }
                 .onScrollPhaseChange { _, phase in
                     // 只认用户手势滚动（拖动+惯性），程序自动跟随滚动不算
-                    if phase == .interacting || phase == .decelerating {
+                    let scrolling = phase == .interacting || phase == .decelerating
+                    scrollFollow.userScrolling = scrolling
+                    if scrolling {
                         // 通知根视图立即缩回展开的标签栏（与滚动解耦，
                         // 一次性 transform 动画，不逐帧跟手）
                         if phase == .interacting {
@@ -910,13 +948,18 @@ struct AIChatView: View {
                         }
                         scrollIdleTask?.cancel()
                         if !isScrollActive { isScrollActive = true }
-                    } else if isScrollActive {
-                        // 停滚约 1 秒后淡出
-                        scrollIdleTask?.cancel()
-                        scrollIdleTask = Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 1_000_000_000)
-                            if !Task.isCancelled {
-                                withAnimation(.easeOut(duration: 0.25)) { isScrollActive = false }
+                    } else {
+                        // 停稳：用户滑回底部恢复了跟随（或惯性结束时仍在
+                        // 跟随）就补滚到底，流式期间不留半截
+                        scrollToBottomDeferred(proxy)
+                        if isScrollActive {
+                            // 停滚约 1 秒后淡出
+                            scrollIdleTask?.cancel()
+                            scrollIdleTask = Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                                if !Task.isCancelled {
+                                    withAnimation(.easeOut(duration: 0.25)) { isScrollActive = false }
+                                }
                             }
                         }
                     }
@@ -928,7 +971,7 @@ struct AIChatView: View {
                         isGenerating: engine.isStreaming || engine.isCompacting,
                         isScrollActive: isScrollActive) {
                         Button {
-                            followBottom = true
+                            scrollFollow.followBottom = true
                             isNearBottom = true
                             withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                         } label: {
@@ -946,14 +989,17 @@ struct AIChatView: View {
                 .animation(.easeInOut(duration: 0.2), value: isScrollActive)
                 .animation(.easeInOut(duration: 0.2), value: engine.isStreaming)
                 .onChange(of: engine.conversation.messages.count) { _, _ in
-                    if followBottom {
-                        withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                    }
+                    scrollToBottomDeferred(proxy)
                 }
                 .onChange(of: streamSignature) { _, _ in
-                    if followBottom {
-                        proxy.scrollTo("chat-bottom", anchor: .bottom)
-                    }
+                    scrollToBottomDeferred(proxy)
+                }
+                .onChange(of: engine.isStreaming) { _, _ in
+                    // 开始/结束流式时思考指示行增减高度，补滚保持贴底
+                    scrollToBottomDeferred(proxy)
+                }
+                .onChange(of: engine.errorMessage) { _, _ in
+                    scrollToBottomDeferred(proxy)
                 }
                 .onAppear {
                     proxy.scrollTo("chat-bottom", anchor: .bottom)
@@ -1497,13 +1543,15 @@ struct AIChatView: View {
         input = ""
         attachments = []
         selectedServerID = nil
-        followBottom = true
+        scrollFollow.followBottom = true
         isNearBottom = true
     }
 
     private func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
+        // 发出新消息即恢复跟随，回复流式期间保持贴底
+        scrollFollow.followBottom = true
         input = ""
         if attachments.isEmpty, let command = AISlashCommand.parse(text) {
             handleSlash(command, raw: text)

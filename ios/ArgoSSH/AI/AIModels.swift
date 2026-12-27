@@ -210,6 +210,24 @@ enum AIScrollBottomLogic {
         if isGenerating || !isScrollActive { return false }
         return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
     }
+
+    /// 流式跟随开关：只有用户本人滚动（拖动/惯性）才改变跟随状态——
+    /// 上滑离底超过 hideThreshold 即停跟随（查看历史不被新内容强拉），
+    /// 滑回 hideThreshold 以内恢复跟随。程序自动滚动、流式内容长高
+    /// 造成的离底不算用户上滑，不得关掉跟随（旧实现靠拖拽手势+
+    /// 1.2 秒计时判定，计时窗口内内容长高会被误判成手动上滑，
+    /// 跟随被误关后思考/正文再长也不跟底）。
+    static func followBottom(current: Bool, distanceFromBottom: Double,
+                             userScrolling: Bool) -> Bool {
+        guard userScrolling else { return current }
+        return distanceFromBottom <= hideThreshold
+    }
+
+    /// 是否应自动滚到底：跟随开且用户不在滚动中（滚动中不与手势抢位置，
+    /// 停稳后由停滚回调补滚）。
+    static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool) -> Bool {
+        followBottom && !userScrolling
+    }
 }
 
 struct AIChatSettings: Codable, Equatable {

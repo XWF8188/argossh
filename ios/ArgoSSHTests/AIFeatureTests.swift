@@ -574,6 +574,32 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: AIScrollBottomLogic.showThreshold, wasNearBottom: true))
     }
 
+    func testStreamFollowBottomStateMachine() {
+        // 流式长高/程序滚动离底（非用户滚动）：跟随不被关，思考/正文继续跟底
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 500, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 0, userScrolling: false),
+            "非用户滚动也不擅自恢复跟随")
+        // 用户上滑查看历史：离底超过阈值停跟随，不强拉
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 31, userScrolling: true))
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 500, userScrolling: true))
+        // 用户滑回底部附近：恢复跟随
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 30, userScrolling: true))
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 0, userScrolling: true))
+        // 自动滚底：跟随开且用户不在滚动中才滚，滚动中不抢位置
+        XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: false, userScrolling: false))
+    }
+
     // MARK: - 设置名实一致审计
 
     func testAnthropicThinkingBudget() {
