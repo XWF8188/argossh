@@ -14,6 +14,10 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 
 项目主页：<https://argossh.weibreeze.com>
 
+<p align="center"><img src="docs/argossh-showcase.png" alt="ArgoSSH 界面一览" width="100%"></p>
+
+<p align="center">服务器状态、协议部署、一键命令、AI 聊天、设置，五大界面一览。截图为脱敏示例数据。</p>
+
 ## 功能
 
 ### 一键部署
@@ -59,7 +63,7 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
   与不含凭据的明文备份二选一；导入先校验、失败自动回滚、恢复立即生效
 - App 日志：SSH / 部署、AI / MCP、备份 / 导入、App 异常四类，
   信息 / 警告 / 错误三级，脱敏记录，可筛选、导出、清空
-- 面容解锁、清理缓存（可选择性清理）、文字大小、8 种界面语言全局跟随
+- 面容解锁、清理缓存（可选择性清理）、8 种界面语言全局跟随
   （简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch /
   Français / Español）
 - 关于与隐私政策页
@@ -67,7 +71,7 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 ## 下载与安装
 
 到 [Releases](https://github.com/XWF8188/argossh/releases) 下载
-`ArgoSSH-v1.0.0-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
+`ArgoSSH-v1.0.2-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
 最低系统 iOS 26。
 
 仓库里另有 `windows/` 目录的 Windows 版（Tauri），可自行编译使用。
