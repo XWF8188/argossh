@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// 服务器实时状态区：App 在前台时每 10 秒自动 SSH 拉一次，
-/// 切到桌面/后台立即停（不常驻、省电），回前台自动恢复并立即刷一次。
+/// 服务器实时状态区：前台列表每 20 秒、部署页每 15 秒自动 SSH 拉一次，
+/// 低电量模式 60 秒，离线退避 30→60→120 秒；切后台立即停，
+/// 回前台只探一次（未到期不重复），手动刷新立即探。
 /// 首页卡片和部署页共用。探测失败且已有旧数据时标陈旧/可能离线，
 /// 不冒充实时；从未成功过则直接显示错误。
 struct ServerStatusSection: View {
@@ -29,6 +30,13 @@ struct ServerStatusSection: View {
     @State private var authError: String?
     @State private var loading = false
     @State private var localToken = 0
+
+    /// 本轮轮询间隔：低电量 60 秒；离线退避 30→60→120 秒；
+    /// 在线列表 20 秒、部署页 15 秒。
+    private var currentInterval: TimeInterval {
+        Self.interval(detailed: detailed, isOffline: isOffline,
+                      consecutiveFailures: consecutiveFailures)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -208,7 +216,7 @@ struct ServerStatusSection: View {
             var first = true
             while !Task.isCancelled {
                 if first, localToken == 0 {
-                    let wait = Self.secondsUntilDue(server: server)
+                    let wait = Self.secondsUntilDue(server: server, detailed: detailed)
                     if wait > 0 {
                         try? await Task.sleep(for: .seconds(wait))
                         if Task.isCancelled { break }
@@ -220,12 +228,12 @@ struct ServerStatusSection: View {
                     }
                 }
                 let start = ContinuousClock.now
-                await load(force: first && localToken > 0)
+                await load(force: first && localToken > 0, interval: Self.effectiveInterval(server: server, detailed: detailed))
                 first = false
                 if Task.isCancelled { break }
                 let elapsed = ContinuousClock.now - start
                 // 轮询不重叠堆积：探测再久，下一轮至少间隔 2 秒
-                let wait = max(Duration.seconds(10) - elapsed, .seconds(2))
+                let wait = max(Duration.seconds(currentInterval) - elapsed, .seconds(2))
                 try? await Task.sleep(for: wait)
             }
         }
@@ -310,8 +318,24 @@ struct ServerStatusSection: View {
     @MainActor private static var lastProbeStart: [String: Date] = [:]
     @MainActor private static var probeInFlight: Set<String> = []
     @MainActor private static var snapshots: [String: ProbeSnapshot] = [:]
-    /// 定时轮询间隔（秒）；闸门略短于它，避免轮询正点被误挡跳一轮。
-    private static let pollInterval: TimeInterval = 10
+    /// 轮询间隔（秒）：列表 20 / 部署页 15 / 低电量 60 /
+    /// 离线退避 30→60→120。闸门略短于间隔，避免正点被误挡跳一轮。
+    private static func interval(detailed: Bool, isOffline: Bool,
+                                 consecutiveFailures: Int) -> TimeInterval {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return 60 }
+        if isOffline {
+            if consecutiveFailures <= 2 { return 30 }
+            if consecutiveFailures == 3 { return 60 }
+            return 120
+        }
+        return detailed ? 15 : 20
+    }
+    /// 同台共享口径：以快照的离线状态算间隔，列表/部署页一致退避。
+    @MainActor private static func effectiveInterval(server: ServerProfile, detailed: Bool) -> TimeInterval {
+        let snap = snapshots[probeKey(server: server)]
+        return interval(detailed: detailed, isOffline: snap?.isOffline ?? false,
+                        consecutiveFailures: snap?.consecutiveFailures ?? 0)
+    }
 
     private static func probeKey(server: ServerProfile) -> String {
         "\(server.id).\(server.host).\(server.port).\(server.username).\(server.authPriority.rawValue)"
@@ -321,12 +345,13 @@ struct ServerStatusSection: View {
     }
     @MainActor private static func probedRecently(server: ServerProfile) -> Bool {
         guard let t = lastProbeStart[probeKey(server: server)] else { return false }
-        return Date().timeIntervalSince(t) < pollInterval
+        return Date().timeIntervalSince(t) < effectiveInterval(server: server, detailed: false)
     }
     /// 距下一次定时探测还差几秒；从未探测或已到期返回 0。
-    @MainActor private static func secondsUntilDue(server: ServerProfile) -> TimeInterval {
+    /// 回前台/卡片重建靠它判断未到期不重复探。
+    @MainActor private static func secondsUntilDue(server: ServerProfile, detailed: Bool) -> TimeInterval {
         guard let t = lastProbeStart[probeKey(server: server)] else { return 0 }
-        return max(pollInterval - Date().timeIntervalSince(t), 0)
+        return max(effectiveInterval(server: server, detailed: detailed) - Date().timeIntervalSince(t), 0)
     }
     @MainActor private func saveSnapshot() {
         Self.snapshots[Self.probeKey(server: server)] = ProbeSnapshot(
@@ -335,13 +360,13 @@ struct ServerStatusSection: View {
             consecutiveFailures: consecutiveFailures, lastOnlineAt: lastOnlineAt)
     }
 
-    @MainActor private func load(force: Bool = false) async {
+    @MainActor private func load(force: Bool = false, interval: TimeInterval) async {
         let key = Self.probeKey(server: server)
         // 同台去重：已有探测在途（列表/部署页/滑动重建）不重叠再探；
         // 未到期（距上次开始不足间隔）且非手动刷新不重探。
         if Self.probeInFlight.contains(key) { return }
         if !force, let t = Self.lastProbeStart[key],
-           Date().timeIntervalSince(t) < Self.pollInterval - 0.5 { return }
+           Date().timeIntervalSince(t) < interval - 0.5 { return }
         Self.probeInFlight.insert(key)
         Self.lastProbeStart[key] = Date()
         defer { Self.probeInFlight.remove(key) }

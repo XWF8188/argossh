@@ -101,7 +101,7 @@ struct SSHPrivateKeyInfo: Equatable {
 /// Citadel 只解析 Ed25519/RSA，且其 RSA 认证签名是已被现代 OpenSSH 默认拒绝的
 /// ssh-rsa(SHA-1)。这里自行解析 openssh-key-v1：bcrypt_pbkdf + AES-CTR/CBC 解密，
 /// Ed25519/ECDSA 交给 CryptoKit，RSA 用 rsa-sha2-256 签名。
-/// 解析结果只缓存在内存中，避免状态探测每 10 秒重复跑 bcrypt。
+/// 解析结果只缓存在内存中，避免状态探测每轮轮询重复跑 bcrypt。
 enum SSHPrivateKeyParser {
     struct Parsed {
         let info: SSHPrivateKeyInfo

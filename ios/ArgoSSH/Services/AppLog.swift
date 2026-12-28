@@ -113,7 +113,7 @@ final class AppLogStore: ObservableObject {
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"]
                 as? String ?? "")
         lock.lock()
-        // 状态探测每 10 秒一次：同一类（分类+操作+服务器+错误码）失败
+        // 状态探测每轮轮询一次：同一类（分类+操作+服务器+错误码）失败
         // 5 分钟内只记一条，免得离线服务器把 500 条上限刷满、挤掉其它日志。
         // 按类查窗口内任意一条，不只看最后一条——多台服务器/其它日志
         // 交错写入时只看尾条会漏去重，照样刷满。
