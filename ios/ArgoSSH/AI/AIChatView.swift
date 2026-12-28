@@ -870,6 +870,10 @@ struct AIChatView: View {
     /// 且不在底部、未生成时出现；思考运行中和屏幕静止时隐藏
     @State private var isScrollActive = false
     @State private var scrollIdleTask: Task<Void, Never>?
+    /// 会话切换/清屏时递增，强制重建 ScrollView 丢弃上一会话的
+    /// 滚动偏移（同一 ScrollView 复用会把历史会话的 offset 带进
+    /// 新聊天，欢迎区空白或被顶到标题栏下半截）。
+    @State private var scrollResetToken = 0
     /// 输入栏胶囊行未缩放时的自然尺寸（单行等比缩放用）
     @State private var capsuleRowNaturalSize: CGSize = .zero
     @State private var capsuleRowAvailableWidth: CGFloat = 0
@@ -900,6 +904,21 @@ struct AIChatView: View {
         return (last?.content.count ?? 0) + (last?.reasoning?.count ?? 0)
             + (last?.toolCommand?.count ?? 0)
             + engine.conversation.messages.count * 1_000_000
+    }
+
+    /// 切新聊天/回首页/清屏/切历史会话时重置滚动与贴底状态，
+    /// 并重建 ScrollView 清掉残留偏移；历史会话重建后由
+    /// onAppear/defaultScrollAnchor 定位到底部，空会话定位顶部。
+    private func resetScrollState() {
+        scrollFollow.scrollToBottomTask?.cancel()
+        scrollFollow.scrollToBottomTask = nil
+        scrollFollow.followBottom = true
+        scrollFollow.userScrolling = false
+        scrollIdleTask?.cancel()
+        isScrollActive = false
+        isNearBottom = true
+        scrollContentFits = engine.conversation.messages.isEmpty
+        scrollResetToken += 1
     }
 
     /// 延后一帧再滚底：流式签名变化时 LazyVStack 新高度还没测完，
@@ -933,7 +952,7 @@ struct AIChatView: View {
                     // 懒加载：长对话只渲染可见区附近消息，滚动不全表布局
                     LazyVStack(spacing: GlassTheme.cardSpacing) {
                         if engine.conversation.messages.isEmpty {
-                            emptyState
+                            emptyState.id("chat-top")
                         }
                         ForEach(engine.conversation.messages) { message in
                             messageRow(message).id(message.id)
@@ -977,6 +996,7 @@ struct AIChatView: View {
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
                 .scrollDisabled(scrollContentFits)
+                .id("\(sessions.currentID)-\(scrollResetToken)")
                 .defaultScrollAnchor(engine.conversation.messages.isEmpty ? .top : .bottom)
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     geo.contentSize.height <= geo.containerSize.height + 1
@@ -1108,10 +1128,15 @@ struct AIChatView: View {
                     scrollToBottomDeferred(proxy)
                 }
                 .onAppear {
-                    if !engine.conversation.messages.isEmpty {
+                    if engine.conversation.messages.isEmpty {
+                        proxy.scrollTo("chat-top", anchor: .top)
+                    } else {
                         proxy.scrollTo("chat-bottom", anchor: .bottom)
                     }
                 }
+            }
+            .onChange(of: sessions.currentID) { _, _ in
+                resetScrollState()
             }
             if engine.planMode {
                 Label(L10n.t("chat.planBanner", language), systemImage: "list.bullet.clipboard")
@@ -1805,6 +1830,7 @@ struct AIChatView: View {
             attachments = []
             selectedServerID = nil
             engine.planMode = false
+            resetScrollState()
             return
         }
         // 确保旧对话在 Open Chats 里能切回来（发过消息的本就已标记；
@@ -1850,6 +1876,7 @@ struct AIChatView: View {
             engine.lastUsageMissing = false
             ai.upsertConversation(engine.conversation)
             appendLocal(L10n.t("chat.clear.done", language))
+            resetScrollState()
         case .compact:
             engine.compact(ai: ai)
         case .memory(let value):
