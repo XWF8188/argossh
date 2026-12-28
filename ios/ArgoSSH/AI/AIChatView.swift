@@ -847,7 +847,9 @@ struct AIChatView: View {
     @State private var showChatSettings = false
     @State private var showSkills = false
     @State private var showMemories = false
-    @State private var showFileImporter = false
+    @State private var filePicker = AIFilePickerPresenter()
+    @State private var attachmentError: String?
+    @State private var previewAttachment: AIAttachment?
     @State private var showPhotoPicker = false
     @State private var showVideoPicker = false
     @State private var showCamera = false
@@ -1286,13 +1288,6 @@ struct AIChatView: View {
         .sheet(isPresented: $showMemories) {
             AIMemoryLibraryView()
         }
-        .fileImporter(isPresented: $showFileImporter,
-                      allowedContentTypes: [.item],
-                      allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                attachments += urls.map { AIAttachmentLoader.fileAttachment(url: $0) }
-            }
-        }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
         .photosPicker(isPresented: $showVideoPicker, selection: $videoItem, matching: .videos)
         .sheet(isPresented: $showCamera) {
@@ -1321,6 +1316,16 @@ struct AIChatView: View {
         } message: {
             Text(L10n.t("chat.camera.unavailableBody", language))
         }
+        .sheet(item: $previewAttachment) { att in
+            AIAttachmentPreviewView(attachment: att)
+        }
+        .alert(L10n.t("chat.attach.file", language), isPresented: Binding(
+            get: { attachmentError != nil },
+            set: { if !$0 { attachmentError = nil } })) {
+            Button(L10n.t("chat.ok", language), role: .cancel) { attachmentError = nil }
+        } message: {
+            Text(attachmentError ?? "")
+        }
         .aiConversationRenameAlert(target: $renameTarget, draft: $renameDraft,
                                    language: language) { conversation, raw in
             guard let title = AIConversationTitleLogic.normalizedCustomTitle(raw)
@@ -1344,10 +1349,19 @@ struct AIChatView: View {
         }
         .onChange(of: videoItem) { _, item in
             guard let item else { return }
-            attachments.append(AIAttachment(
-                kind: .video, name: "video.mov", mimeType: "video/quicktime",
-                note: L10n.t("chat.video.note", language)))
-            videoItem = nil
+            Task {
+                var previewPath: String?
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("argossh-video-\(UUID().uuidString).mov")
+                    if (try? data.write(to: url)) != nil { previewPath = url.path }
+                }
+                attachments.append(AIAttachment(
+                    kind: .video, name: "video.mov", mimeType: "video/quicktime",
+                    note: L10n.t("chat.video.note", language),
+                    previewPath: previewPath))
+                videoItem = nil
+            }
         }
         .sheet(item: Binding(get: { engine.pendingCommand },
                              set: { if $0 == nil { engine.resolveConfirm(false) } })) { pending in
@@ -1490,17 +1504,88 @@ struct AIChatView: View {
         }
     }
 
+    /// 斜杠命令菜单：输入以 / 开头即出，继续输入按命令名过滤；
+    /// 点选无参命令直接执行，带参命令填入输入框补参数。
+    private var slashCommands: [(name: String, detailKey: String, needsArg: Bool)] {
+        [("clear", "extras.cmd.clearDetail", false),
+         ("compact", "extras.cmd.compactDetail", false),
+         ("memory", "extras.memory.note", true),
+         ("thinking", "extras.thinking.detail", true),
+         ("new", "chat.new", false),
+         ("plan", "extras.cmd.plan", false),
+         ("model", "settings.model", false),
+         ("server", "extras.cmd.server", false),
+         ("skills", "settings.skills", false),
+         ("skill", "settings.skills", true),
+         ("usage", "extras.cmd.usage", false),
+         ("help", "extras.cmd.help", false)]
+    }
+
+    private var slashMenu: some View {
+        let query = String(input.dropFirst())
+            .split(separator: " ").first.map(String.init) ?? ""
+        let filtered = slashCommands.filter {
+            query.isEmpty || $0.name.hasPrefix(query.lowercased())
+        }
+        return Group {
+            if input.hasPrefix("/"), !input.contains(" "), !filtered.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(filtered, id: \.name) { cmd in
+                            Button {
+                                if cmd.needsArg {
+                                    input = "/\(cmd.name) "
+                                } else {
+                                    input = ""
+                                    if let command = AISlashCommand.parse("/\(cmd.name)") {
+                                        handleSlash(command, raw: "/\(cmd.name)")
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text("/\(cmd.name)").font(.headline)
+                                        .foregroundStyle(GlassTheme.accent)
+                                    Text(L10n.t(cmd.detailKey, language))
+                                        .font(.footnote)
+                                        .foregroundStyle(GlassTheme.readableSecondary)
+                                        .lineLimit(1).truncationMode(.tail)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 240)
+                .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
+            }
+        }
+    }
+
     private var inputBar: some View {
         VStack(spacing: 8) {
+            slashMenu
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(attachments) { att in
                             HStack(spacing: 5) {
-                                Image(systemName: att.kind == .image
-                                      ? "photo" : (att.kind == .video ? "film" : "doc"))
-                                Text(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name)
-                                    .fixedSize(horizontal: true, vertical: false)
+                                Button {
+                                    if att.kind == .image || att.kind == .video {
+                                        previewAttachment = att
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: att.kind == .image
+                                              ? "photo" : (att.kind == .video ? "film" : "doc"))
+                                        Text(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L10n.t("chat.attach.preview", language))
                                 Button {
                                     attachments.removeAll { $0.id == att.id }
                                 } label: { Image(systemName: "xmark.circle.fill") }
@@ -1611,7 +1696,14 @@ struct AIChatView: View {
 
     private var attachMenuButton: some View {
         Menu {
-            Button { showFileImporter = true } label: {
+            Button {
+                filePicker.present { urls in
+                    for url in urls {
+                        do { attachments.append(try AIAttachmentLoader.fileAttachment(url: url)) }
+                        catch { attachmentError = error.localizedDescription }
+                    }
+                }
+            } label: {
                 Label(L10n.t("chat.attach.file", language), systemImage: "doc")
             }
             Button { showPhotoPicker = true } label: {

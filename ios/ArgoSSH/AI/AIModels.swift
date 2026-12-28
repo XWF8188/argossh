@@ -324,6 +324,7 @@ struct AIAttachment: Identifiable, Codable, Equatable {
     var base64: String? = nil      // 图片随消息发给视觉模型
     var textContent: String? = nil // 文件文本注入
     var note: String? = nil        // 视频等占位说明
+    var previewPath: String? = nil // 本地预览文件路径（视频），不发送内容
 }
 
 struct AIMessage: Identifiable, Codable, Equatable {

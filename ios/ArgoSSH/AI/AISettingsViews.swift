@@ -70,6 +70,17 @@ struct AIModelSettingsView: View {
     @State private var editing: AIProviderConfig?
     @State private var addingKind: AIProviderKind?
     @State private var showOAuthNote = false
+    /// 各服务商折叠状态（providerID -> 是否展开），记住到 UserDefaults
+    @State private var providerExpanded: [String: Bool] =
+        UserDefaults.standard.dictionary(forKey: "aiProviderExpanded") as? [String: Bool] ?? [:]
+
+    private func isExpanded(_ provider: AIProviderConfig) -> Bool {
+        providerExpanded[provider.id.uuidString] ?? true
+    }
+    private func toggleExpanded(_ provider: AIProviderConfig) {
+        providerExpanded[provider.id.uuidString] = !isExpanded(provider)
+        UserDefaults.standard.set(providerExpanded, forKey: "aiProviderExpanded")
+    }
 
     var body: some View {
         ScrollView {
@@ -84,6 +95,8 @@ struct AIModelSettingsView: View {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
+                                Button { toggleExpanded(provider) } label: {
+                                HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(provider.name).font(.headline)
@@ -98,14 +111,28 @@ struct AIModelSettingsView: View {
                                         .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
                                         .lineLimit(1).truncationMode(.middle)
                                         .minimumScaleFactor(0.85)
+                                    if !isExpanded(provider), ai.activeProvider?.id == provider.id {
+                                        Text("\(provider.selectedModel) · \(L10n.t("aiset.inUse", language))")
+                                            .font(.caption).foregroundStyle(GlassTheme.accent)
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
                                 }
                                 Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.bold())
+                                    .foregroundStyle(GlassTheme.readableSecondary)
+                                    .rotationEffect(.degrees(isExpanded(provider) ? 90 : 0))
+                                }
+                                .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                                 Button { editing = provider } label: {
                                     Image(systemName: "square.and.pencil")
                                 }
                                 .buttonStyle(.glass)
                                 .accessibilityLabel(L10n.t("aiset.editProvider", language))
                             }
+                            if isExpanded(provider) {
                             GlassDivider()
                             ForEach(provider.models, id: \.self) { model in
                                 HStack(spacing: 4) {
@@ -142,6 +169,7 @@ struct AIModelSettingsView: View {
                             if provider.models.isEmpty {
                                 Text(L10n.t("aiset.noModels", language))
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
+                            }
                             }
                         }
                     }

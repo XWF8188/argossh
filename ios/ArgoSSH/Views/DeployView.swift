@@ -23,6 +23,7 @@ struct DeployView: View {
     var scrollSensor: TabBarScrollSensor
 
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @State private var advancedExpanded = false
     /// 全 App 固定小字体，布局只随语言文案实际宽度自适应：
     /// 横排优先填满、放不下才上下排，不预留空缺。
     private let portFieldWidth: CGFloat = 104
@@ -598,7 +599,32 @@ struct DeployView: View {
 
     private var advancedSection: some View {
         GlassCard {
-            DisclosureGroup {
+            VStack(spacing: 0) {
+                // 整行按钮热区：原 DisclosureGroup 标签只有文字可点，
+                // 玻璃卡内易被滚动手势吞掉，点不展开。
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        advancedExpanded.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Text(L10n.t("deploy.advanced", language))
+                            .font(.headline)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.bold())
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .rotationEffect(.degrees(advancedExpanded ? 90 : 0))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if advancedExpanded {
                 VStack(spacing: 8) {
                     labeledField(L10n.t("deploy.cdnPreferred", language), enabled: cfipEnabled) {
                         TextField(L10n.t("deploy.cdnPreferredPlaceholder", language), text: $config.cfip)
@@ -637,15 +663,8 @@ struct DeployView: View {
                     }
                 }
                 .padding(.top, 10)
-            } label: {
-                Text(L10n.t("deploy.advanced", language))
-                    .font(.headline)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(.primary)
+                }
             }
-            .tint(.primary)
         }
     }
 

@@ -3,6 +3,7 @@ import WebKit
 import CoreFoundation
 import UIKit
 import UniformTypeIdentifiers
+import AVKit
 
 // MARK: - 服务器标签（历史/Open Chats 行共用）
 
@@ -1302,12 +1303,16 @@ enum AIAttachmentLoader {
     }
 
     /// 文件：复制到 AI 工作目录（Documents/AIWorkspace），文本文件读内容注入。
-    static func fileAttachment(url: URL) -> AIAttachment {
+    static func fileAttachment(url: URL) throws -> AIAttachment {
         let name = url.lastPathComponent
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch {
+            throw NSError(domain: "AIAttachmentLoader", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: L10n.cf("chat.attach.fileFailed", name)])
+        }
         copyToWorkspace(url: url, name: name)
-        let data = (try? Data(contentsOf: url)) ?? Data()
         let ext = url.pathExtension.lowercased()
         let imageExts = ["jpg", "jpeg", "png", "gif", "webp", "heic"]
         if imageExts.contains(ext), let image = UIImage(data: data),
@@ -1347,5 +1352,112 @@ enum AIAttachmentLoader {
         let dest = dir.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: dest)
         try? FileManager.default.copyItem(at: url, to: dest)
+    }
+}
+
+
+// MARK: - 文件选择器（UIKit 直接呈现，拷贝模式多选）
+
+/// UIDocumentPicker asCopy 多选：不用 SwiftUI fileImporter
+///（真机出现过点文件没反应，同备份导入旧坑）。
+final class AIFilePickerPresenter: NSObject, UIDocumentPickerDelegate {
+    private static var retained: AIFilePickerPresenter?
+    private var onPick: (([URL]) -> Void)?
+    private var presenting = false
+
+    func present(onPick: @escaping ([URL]) -> Void) {
+        guard !presenting, let top = Self.topViewController() else { return }
+        presenting = true
+        self.onPick = onPick
+        Self.retained = self
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        top.present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController,
+                        didPickDocumentsAt urls: [URL]) {
+        finish(controller) { [weak self] in
+            self?.onPick?(urls)
+            self?.onPick = nil
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish(controller) { [weak self] in self?.onPick = nil }
+    }
+
+    private func finish(_ controller: UIDocumentPickerViewController,
+                        then: @escaping () -> Void) {
+        let complete = { [weak self] in
+            self?.presenting = false
+            Self.retained = nil
+            then()
+        }
+        if let coordinator = controller.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in complete() }
+        } else if controller.presentingViewController != nil {
+            controller.dismiss(animated: true, completion: complete)
+        } else {
+            complete()
+        }
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow }
+            ?? scenes.first?.windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+}
+
+// MARK: - 附件预览（图片全屏 / 视频播放）
+
+struct AIAttachmentPreviewView: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @Environment(\.dismiss) private var dismiss
+    let attachment: AIAttachment
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if attachment.kind == .image,
+                   let base64 = attachment.base64,
+                   let data = Data(base64Encoded: base64),
+                   let image = UIImage(data: data) {
+                    ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: UIScreen.main.bounds.width)
+                    }
+                } else if attachment.kind == .video,
+                          let path = attachment.previewPath,
+                          FileManager.default.fileExists(atPath: path) {
+                    VideoPlayer(player: AVPlayer(url: URL(fileURLWithPath: path)))
+                } else {
+                    Text(L10n.t("chat.attach.previewUnavailable", language))
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .glassPage()
+            .navigationTitle(attachment.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.t("chat.done", language)) { dismiss() }
+                }
+            }
+        }
     }
 }
