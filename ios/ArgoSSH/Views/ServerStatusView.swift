@@ -180,22 +180,46 @@ struct ServerStatusSection: View {
         }
         .onAppear {
             lastOnlineAt = Self.loadLastOnline(server: server)
-            // 进 App/回前台先显示缓存状态（标陈旧），后台探测不堵界面
-            if status == nil, let cached = Self.loadCachedStatus(server: server) {
-                status = cached
-                isStale = true
+            // 滑动进出屏幕只复用缓存/快照显示，不触发探测：
+            // 先恢复同台内存快照（在线/离线/陈旧/认证原样），
+            // 无快照才用持久化缓存（刚探测过的不标陈旧）。
+            if status == nil, errorMessage == nil {
+                if let snap = Self.snapshot(server: server) {
+                    status = snap.status
+                    errorMessage = snap.errorMessage
+                    isStale = snap.isStale
+                    isOffline = snap.isOffline
+                    authError = snap.authError
+                    consecutiveFailures = snap.consecutiveFailures
+                    if let t = snap.lastOnlineAt { lastOnlineAt = t }
+                } else if let cached = Self.loadCachedStatus(server: server) {
+                    status = cached
+                    isStale = !Self.probedRecently(server: server)
+                }
             }
         }
         .task(id: "\(server.id)-\(server.host)-\(server.port)-\(server.username)-\(server.authPriority.rawValue)-\(localToken)-\(scenePhase == .active)") {
             guard scenePhase == .active else { return }
-            // 列表多台错峰首探（部署页 detailed 不延迟）；手动刷新不延迟
-            if !detailed, localToken == 0 {
-                let stagger = Double(abs(server.id.hashValue % 150)) / 100.0
-                try? await Task.sleep(for: .seconds(stagger))
-            }
+            // 探测触发口径：只由定时轮询、手动刷新、回前台且距上次
+            // 探测超过间隔触发。卡片滑动重建/回前台未到期时，先等到
+            // 下一个定时点，不立即重探；手动刷新（localToken>0）立即探。
+            var first = true
             while !Task.isCancelled {
+                if first, localToken == 0 {
+                    let wait = Self.secondsUntilDue(server: server)
+                    if wait > 0 {
+                        try? await Task.sleep(for: .seconds(wait))
+                        if Task.isCancelled { break }
+                    } else if !detailed {
+                        // 从未探测：列表多台错峰首探，部署页不延迟
+                        let stagger = Double(abs(server.id.hashValue % 150)) / 100.0
+                        try? await Task.sleep(for: .seconds(stagger))
+                        if Task.isCancelled { break }
+                    }
+                }
                 let start = ContinuousClock.now
-                await load()
+                await load(force: first && localToken > 0)
+                first = false
                 if Task.isCancelled { break }
                 let elapsed = ContinuousClock.now - start
                 // 轮询不重叠堆积：探测再久，下一轮至少间隔 2 秒
@@ -269,7 +293,56 @@ struct ServerStatusSection: View {
         return parts.joined(separator: " · ")
     }
 
-    private func load() async {
+    /// 同台探测登记（全 App 共享，列表卡与部署页同台只探一次）：
+    /// 上次探测开始时间 + 在途标记 + 最近快照。滑动重建卡片靠它
+    /// 判断未到期不重探、复用缓存显示。只在主线程访问（View 任务）。
+    private struct ProbeSnapshot {
+        var status: ServerStatus?
+        var errorMessage: String?
+        var isStale = false
+        var isOffline = false
+        var authError: String?
+        var consecutiveFailures = 0
+        var lastOnlineAt: Date?
+    }
+    @MainActor private static var lastProbeStart: [String: Date] = [:]
+    @MainActor private static var probeInFlight: Set<String> = []
+    @MainActor private static var snapshots: [String: ProbeSnapshot] = [:]
+    /// 定时轮询间隔（秒）；闸门略短于它，避免轮询正点被误挡跳一轮。
+    private static let pollInterval: TimeInterval = 10
+
+    private static func probeKey(server: ServerProfile) -> String {
+        "\(server.id).\(server.host).\(server.port).\(server.username).\(server.authPriority.rawValue)"
+    }
+    @MainActor private static func snapshot(server: ServerProfile) -> ProbeSnapshot? {
+        snapshots[probeKey(server: server)]
+    }
+    @MainActor private static func probedRecently(server: ServerProfile) -> Bool {
+        guard let t = lastProbeStart[probeKey(server: server)] else { return false }
+        return Date().timeIntervalSince(t) < pollInterval
+    }
+    /// 距下一次定时探测还差几秒；从未探测或已到期返回 0。
+    @MainActor private static func secondsUntilDue(server: ServerProfile) -> TimeInterval {
+        guard let t = lastProbeStart[probeKey(server: server)] else { return 0 }
+        return max(pollInterval - Date().timeIntervalSince(t), 0)
+    }
+    @MainActor private func saveSnapshot() {
+        Self.snapshots[Self.probeKey(server: server)] = ProbeSnapshot(
+            status: status, errorMessage: errorMessage, isStale: isStale,
+            isOffline: isOffline, authError: authError,
+            consecutiveFailures: consecutiveFailures, lastOnlineAt: lastOnlineAt)
+    }
+
+    @MainActor private func load(force: Bool = false) async {
+        let key = Self.probeKey(server: server)
+        // 同台去重：已有探测在途（列表/部署页/滑动重建）不重叠再探；
+        // 未到期（距上次开始不足间隔）且非手动刷新不重探。
+        if Self.probeInFlight.contains(key) { return }
+        if !force, let t = Self.lastProbeStart[key],
+           Date().timeIntervalSince(t) < Self.pollInterval - 0.5 { return }
+        Self.probeInFlight.insert(key)
+        Self.lastProbeStart[key] = Date()
+        defer { Self.probeInFlight.remove(key) }
         if status == nil { loading = true }
         defer { loading = false }
         do {
@@ -284,6 +357,7 @@ struct ServerStatusSection: View {
             lastOnlineAt = Date()
             Self.saveLastOnline(server: server, date: lastOnlineAt!)
             Self.saveCachedStatus(server: server, status: fresh)
+            saveSnapshot()
         } catch let error as SSHService.StatusError {
             if Task.isCancelled { return }
             handleFailure(message: error.message, kind: error.kind)
@@ -296,7 +370,7 @@ struct ServerStatusSection: View {
 
     /// 离线口径：连接拒绝/DNS 立即离线；超时等连续 2 次才离线；
     /// 认证失败只报认证错误、不误报离线。
-    private func handleFailure(message: String, kind: SSHFailureKind) {
+    @MainActor private func handleFailure(message: String, kind: SSHFailureKind) {
         switch kind {
         case .authentication:
             authError = message
@@ -316,6 +390,7 @@ struct ServerStatusSection: View {
             isStale = status != nil
             if status == nil { errorMessage = message }
         }
+        saveSnapshot()
     }
 
     private static func lastOnlineKey(server: ServerProfile) -> String {
