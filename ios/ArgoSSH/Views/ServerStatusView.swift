@@ -32,8 +32,10 @@ struct ServerStatusSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if isOffline {
-                HStack(spacing: 6) {
+            // 状态徽标行固定占位：loading/在线/离线/陈旧/认证四态同高，
+            // 刷新不改变卡高、不跳位（录屏重影叠字根因修复）
+            HStack(spacing: 6) {
+                if isOffline {
                     Text(L10n.t("status.offline", language))
                         .font(.caption.bold())
                         .foregroundStyle(GlassTheme.statusRed)
@@ -42,19 +44,41 @@ struct ServerStatusSection: View {
                     if let lastOnlineAt {
                         Text(L10n.tf("status.lastOnline", language, Self.timeText(lastOnlineAt)))
                             .font(.caption)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                             .foregroundStyle(GlassTheme.readableSecondary)
                     }
-                    Spacer(minLength: 0)
-                    if status == nil { refreshButton }
+                } else if let authError, !detailed {
+                    Image(systemName: "lock.trianglebadge.exclamationmark")
+                        .foregroundStyle(GlassTheme.statusOrange)
+                    Text(authError)
+                        .font(.caption.bold())
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(GlassTheme.statusOrange)
+                } else if isStale, !detailed {
+                    Image(systemName: "wifi.slash")
+                        .foregroundStyle(GlassTheme.statusOrange)
+                    Text(L10n.t("status.stale", language))
+                        .font(.caption.bold())
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(GlassTheme.statusOrange)
+                } else if status != nil, !isStale, authError == nil {
+                    Text(L10n.t("status.online", language))
+                        .font(.caption.bold())
+                        .foregroundStyle(GlassTheme.statusGreen)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(GlassTheme.statusGreen.opacity(0.18), in: Capsule())
+                } else {
+                    // loading 占位与徽标同高，内容到达不撑高卡片
+                    Text(L10n.t("status.online", language))
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .opacity(0)
+                        .accessibilityHidden(true)
                 }
-            } else if status != nil, !isStale, authError == nil {
-                Text(L10n.t("status.online", language))
-                    .font(.caption.bold())
-                    .foregroundStyle(GlassTheme.statusGreen)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(GlassTheme.statusGreen.opacity(0.18), in: Capsule())
+                Spacer(minLength: 0)
             }
-            if let authError {
+            .frame(height: 24)
+            if detailed, let authError {
                 HStack(spacing: 6) {
                     Image(systemName: "lock.trianglebadge.exclamationmark")
                     Text(authError).fixedSize(horizontal: false, vertical: true)
@@ -63,29 +87,39 @@ struct ServerStatusSection: View {
                 .foregroundStyle(GlassTheme.statusOrange)
             }
             if let status {
-                // 圆环+网速+刷新同排填满；长语言网速标签放不下才上下排
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        statusRings(status)
-                        Spacer(minLength: 0)
-                        networkStack(status)
-                        Spacer(minLength: 0)
-                        refreshButton
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
+                // 卡片固定同排高度不跳位；部署页长语言放不下才上下排
+                if detailed {
+                    ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             statusRings(status)
                             Spacer(minLength: 0)
-                        }
-                        HStack(spacing: 8) {
                             networkStack(status)
                             Spacer(minLength: 0)
                             refreshButton
                         }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                statusRings(status)
+                                Spacer(minLength: 0)
+                            }
+                            HStack(spacing: 8) {
+                                networkStack(status)
+                                Spacer(minLength: 0)
+                                refreshButton
+                            }
+                        }
                     }
+                } else {
+                    HStack(spacing: 8) {
+                        statusRings(status)
+                        Spacer(minLength: 0)
+                        networkStack(status)
+                        refreshButton
+                    }
+                    .frame(height: 66)
                 }
                 .opacity(isOffline ? 0.45 : (isStale ? 0.55 : 1))
-                if isStale, !isOffline {
+                if detailed, isStale, !isOffline {
                     HStack(spacing: 6) {
                         Image(systemName: "wifi.slash")
                         Text(L10n.t("status.stale", language))
@@ -98,7 +132,8 @@ struct ServerStatusSection: View {
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .lineLimit(detailed ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(height: detailed ? nil : 32, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: detailed)
                 if detailed {
                     Text(L10n.tf("status.detailLine", language, ServerStatus.formatKB(status.memUsedKB), ServerStatus.formatKB(status.memTotalKB), ServerStatus.formatKB(status.diskUsedKB), ServerStatus.formatKB(status.diskTotalKB), ServerStatus.formatBytes(Double(status.netTxTotalBytes)), ServerStatus.formatBytes(Double(status.netRxTotalBytes))))
                         .font(.caption)
@@ -117,6 +152,7 @@ struct ServerStatusSection: View {
                     Spacer()
                     refreshButton
                 }
+                .frame(height: detailed ? nil : 106, alignment: .topLeading)
             } else {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -126,8 +162,11 @@ struct ServerStatusSection: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
+                .frame(height: detailed ? nil : 106, alignment: .topLeading)
             }
         }
+        // 数据更新不触发整表重排动画，滑动时不重影跳位
+        .transaction { $0.animation = nil }
         .onChange(of: server) { _, _ in
             // 服务器字段（host/端口/账号/优先顺序）变化：旧状态作废，
             // 不拿上一台/旧地址的数据冒充新配置的实时状态
@@ -202,6 +241,7 @@ struct ServerStatusSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(GlassTheme.readableSecondary)
         }
+        .frame(height: 66, alignment: .topLeading)
         .layoutPriority(1)
     }
 
