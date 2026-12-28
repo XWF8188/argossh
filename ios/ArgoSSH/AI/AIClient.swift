@@ -123,22 +123,9 @@ struct AIClient {
         return AIModelList.dedup(list.compactMap { $0["id"] as? String }.sorted())
     }
 
-    /// 真测：先拉模型列表，再用当前选中模型发一条最小聊天请求（1 token），两项分开报。
-    /// 只拉到列表不算聊天可用（Key 权限/模型名/协议对不上都会在聊天这步暴露）。
-    func testConnection() async throws -> String {
-        let models = try await fetchModels()
-        let listLine = L10n.cf("client.modelListOK", models.count)
-        let model = provider.selectedModel.trimmingCharacters(in: .whitespaces)
-        guard !model.isEmpty else {
-            return listLine + L10n.c("client.chatUntested")
-        }
-        do {
-            try await minimalChatProbe(model: model)
-            return listLine + L10n.cf("client.chatOK", model)
-        } catch {
-            throw AIClientError(message: listLine
-                + L10n.cf("client.chatFailed", model, error.localizedDescription))
-        }
+    /// 逐模型测试：只对指定模型发最小聊天探针，不拉模型列表。
+    func testModel(_ model: String) async throws {
+        try await minimalChatProbe(model: model)
     }
 
     private func minimalChatProbe(model: String) async throws {

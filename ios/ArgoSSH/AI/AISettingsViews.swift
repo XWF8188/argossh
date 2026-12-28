@@ -1,5 +1,67 @@
 import SwiftUI
 
+/// 逐模型测试结果：按服务商 + 模型记住（true 成功 / false 失败，无记录未测）。
+enum AIModelTestStore {
+    private static let defaultsKey = "aiModelTestResults"
+    private static func key(providerID: UUID, model: String) -> String {
+        "\(providerID.uuidString)|\(model)"
+    }
+    static func result(providerID: UUID, model: String) -> Bool? {
+        let dict = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: Bool] ?? [:]
+        return dict[key(providerID: providerID, model: model)]
+    }
+    static func set(_ ok: Bool, providerID: UUID, model: String) {
+        var dict = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: Bool] ?? [:]
+        dict[key(providerID: providerID, model: model)] = ok
+        UserDefaults.standard.set(dict, forKey: defaultsKey)
+    }
+}
+
+struct AIModelTestButton: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    let providerID: UUID
+    let model: String
+    let test: () async throws -> Void
+    @State private var testing = false
+    @State private var result: Bool?
+
+    var body: some View {
+        Button {
+            guard !testing else { return }
+            testing = true
+            Task {
+                do {
+                    try await test()
+                    result = true
+                    AIModelTestStore.set(true, providerID: providerID, model: model)
+                } catch {
+                    result = false
+                    AIModelTestStore.set(false, providerID: providerID, model: model)
+                }
+                testing = false
+            }
+        } label: {
+            if testing {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "bolt.horizontal.circle")
+                    .foregroundStyle(result == true ? Color.green
+                                     : result == false ? GlassTheme.statusRed
+                                     : GlassTheme.readableSecondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .frame(width: 36, height: 36)
+        .contentShape(Rectangle())
+        .accessibilityLabel("\(L10n.t("aiset.testConnection", language)) \(model)")
+        .onAppear {
+            if result == nil {
+                result = AIModelTestStore.result(providerID: providerID, model: model)
+            }
+        }
+    }
+}
+
 // MARK: - 模型设置（独立设置页）
 
 struct AIModelSettingsView: View {
@@ -46,6 +108,7 @@ struct AIModelSettingsView: View {
                             }
                             GlassDivider()
                             ForEach(provider.models, id: \.self) { model in
+                                HStack(spacing: 4) {
                                 Button {
                                     ai.selectModel(providerID: provider.id, model: model)
                                 } label: {
@@ -66,6 +129,14 @@ struct AIModelSettingsView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                AIModelTestButton(providerID: provider.id, model: model) {
+                                    try await AIClient(provider: provider,
+                                                       apiKey: ai.apiKey(for: provider),
+                                                       settings: ai.settings,
+                                                       socks5Password: ai.socks5Password)
+                                        .testModel(model)
+                                }
+                                }
                                 .padding(.vertical, 4)
                             }
                             if provider.models.isEmpty {
@@ -195,6 +266,9 @@ struct AIProviderEditView: View {
                                     if provider.selectedModel == model {
                                         Text(L10n.t("aiset.inUse", language)).font(.caption).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).foregroundStyle(GlassTheme.accent)
                                     }
+                                    AIModelTestButton(providerID: provider.id, model: model) {
+                                        try await client().testModel(model)
+                                    }
                                     Button(role: .destructive) {
                                         provider.models.removeAll { $0 == model }
                                     } label: { Image(systemName: "minus.circle") }
@@ -213,29 +287,15 @@ struct AIProviderEditView: View {
                                     addModelButton.frame(maxWidth: .infinity)
                                 }
                             }
-                            AdaptiveButtonPair {
-                                Button {
-                                    Task { await syncModels() }
-                                } label: {
-                                    Label(L10n.t("aiset.syncModels", language), systemImage: "arrow.triangle.2.circlepath")
-                                        .lineLimit(2).minimumScaleFactor(0.85)
-                                        .multilineTextAlignment(.center)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                }
-                                .buttonStyle(.glass)
-                                .disabled(busy)
-                            } second: {
-                                Button {
-                                    Task { await test() }
-                                } label: {
-                                    Label(L10n.t("aiset.testConnection", language), systemImage: "bolt.horizontal.circle")
-                                        .lineLimit(2).minimumScaleFactor(0.85)
-                                        .multilineTextAlignment(.center)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                }
-                                .buttonStyle(.glass)
-                                .disabled(busy)
+                            Button {
+                                Task { await syncModels() }
+                            } label: {
+                                Label(L10n.t("aiset.syncModels", language), systemImage: "arrow.triangle.2.circlepath")
+                                    .lineLimit(1).minimumScaleFactor(0.85)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
                             }
+                            .buttonStyle(.glass)
+                            .disabled(busy)
                             if busy { ProgressView() }
                             if let status {
                                 Text(status).font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
@@ -326,15 +386,6 @@ struct AIProviderEditView: View {
         }
     }
 
-    private func test() async {
-        busy = true; defer { busy = false }
-        do {
-            status = try await client().testConnection()
-        } catch {
-            status = L10n.tf("aiset.connectFailed", language, error.localizedDescription)
-        }
-    }
-
     private func save() {
         provider.name = provider.name.trimmingCharacters(in: .whitespaces)
         provider.baseURL = provider.baseURL.trimmingCharacters(in: .whitespaces)
@@ -413,13 +464,27 @@ struct AIChatSettingsView: View {
                 section(L10n.t("aiset.reasoning", language),
                         L10n.t("aiset.reasoningNote", language)) {
                     GlassCard {
-                        Picker(L10n.t("aiset.reasoning", language), selection: $ai.settings.reasoningEffort) {
-                            ForEach(AIReasoningEffort.allCases) { e in
-                                Text(e.title).tag(e)
+                        VStack(spacing: 12) {
+                            AdaptiveToggle(L10n.t("aiset.reasoning", language), isOn: Binding(
+                                get: { ai.settings.reasoningEffort.normalized != .off },
+                                set: { ai.settings.reasoningEffort = $0 ? .medium : .off }
+                            ))
+                            .tint(GlassTheme.accent)
+                            Picker(L10n.t("aiset.reasoning", language), selection: Binding(
+                                get: { ai.settings.reasoningEffort.normalized == .off
+                                    ? AIReasoningEffort.medium
+                                    : ai.settings.reasoningEffort.normalized },
+                                set: { ai.settings.reasoningEffort = $0 }
+                            )) {
+                                ForEach(AIReasoningEffort.levels) { e in
+                                    Text(e.title).tag(e)
+                                }
                             }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .disabled(ai.settings.reasoningEffort.normalized == .off)
+                            .opacity(ai.settings.reasoningEffort.normalized == .off ? 0.45 : 1)
                         }
-                        .labelsHidden()
-                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
 
@@ -446,7 +511,7 @@ struct AIChatSettingsView: View {
                                 }
                             }
                             .labelsHidden()
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                             .onChange(of: ai.settings.confirmMode) { _, mode in
                                 ai.settings.confirmCommands = mode != .destructiveOnly
                             }

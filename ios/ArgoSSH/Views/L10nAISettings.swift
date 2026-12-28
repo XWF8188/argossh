@@ -101,8 +101,8 @@ extension L10n {
         ],
         "aiset.temperature": ["温度", "溫度", "Temperature", "温度", "온도", "Temperatur", "Température", "Temperatura"],
         "aiset.temperatureNote": [
-            "控制回复随机性：越低越稳定，越高越发散。关闭时使用服务商默认值；Anthropic 深度思考时不生效。",
-            "控制回覆隨機性：越低越穩定，越高越發散。關閉時使用服務商預設值；Anthropic 深度思考時不生效。",
+            "控制回复随机性：越低越稳定，越高越发散。关闭时使用服务商默认值；Anthropic 推理强度开启时不生效。",
+            "控制回覆隨機性：越低越穩定，越高越發散。關閉時使用服務商預設值；Anthropic 推理強度開啟時不生效。",
             "Controls reply randomness: lower is steadier, higher is more varied. Off uses the provider default; ignored during Anthropic extended thinking.",
             "返信のランダムさを制御します。低いほど安定し、高いほど多様になります。オフではプロバイダーの既定値を使い、Anthropic の拡張思考中は無効です。",
             "답변의 무작위성을 조절합니다. 낮을수록 안정적이고 높을수록 다양해집니다. 끄면 제공자 기본값을 쓰며, Anthropic 확장 사고 중에는 적용되지 않습니다.",
@@ -583,12 +583,9 @@ extension L10n {
         // MARK: 模型定义文案 model.
         "model.customProvider": ["自定义", "自訂", "Custom", "カスタム", "사용자 지정", "Benutzerdefiniert", "Personnalisé", "Personalizado"],
         "model.reasoning.off": ["关闭", "關閉", "Off", "オフ", "끄기", "Aus", "Désactivé", "Desactivado"],
-        "model.reasoning.minimal": ["最小", "最小", "Minimal", "最小", "최소", "Minimal", "Minimal", "Mínimo"],
         "model.reasoning.low": ["低", "低", "Low", "低", "낮음", "Niedrig", "Bas", "Bajo"],
         "model.reasoning.medium": ["中", "中", "Medium", "中", "중간", "Mittel", "Moyen", "Medio"],
         "model.reasoning.high": ["高", "高", "High", "高", "높음", "Hoch", "Élevé", "Alto"],
-        "model.reasoning.xhigh": ["超高", "超高", "Extra high", "超高", "매우 높음", "Sehr hoch", "Très élevé", "Muy alto"],
-        "model.reasoning.max": ["最大值", "最大值", "Maximum", "最大", "최대", "Maximum", "Maximum", "Máximo"],
         "model.confirm.everyTime": ["每次确认", "每次確認", "Confirm every time", "毎回確認", "매번 확인", "Jedes Mal bestätigen", "Confirmer à chaque fois", "Confirmar siempre"],
         "model.confirm.oncePerTurn": ["每轮对话确认一次", "每輪對話確認一次", "Confirm once per turn", "ターンごとに 1 回確認", "턴당 한 번 확인", "Einmal pro Runde bestätigen", "Confirmer une fois par tour", "Confirmar una vez por turno"],
         "model.confirm.destructiveOnly": ["仅破坏性确认", "僅破壞性確認", "Confirm destructive only", "破壊的なもののみ確認", "파괴적 명령만 확인", "Nur Destruktives bestätigen", "Confirmer le destructeur uniquement", "Confirmar solo lo destructivo"],
@@ -769,14 +766,14 @@ extension L10n {
             "/memory solo acepta on/off; escribiste «%@», así que el estado de la memoria no cambió."
         ],
         "model.slash.thinkingInvalid": [
-            "/thinking 参数只能是 关/低/中/高/超高/最大，你写了「%@」，推理强度没有改变。",
-            "/thinking 參數只能是 關/低/中/高/超高/最大，你寫了「%@」，推理強度沒有改變。",
-            "/thinking only accepts off/low/medium/high/extra-high/max; you wrote “%@”, so the reasoning effort didn’t change.",
-            "/thinking の引数は off/low/medium/high/xhigh/max のみです。「%@」と書かれたため推論の強さは変わりませんでした。",
-            "/thinking 인수는 off/low/medium/high/xhigh/max만 가능합니다. '%@'라고 입력해 추론 강도가 바뀌지 않았습니다.",
-            "/thinking akzeptiert nur off/low/medium/high/xhigh/max; du hast „%@“ geschrieben, der Denkaufwand blieb unverändert.",
-            "/thinking n’accepte que off/low/medium/high/xhigh/max ; vous avez écrit « %@ », l’effort de raisonnement n’a pas changé.",
-            "/thinking solo acepta off/low/medium/high/xhigh/max; escribiste «%@», así que el esfuerzo de razonamiento no cambió."
+            "/thinking 参数只能是 关/低/中/高，你写了「%@」，推理强度没有改变。",
+            "/thinking 參數只能是 關/低/中/高，你寫了「%@」，推理強度沒有改變。",
+            "/thinking only accepts off/low/medium/high; you wrote “%@”, so the reasoning effort didn’t change.",
+            "/thinking の引数は off/low/medium/high のみです。「%@」と書かれたため推論の強さは変わりませんでした。",
+            "/thinking 인수는 off/low/medium/high만 가능합니다. '%@'라고 입력해 추론 강도가 바뀌지 않았습니다.",
+            "/thinking akzeptiert nur off/low/medium/high; du hast „%@“ geschrieben, der Denkaufwand blieb unverändert.",
+            "/thinking n’accepte que off/low/medium/high ; vous avez écrit « %@ », l’effort de raisonnement n’a pas changé.",
+            "/thinking solo acepta off/low/medium/high; escribiste «%@», así que el esfuerzo de razonamiento no cambió."
         ],
         "model.slash.planInvalid": [
             "/plan 参数只能是 on/off（开/关），你写了「%@」，计划模式没有改变。",
@@ -799,14 +796,14 @@ extension L10n {
             "/skill necesita un nombre de habilidad después, p. ej. /skill skill-creator crea una habilidad de revisión."
         ],
         "model.slash.help": [
-            "可用斜杠命令：\n/clear 清空本次对话的全部消息，用量同时清零\n/compact 把对话历史压缩成摘要，省 Token 继续聊\n/memory 开关长期记忆（本对话读取/写入记忆库）\n/thinking 开关深度思考，可加 低/中/高/超高/最大（如 /thinking 高）\n/new 新聊天 · /plan 开关计划模式（只出方案不执行）\n/model 模型设置 · /server 选择目标服务器 · /skills 技能\n/skill <名称> <问题> 用已启用的指定技能提问 · /usage 查看 Token 用量",
-            "可用斜線命令：\n/clear 清空本次對話的全部訊息，用量同時清零\n/compact 把對話歷史壓縮成摘要，省 Token 繼續聊\n/memory 開關長期記憶（本對話讀取/寫入記憶庫）\n/thinking 開關深度思考，可加 低/中/高/超高/最大（如 /thinking 高）\n/new 新聊天 · /plan 開關計畫模式（只出方案不執行）\n/model 模型設定 · /server 選擇目標伺服器 · /skills 技能\n/skill <名稱> <問題> 用已啟用的指定技能提問 · /usage 查看 Token 用量",
-            "Available slash commands:\n/clear Clear all messages in this chat and reset usage\n/compact Compact the history into a summary to save tokens\n/memory Toggle long-term memory (this chat reads/writes the memory library)\n/thinking Toggle deep thinking, optionally low/medium/high/xhigh/max (e.g. /thinking high)\n/new New chat · /plan Toggle plan mode (plan only, no execution)\n/model Model settings · /server Choose target server · /skills Skills\n/skill <name> <question> Ask with an enabled skill · /usage View token usage",
-            "利用可能なスラッシュコマンド：\n/clear このチャットの全メッセージを消去し、使用量もリセット\n/compact 履歴を要約に圧縮して Token を節約\n/memory 長期メモリのオン/オフ（このチャットがメモリライブラリを読み書き）\n/thinking 深い思考のオン/オフ、low/medium/high/xhigh/max も可（例：/thinking high）\n/new 新規チャット · /plan プランモードのオン/オフ（計画のみ、実行なし）\n/model モデル設定 · /server 対象サーバーを選択 · /skills スキル\n/skill <名前> <質問> 有効なスキルで質問 · /usage Token 使用量を表示",
-            "사용 가능한 슬래시 명령:\n/clear 이 채팅의 모든 메시지를 지우고 사용량도 초기화\n/compact 기록을 요약으로 압축해 토큰 절약\n/memory 장기 메모리 켜기/끄기(이 채팅이 메모리 라이브러리 읽기/쓰기)\n/thinking 깊은 사고 켜기/끄기, low/medium/high/xhigh/max 가능(예: /thinking high)\n/new 새 채팅 · /plan 계획 모드 켜기/끄기(계획만, 실행 없음)\n/model 모델 설정 · /server 대상 서버 선택 · /skills 스킬\n/skill <이름> <질문> 활성화된 스킬로 질문 · /usage 토큰 사용량 보기",
-            "Verfügbare Slash-Befehle:\n/clear Alle Nachrichten dieses Chats löschen und Nutzung zurücksetzen\n/compact Verlauf zu einer Zusammenfassung verdichten, um Tokens zu sparen\n/memory Langzeitgedächtnis ein/aus (dieser Chat liest/schreibt die Gedächtnisbibliothek)\n/thinking Tiefes Denken ein/aus, optional low/medium/high/xhigh/max (z. B. /thinking high)\n/new Neuer Chat · /plan Planmodus ein/aus (nur Plan, keine Ausführung)\n/model Modelleinstellungen · /server Zielserver wählen · /skills Fähigkeiten\n/skill <Name> <Frage> Mit aktivierter Fähigkeit fragen · /usage Token-Nutzung ansehen",
-            "Commandes slash disponibles :\n/clear Effacer tous les messages de ce chat et réinitialiser l’usage\n/compact Compacter l’historique en résumé pour économiser des tokens\n/memory Activer/désactiver la mémoire longue durée (ce chat lit/écrit la bibliothèque de mémoire)\n/thinking Activer/désactiver la réflexion profonde, avec low/medium/high/xhigh/max en option (p. ex. /thinking high)\n/new Nouveau chat · /plan Activer/désactiver le mode plan (plan seul, aucune exécution)\n/model Réglages du modèle · /server Choisir le serveur cible · /skills Compétences\n/skill <nom> <question> Poser une question avec une compétence activée · /usage Voir l’usage de tokens",
-            "Comandos slash disponibles:\n/clear Borra todos los mensajes de este chat y restablece el uso\n/compact Compacta el historial en un resumen para ahorrar tokens\n/memory Activa/desactiva la memoria a largo plazo (este chat lee/escribe la biblioteca de memoria)\n/thinking Activa/desactiva el pensamiento profundo, con low/medium/high/xhigh/max opcional (p. ej. /thinking high)\n/new Nuevo chat · /plan Activa/desactiva el modo plan (solo plan, sin ejecutar)\n/model Ajustes del modelo · /server Elegir servidor destino · /skills Habilidades\n/skill <nombre> <pregunta> Pregunta con una habilidad activada · /usage Ver uso de tokens"
+            "可用斜杠命令：\n/clear 清空本次对话的全部消息，用量同时清零\n/compact 把对话历史压缩成摘要，省 Token 继续聊\n/memory 开关长期记忆（本对话读取/写入记忆库）\n/thinking 开关推理强度，可加 低/中/高（如 /thinking 高）\n/new 新聊天 · /plan 开关计划模式（只出方案不执行）\n/model 模型设置 · /server 选择目标服务器 · /skills 技能\n/skill <名称> <问题> 用已启用的指定技能提问 · /usage 查看 Token 用量",
+            "可用斜線命令：\n/clear 清空本次對話的全部訊息，用量同時清零\n/compact 把對話歷史壓縮成摘要，省 Token 繼續聊\n/memory 開關長期記憶（本對話讀取/寫入記憶庫）\n/thinking 開關推理強度，可加 低/中/高（如 /thinking 高）\n/new 新聊天 · /plan 開關計畫模式（只出方案不執行）\n/model 模型設定 · /server 選擇目標伺服器 · /skills 技能\n/skill <名稱> <問題> 用已啟用的指定技能提問 · /usage 查看 Token 用量",
+            "Available slash commands:\n/clear Clear all messages in this chat and reset usage\n/compact Compact the history into a summary to save tokens\n/memory Toggle long-term memory (this chat reads/writes the memory library)\n/thinking Toggle reasoning effort, optionally low/medium/high (e.g. /thinking high)\n/new New chat · /plan Toggle plan mode (plan only, no execution)\n/model Model settings · /server Choose target server · /skills Skills\n/skill <name> <question> Ask with an enabled skill · /usage View token usage",
+            "利用可能なスラッシュコマンド：\n/clear このチャットの全メッセージを消去し、使用量もリセット\n/compact 履歴を要約に圧縮して Token を節約\n/memory 長期メモリのオン/オフ（このチャットがメモリライブラリを読み書き）\n/thinking 推論の強さのオン/オフ、low/medium/high も可（例：/thinking high）\n/new 新規チャット · /plan プランモードのオン/オフ（計画のみ、実行なし）\n/model モデル設定 · /server 対象サーバーを選択 · /skills スキル\n/skill <名前> <質問> 有効なスキルで質問 · /usage Token 使用量を表示",
+            "사용 가능한 슬래시 명령:\n/clear 이 채팅의 모든 메시지를 지우고 사용량도 초기화\n/compact 기록을 요약으로 압축해 토큰 절약\n/memory 장기 메모리 켜기/끄기(이 채팅이 메모리 라이브러리 읽기/쓰기)\n/thinking 추론 강도 켜기/끄기, low/medium/high 가능(예: /thinking high)\n/new 새 채팅 · /plan 계획 모드 켜기/끄기(계획만, 실행 없음)\n/model 모델 설정 · /server 대상 서버 선택 · /skills 스킬\n/skill <이름> <질문> 활성화된 스킬로 질문 · /usage 토큰 사용량 보기",
+            "Verfügbare Slash-Befehle:\n/clear Alle Nachrichten dieses Chats löschen und Nutzung zurücksetzen\n/compact Verlauf zu einer Zusammenfassung verdichten, um Tokens zu sparen\n/memory Langzeitgedächtnis ein/aus (dieser Chat liest/schreibt die Gedächtnisbibliothek)\n/thinking Denkaufwand ein/aus, optional low/medium/high (z. B. /thinking high)\n/new Neuer Chat · /plan Planmodus ein/aus (nur Plan, keine Ausführung)\n/model Modelleinstellungen · /server Zielserver wählen · /skills Fähigkeiten\n/skill <Name> <Frage> Mit aktivierter Fähigkeit fragen · /usage Token-Nutzung ansehen",
+            "Commandes slash disponibles :\n/clear Effacer tous les messages de ce chat et réinitialiser l’usage\n/compact Compacter l’historique en résumé pour économiser des tokens\n/memory Activer/désactiver la mémoire longue durée (ce chat lit/écrit la bibliothèque de mémoire)\n/thinking Activer/désactiver la effort de raisonnement, avec low/medium/high en option (p. ex. /thinking high)\n/new Nouveau chat · /plan Activer/désactiver le mode plan (plan seul, aucune exécution)\n/model Réglages du modèle · /server Choisir le serveur cible · /skills Compétences\n/skill <nom> <question> Poser une question avec une compétence activée · /usage Voir l’usage de tokens",
+            "Comandos slash disponibles:\n/clear Borra todos los mensajes de este chat y restablece el uso\n/compact Compacta el historial en un resumen para ahorrar tokens\n/memory Activa/desactiva la memoria a largo plazo (este chat lee/escribe la biblioteca de memoria)\n/thinking Activa/desactiva el esfuerzo de razonamiento, con low/medium/high opcional (p. ej. /thinking high)\n/new Nuevo chat · /plan Activa/desactiva el modo plan (solo plan, sin ejecutar)\n/model Ajustes del modelo · /server Elegir servidor destino · /skills Habilidades\n/skill <nombre> <pregunta> Pregunta con una habilidad activada · /usage Ver uso de tokens"
         ],
         "model.provider.oauthUnavailable": [
             "OpenAI (OAuth) 暂未接入，不能保存为可用服务商，请改用 API Key 服务商。",

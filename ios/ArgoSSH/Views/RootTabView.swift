@@ -8,6 +8,9 @@ extension Notification.Name {
     /// 出现即缩长条免盖输入栏，消失恢复完整栏）
     static let argosshAIChatAppeared = Notification.Name("argossh.aiChatAppeared")
     static let argosshAIChatDisappeared = Notification.Name("argossh.aiChatDisappeared")
+    /// 终端页出现/消失：终端内取消标签栏，返回恢复
+    static let argosshTerminalAppeared = Notification.Name("argossh.terminalAppeared")
+    static let argosshTerminalDisappeared = Notification.Name("argossh.terminalDisappeared")
 }
 
 
@@ -170,6 +173,7 @@ struct RootTabView: View {
     @State private var keyboardVisible = false
     /// 部署页推入的聊天页是否在前（展开后同样 3.5 秒自动再缩）
     @State private var pushedAIChatVisible = false
+    @State private var terminalVisible = false
     /// 标签栏固定小字体尺寸；单项宽度按当前语言最长标签自适应
     /// （短语言窄、德语 Einstellungen 宽），不留空缺不压截。
     private var tabItemWidth: CGFloat {
@@ -207,7 +211,7 @@ struct RootTabView: View {
                 .tag(2)
         }
         .overlay(alignment: .bottom) {
-            if selectedTab == 1 || !keyboardVisible {
+            if !terminalVisible, selectedTab == 1 || !keyboardVisible {
                 // 两栏常驻叠放，展开/缩回只动 offset+opacity（transform），
                 // 不触发布局重排；动画只挂在浮层上，不挂整个 TabView。
                 ZStack(alignment: .bottom) {
@@ -244,6 +248,18 @@ struct RootTabView: View {
             aiTabCollapseTask?.cancel()
             aiTabCollapseTask = nil
             // 返回部署页恢复完整栏（AI 标签内不走此路径）
+            if selectedTab != 1 {
+                tabExpanded = true
+                scrollSensor.reset(expanded: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshTerminalAppeared)) { _ in
+            terminalVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshTerminalDisappeared)) { _ in
+            terminalVisible = false
             if selectedTab != 1 {
                 tabExpanded = true
                 scrollSensor.reset(expanded: true)
@@ -359,6 +375,7 @@ struct RootTabView: View {
     }
 
     private var bottomReserve: CGFloat {
+        if terminalVisible { return 0 }
         if selectedTab != 1, keyboardVisible { return 0 }
         // 展开/缩起预留高，终端快捷栏不被遮
         return tabExpanded ? tabItemHeight + 24 : collapsedBarHeight + 8
@@ -460,7 +477,7 @@ struct AppSettingsView: View {
                     GlassCard(title: L10n.t("settings.ai", language),
                               collapseKey: "ai") {
                         VStack(spacing: 0) {
-                        settingsLink(L10n.t("settings.model", language), icon: "cpu") { AIModelSettingsView() }
+                        SettingsModelEntryRow()
                         GlassDivider()
                         settingsLink(L10n.t("settings.chat", language), icon: "bubble.left") { AIChatSettingsView() }
                         GlassDivider()
@@ -510,5 +527,78 @@ struct AppSettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+/// 设置里模型设置入口：点行进入完整页，右侧箭头折叠/展开当前模型摘要，状态记住。
+private struct SettingsModelEntryRow: View {
+    @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @AppStorage("settingsSectionExpanded.settingsModelEntry")
+    private var expanded = false
+    @EnvironmentObject private var ai: AIStore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                NavigationLink {
+                    AIModelSettingsView()
+                } label: {
+                    HStack {
+                        Label(L10n.t("settings.model", language), systemImage: "cpu")
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if let model = ai.activeProvider?.selectedModel, !model.isEmpty {
+                            Text(model)
+                                .font(.footnote)
+                                .foregroundStyle(GlassTheme.readableSecondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
+                        expanded.toggle()
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote)
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("settings.model", language))
+            }
+            if expanded {
+                HStack(spacing: 8) {
+                    if let provider = ai.activeProvider {
+                        Text(provider.name)
+                            .lineLimit(1).truncationMode(.tail)
+                        Text(provider.selectedModel.isEmpty
+                             ? "—" : provider.selectedModel)
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        if !provider.selectedModel.isEmpty {
+                            Text(L10n.t("aiset.inUse", language))
+                                .font(.caption)
+                                .foregroundStyle(GlassTheme.accent)
+                        }
+                    } else {
+                        Text(L10n.t("aiset.emptyProviders", language))
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                        Spacer(minLength: 8)
+                    }
+                }
+                .font(.footnote)
+                .padding(.bottom, 10)
+            }
+        }
     }
 }

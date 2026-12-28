@@ -334,6 +334,12 @@ struct TerminalView: View {
                 .accessibilityLabel(L10n.t("term.reconnect", language))
             }
         }
+        .onAppear {
+            NotificationCenter.default.post(name: .argosshTerminalAppeared, object: nil)
+        }
+        .onDisappear {
+            NotificationCenter.default.post(name: .argosshTerminalDisappeared, object: nil)
+        }
         .sheet(isPresented: $showingSnippets) {
             CommandSnippetListView(
                 store: snippets,

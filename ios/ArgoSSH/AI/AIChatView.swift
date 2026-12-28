@@ -838,7 +838,6 @@ struct AIChatView: View {
     @State private var showHistory = false
     @State private var renameTarget: AIConversation?
     @State private var renameDraft = ""
-    @State private var showOpenChats = false
     @State private var showSentMessages = false
     @State private var showUsage = false
     @State private var showSkillPanel = false
@@ -862,6 +861,9 @@ struct AIChatView: View {
     @State private var scrollFollow = AIChatScrollFollowState()
     /// 是否在底部（只由滚动位置决定，带滞回防闪烁）
     @State private var isNearBottom = true
+    /// 内容一屏放得下（空会话欢迎区/少量提示）：禁滚顶锚定，
+    /// 划上去不回落中间；内容长高后自动恢复滚动与贴底跟随。
+    @State private var scrollContentFits = true
     /// 用户滚动活跃（含停滚后约 1 秒淡出窗口）：回到底部浮钮只在此期间
     /// 且不在底部、未生成时出现；思考运行中和屏幕静止时隐藏
     @State private var isScrollActive = false
@@ -904,6 +906,7 @@ struct AIChatView: View {
     /// 高频触发合并为最后一次，执行前复查跟随状态，用户已上滑
     /// 查看历史时不强拉。
     private func scrollToBottomDeferred(_ proxy: ScrollViewProxy) {
+        guard !scrollContentFits else { return }
         guard AIScrollBottomLogic.shouldAutoScroll(
             followBottom: scrollFollow.followBottom,
             userScrolling: scrollFollow.userScrolling) else { return }
@@ -971,6 +974,13 @@ struct AIChatView: View {
                 // 左边缘右划回 AI 首页：simultaneous 不阻断纵向滚动与文本选择，
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
+                .scrollDisabled(scrollContentFits)
+                .defaultScrollAnchor(engine.conversation.messages.isEmpty ? .top : .bottom)
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentSize.height <= geo.containerSize.height + 1
+                } action: { _, fits in
+                    if fits != scrollContentFits { scrollContentFits = fits }
+                }
                 .offset(x: swipeHomeOffset)
                 .opacity(1 - min(Double(swipeHomeOffset) / 600, 0.35))
                 .simultaneousGesture(
@@ -1096,7 +1106,9 @@ struct AIChatView: View {
                     scrollToBottomDeferred(proxy)
                 }
                 .onAppear {
-                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    if !engine.conversation.messages.isEmpty {
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
                 }
             }
             if engine.planMode {
@@ -1188,13 +1200,10 @@ struct AIChatView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button { newChat() } label: { Label(L10n.t("chat.new", language), systemImage: "plus.circle") }
-                    // 右划手势不可达时（无障碍/误触顾虑）的同动作入口
-                    Button { goHome() } label: { Label(L10n.t("chat.goHome", language), systemImage: "house") }
                     Button {
                         renameDraft = engine.conversation.title
                         renameTarget = engine.conversation
                     } label: { Label(L10n.t("chat.rename.current", language), systemImage: "pencil") }
-                    Button { showOpenChats = true } label: { Label(L10n.t("extras.openChats", language), systemImage: "rectangle.stack") }
                     Button { showHistory = true } label: { Label(L10n.t("chat.history", language), systemImage: "clock.arrow.circlepath") }
                     Button { showSentMessages = true } label: { Label(L10n.t("chat.sent", language), systemImage: "paperplane") }
                     Divider()
@@ -1231,20 +1240,6 @@ struct AIChatView: View {
                 ai.markOpen(conversation.id)
                 selectedServerID = conversation.serverID
             }, onDelete: { conversation in
-                let fallback = ai.openConversations.first { $0.id != conversation.id }
-                sessions.closeEngine(conversation.id, fallback: fallback)
-                selectedServerID = sessions.current.conversation.serverID ?? selectedServerID
-            }, onRename: { conversation, title in
-                sessions.applyRenamedTitle(conversationID: conversation.id, title: title)
-            })
-        }
-        .sheet(isPresented: $showOpenChats) {
-            AIOpenChatsView(currentID: sessions.currentID, onPick: { conversation in
-                sessions.switchTo(conversation)
-                selectedServerID = conversation.serverID
-            }, onNew: { newChat() },
-               badge: { sessions.badge(for: $0) },
-               onClose: { conversation in
                 let fallback = ai.openConversations.first { $0.id != conversation.id }
                 sessions.closeEngine(conversation.id, fallback: fallback)
                 selectedServerID = sessions.current.conversation.serverID ?? selectedServerID

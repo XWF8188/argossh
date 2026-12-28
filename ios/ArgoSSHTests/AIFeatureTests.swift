@@ -604,8 +604,8 @@ final class AIFeatureTests: XCTestCase {
 
     func testAnthropicThinkingBudget() {
         XCTAssertNil(AIReasoningEffort.off.anthropicThinkingBudget)
-        XCTAssertEqual(AIReasoningEffort.minimal.anthropicThinkingBudget, 1024)
-        XCTAssertEqual(AIReasoningEffort.max.anthropicThinkingBudget, 32768)
+        XCTAssertEqual(AIReasoningEffort.minimal.anthropicThinkingBudget, 2048)
+        XCTAssertEqual(AIReasoningEffort.max.anthropicThinkingBudget, 8192)
     }
 
     // MARK: - /clear /compact /memory /thinking
@@ -619,7 +619,7 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertEqual(AISlashCommand.parse("/thinking"), .thinking(nil))
         XCTAssertEqual(AISlashCommand.parse("/thinking 低"), .thinking(.low))
         XCTAssertEqual(AISlashCommand.parse("/thinking high"), .thinking(.high))
-        XCTAssertEqual(AISlashCommand.parse("/thinking 最大"), .thinking(.max))
+        XCTAssertEqual(AISlashCommand.parse("/thinking 最大"), .thinking(.high))
         XCTAssertEqual(AISlashCommand.parse("/thinking off"), .thinking(.off))
         XCTAssertTrue(AISlashCommand.helpText.contains("/compact"))
         XCTAssertTrue(AISlashCommand.helpText.contains("/memory"))

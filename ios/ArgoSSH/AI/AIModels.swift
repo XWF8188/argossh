@@ -117,30 +117,36 @@ extension AIProviderConfig {
 // MARK: - 聊天设置
 
 enum AIReasoningEffort: String, Codable, CaseIterable, Identifiable {
+    // minimal/xhigh/max 为旧档位，仅保留解码兼容，统一归并低/中/高
     case off, minimal, low, medium, high, xhigh, max
     var id: String { rawValue }
-    var title: String {
+    /// 归并后的现行档位：minimal→低，xhigh/max→高
+    var normalized: AIReasoningEffort {
         switch self {
+        case .minimal: return .low
+        case .xhigh, .max: return .high
+        default: return self
+        }
+    }
+    static let levels: [AIReasoningEffort] = [.low, .medium, .high]
+    var title: String {
+        switch normalized {
         case .off: return L10n.c("model.reasoning.off")
-        case .minimal: return L10n.c("model.reasoning.minimal")
         case .low: return L10n.c("model.reasoning.low")
         case .medium: return L10n.c("model.reasoning.medium")
         case .high: return L10n.c("model.reasoning.high")
-        case .xhigh: return L10n.c("model.reasoning.xhigh")
-        case .max: return L10n.c("model.reasoning.max")
+        default: return L10n.c("model.reasoning.medium")
         }
     }
-    var apiValue: String? { self == .off ? nil : rawValue }
+    var apiValue: String? { normalized == .off ? nil : normalized.rawValue }
     /// Anthropic extended thinking 预算（token）；关闭为 nil。
     var anthropicThinkingBudget: Int? {
-        switch self {
+        switch normalized {
         case .off: return nil
-        case .minimal: return 1024
         case .low: return 2048
         case .medium: return 4096
         case .high: return 8192
-        case .xhigh: return 16384
-        case .max: return 32768
+        default: return 4096
         }
     }
 }
@@ -887,12 +893,12 @@ enum AISlashCommand: Equatable {
             switch rest.lowercased() {
             case "": return .thinking(nil)
             case "off", "关": return .thinking(.off)
-            case "minimal", "最小": return .thinking(.minimal)
+            case "minimal", "最小": return .thinking(.low)
             case "low", "低": return .thinking(.low)
             case "medium", "中": return .thinking(.medium)
             case "high", "高": return .thinking(.high)
-            case "xhigh", "超高": return .thinking(.xhigh)
-            case "max", "最大", "最大值": return .thinking(.max)
+            case "xhigh", "超高": return .thinking(.high)
+            case "max", "最大", "最大值": return .thinking(.high)
             case "on", "开": return .thinking(.high)
             default: return .invalid(L10n.cf("model.slash.thinkingInvalid", rest))
             }

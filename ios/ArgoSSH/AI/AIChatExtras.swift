@@ -318,7 +318,7 @@ struct AIUsageDetailView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    GlassCard(title: L10n.t("extras.usage.session", language)) {
+                    GlassCard(title: L10n.t("extras.usage.session", language), collapseKey: "usageSession") {
                         VStack(spacing: 10) {
                             usageRows(conversation.usage)
                             GlassDivider()
@@ -338,12 +338,12 @@ struct AIUsageDetailView: View {
                             }
                         }
                     }
-                    GlassCard(title: L10n.t("extras.usage.allTotal", language)) {
+                    GlassCard(title: L10n.t("extras.usage.allTotal", language), collapseKey: "usageAllTotal") {
                         VStack(spacing: 10) {
                             usageRows(allTotal)
                         }
                     }
-                    GlassCard(title: L10n.t("extras.usage.byModel", language)) {
+                    GlassCard(title: L10n.t("extras.usage.byModel", language), collapseKey: "usageByModel") {
                         VStack(spacing: 10) {
                             if sortedStats.isEmpty {
                                 Text(L10n.t("extras.usage.modelEmpty", language))
@@ -453,14 +453,16 @@ struct AISkillPanelView: View {
     private var thinking: AIReasoningEffort { localThinking ?? thinkingEffort }
 
     private func commandRow(icon: String, title: String, detail: String,
+                            active: Bool = false,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: icon)
-                    .font(.title3).foregroundStyle(GlassTheme.readableSecondary)
+                    .font(.title3).foregroundStyle(active ? GlassTheme.accent : GlassTheme.readableSecondary)
                     .frame(width: commandIconWidth)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).foregroundStyle(.primary)
+                    Text(title).font(.headline)
+                        .foregroundStyle(active ? GlassTheme.accent : Color.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(detail).font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                         .multilineTextAlignment(.leading)
@@ -483,14 +485,7 @@ struct AISkillPanelView: View {
 
     private var thinkingSelection: Binding<AIReasoningEffort> {
         Binding(
-            get: {
-                switch thinking {
-                case .off: return AIReasoningEffort.off
-                case .minimal, .low: return .low
-                case .medium, .high, .xhigh: return .high
-                case .max: return .max
-                }
-            },
+            get: { thinking.normalized },
             set: { localThinking = $0; onSetThinking($0) })
     }
 
@@ -498,8 +493,8 @@ struct AISkillPanelView: View {
         Picker(L10n.t("extras.thinking.title", language),
                selection: thinkingSelection) {
             Text(L10n.t("extras.thinking.low", language)).tag(AIReasoningEffort.low)
+            Text(L10n.t("extras.thinking.medium", language)).tag(AIReasoningEffort.medium)
             Text(L10n.t("extras.thinking.high", language)).tag(AIReasoningEffort.high)
-            Text(L10n.t("extras.thinking.max", language)).tag(AIReasoningEffort.max)
         }
         .pickerStyle(.segmented)
     }
@@ -513,8 +508,8 @@ struct AISkillPanelView: View {
             Picker(L10n.t("extras.thinking.title", language),
                    selection: thinkingSelection) {
                 Text(L10n.t("extras.thinking.low", language)).tag(AIReasoningEffort.low)
+                Text(L10n.t("extras.thinking.medium", language)).tag(AIReasoningEffort.medium)
                 Text(L10n.t("extras.thinking.high", language)).tag(AIReasoningEffort.high)
-                Text(L10n.t("extras.thinking.max", language)).tag(AIReasoningEffort.max)
             }
             .pickerStyle(.menu)
             .labelsHidden()
@@ -567,7 +562,8 @@ struct AISkillPanelView: View {
                                 dismiss()
                             }
                             commandRow(icon: "brain.head.profile", title: "/memory",
-                                       detail: AIMemoryLogic.description(enabled: memoryOn)) {
+                                       detail: AIMemoryLogic.description(enabled: memoryOn),
+                                       active: memoryOn) {
                                 localMemoryEnabled = !memoryOn
                                 onRunCommand("/memory")
                             }
