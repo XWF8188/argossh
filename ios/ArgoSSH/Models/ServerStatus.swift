@@ -1,7 +1,7 @@
 import Foundation
 
 /// 一台 VPS 的实时状态（SSH 读 /proc 采集，不在服务器装任何东西）。
-struct ServerStatus: Equatable {
+struct ServerStatus: Equatable, Codable, Sendable {
     var osName: String = ""
     var uptimeSeconds: Int = 0
     var load1: Double = 0

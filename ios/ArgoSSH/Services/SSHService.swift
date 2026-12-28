@@ -248,11 +248,13 @@ enum SSHService {
     /// 连接服务器并流式执行命令（凭据自动从 Keychain 读）。
     static func run(server: ServerProfile, command: String,
                     logOperation: String = "ssh.execute",
-                    logOnSuccess: Bool = true) -> AsyncStream<SSHRunEvent> {
+                    logOnSuccess: Bool = true,
+                    connectTimeoutSeconds: Int = 20) -> AsyncStream<SSHRunEvent> {
         do {
             return run(server: server, credentials: try credentials(for: server),
                        command: command, logOperation: logOperation,
-                       logOnSuccess: logOnSuccess)
+                       logOnSuccess: logOnSuccess,
+                       connectTimeoutSeconds: connectTimeoutSeconds)
         } catch {
             AppLog.failure(.ssh, operation: logOperation,
                            serverName: server.name, error: error)
@@ -269,9 +271,11 @@ enum SSHService {
     /// 登录按凭据优先顺序尝试，第一种被拒绝自动回退第二种。
     static func run(server: ServerProfile, credentials: SSHCredentials, command: String,
                     logOperation: String = "ssh.execute",
-                    logOnSuccess: Bool = true) -> AsyncStream<SSHRunEvent> {
+                    logOnSuccess: Bool = true,
+                    connectTimeoutSeconds: Int = 20) -> AsyncStream<SSHRunEvent> {
         AsyncStream { continuation in
-            let task = Task {
+            // 后台执行：私钥解析/连接不占主线程，掉线台不卡界面滑动
+            let task = Task.detached(priority: .utility) {
                 let logStart = Date()
                 // 先解析私钥：解析失败且存了密码时降级为只用密码并明说；
                 // 没存密码则直接报私钥解析错误，不连服务器。
@@ -308,7 +312,7 @@ enum SSHService {
                     authenticationMethod: { .custom(authDelegate) },
                     hostKeyValidator: .custom(delegate)
                 )
-                settings.connectTimeout = .seconds(20)
+                settings.connectTimeout = .seconds(Int64(max(connectTimeoutSeconds, 1)))
                 // 启用全部算法（含 AES-CTR、DH group14、RSA 主机密钥等兼容项）：
                 // 有些服务器 SSH 配置只提供这些，默认集会 keyExchangeNegotiationFailure。
                 // 协商优先选现代算法，兼容项只在服务器别无选择时才用上。
@@ -387,7 +391,8 @@ enum SSHService {
                                    since: logStart)
                     let failure = failureInfo(
                         for: error, delegate: delegate, server: server,
-                        authDelegate: authDelegate, keyProblem: keyProblem)
+                        authDelegate: authDelegate, keyProblem: keyProblem,
+                        connectTimeoutSeconds: connectTimeoutSeconds)
                     continuation.yield(.failed(failure.message, failure.kind))
                 }
 
@@ -566,24 +571,59 @@ enum SSHService {
 
     /// 拉一台服务器的实时状态（CPU/内存/硬盘/网速/负载/运行时间）。
     /// 登录走与部署/AI 工具相同的双凭据回退认证。
+    /// 状态探测并发闸门：全 App 最多 2 台同时探测，其余排队错峰，
+    /// 掉线台占满超时也不拖慢其它台与页面滑动。
+    private actor StatusProbeGate {
+        static let shared = StatusProbeGate()
+        private var running = 0
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        func acquire() async {
+            if running < 2 { running += 1; return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        func release() {
+            if waiters.isEmpty { running = max(running - 1, 0) }
+            else { waiters.removeFirst().resume() }
+        }
+    }
+
     static func fetchStatus(server: ServerProfile) async throws -> ServerStatus {
-        var output = ""
-        for await event in run(server: server, command: ServerStatus.probeCommand,
-                               logOperation: "ssh.status", logOnSuccess: false) {
-            switch event {
-            case .log(let text):
-                output += text
-            case .failed(let message, let kind):
-                throw StatusError(message: message, kind: kind)
-            case .notice, .finished:
-                break
+        await StatusProbeGate.shared.acquire()
+        if Task.isCancelled {
+            await StatusProbeGate.shared.release()
+            throw CancellationError()
+        }
+        defer { Task { await StatusProbeGate.shared.release() } }
+        // 连接 5 秒、整体 8 秒封顶：掉线台快速失败，不再等 20 秒
+        return try await withThrowingTaskGroup(of: ServerStatus.self) { group in
+            group.addTask(priority: .utility) {
+                var output = ""
+                for await event in run(server: server, command: ServerStatus.probeCommand,
+                                       logOperation: "ssh.status", logOnSuccess: false,
+                                       connectTimeoutSeconds: 5) {
+                    switch event {
+                    case .log(let text): output += text
+                    case .failed(let message, let kind):
+                        throw StatusError(message: message, kind: kind)
+                    case .notice, .finished: break
+                    }
+                }
+                let status = ServerStatus.parse(output)
+                if status.memTotalKB == 0, status.osName.isEmpty {
+                    throw StatusError(message: L10n.c("svc.statusUnreadable"))
+                }
+                return status
             }
+            group.addTask {
+                try await Task.sleep(for: .seconds(8))
+                throw StatusError(message: L10n.c("svc.timeoutShort"), kind: .offlineSuspect)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else {
+                throw StatusError(message: L10n.c("svc.timeoutShort"), kind: .offlineSuspect)
+            }
+            return result
         }
-        let status = ServerStatus.parse(output)
-        if status.memTotalKB == 0, status.osName.isEmpty {
-            throw StatusError(message: L10n.c("svc.statusUnreadable"))
-        }
-        return status
     }
 
     /// 把英文错误翻成大白话，并给出下一步怎么办。
@@ -596,7 +636,8 @@ enum SSHService {
 
     static func failureInfo(for error: Error, delegate: TOFUHostKeyDelegate, server: ServerProfile,
                             authDelegate: SSHFallbackAuthDelegate? = nil,
-                            keyProblem: String? = nil) -> (message: String, kind: SSHFailureKind) {
+                            keyProblem: String? = nil,
+                            connectTimeoutSeconds: Int = 20) -> (message: String, kind: SSHFailureKind) {
         if case .mismatched(let stored, let presented) = delegate.outcome {
             return (L10n.cf("svc.fingerprintChanged", stored, presented), .other)
         }
@@ -612,7 +653,7 @@ enum SSHService {
         // 以前「试过登录 + 错误里带 failed」就报认证失败，
         // 通道打开失败、命令执行失败等登录后错误全被误报成密码不对。
         if text.contains("connecttimeout") || text.contains("timed out") || text.contains("timeout") {
-            return (L10n.c("svc.timeout"), .offlineSuspect)
+            return (L10n.c(connectTimeoutSeconds <= 5 ? "svc.timeoutShort" : "svc.timeout"), .offlineSuspect)
         }
         if text.contains("connection refused") || text.contains("econnrefused") {
             return (L10n.c("svc.refused"), .offlineImmediate)

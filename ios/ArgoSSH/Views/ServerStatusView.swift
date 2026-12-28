@@ -139,17 +139,29 @@ struct ServerStatusSection: View {
             authError = nil
             lastOnlineAt = Self.loadLastOnline(server: server)
         }
-        .onAppear { lastOnlineAt = Self.loadLastOnline(server: server) }
+        .onAppear {
+            lastOnlineAt = Self.loadLastOnline(server: server)
+            // 进 App/回前台先显示缓存状态（标陈旧），后台探测不堵界面
+            if status == nil, let cached = Self.loadCachedStatus(server: server) {
+                status = cached
+                isStale = true
+            }
+        }
         .task(id: "\(server.id)-\(server.host)-\(server.port)-\(server.username)-\(server.authPriority.rawValue)-\(localToken)-\(scenePhase == .active)") {
             guard scenePhase == .active else { return }
+            // 列表多台错峰首探（部署页 detailed 不延迟）；手动刷新不延迟
+            if !detailed, localToken == 0 {
+                let stagger = Double(abs(server.id.hashValue % 150)) / 100.0
+                try? await Task.sleep(for: .seconds(stagger))
+            }
             while !Task.isCancelled {
                 let start = ContinuousClock.now
                 await load()
+                if Task.isCancelled { break }
                 let elapsed = ContinuousClock.now - start
-                let wait = Duration.seconds(10) - elapsed
-                if wait > .zero {
-                    try? await Task.sleep(for: wait)
-                }
+                // 轮询不重叠堆积：探测再久，下一轮至少间隔 2 秒
+                let wait = max(Duration.seconds(10) - elapsed, .seconds(2))
+                try? await Task.sleep(for: wait)
             }
         }
     }
@@ -231,6 +243,7 @@ struct ServerStatusSection: View {
             authError = nil
             lastOnlineAt = Date()
             Self.saveLastOnline(server: server, date: lastOnlineAt!)
+            Self.saveCachedStatus(server: server, status: fresh)
         } catch let error as SSHService.StatusError {
             if Task.isCancelled { return }
             handleFailure(message: error.message, kind: error.kind)
@@ -274,6 +287,18 @@ struct ServerStatusSection: View {
     }
     private static func saveLastOnline(server: ServerProfile, date: Date) {
         UserDefaults.standard.set(date.timeIntervalSince1970, forKey: lastOnlineKey(server: server))
+    }
+    private static func cachedStatusKey(server: ServerProfile) -> String {
+        "status.cached.\(server.id).\(server.host).\(server.port).\(server.username)"
+    }
+    private static func loadCachedStatus(server: ServerProfile) -> ServerStatus? {
+        guard let data = UserDefaults.standard.data(forKey: cachedStatusKey(server: server)) else { return nil }
+        return try? JSONDecoder().decode(ServerStatus.self, from: data)
+    }
+    private static func saveCachedStatus(server: ServerProfile, status: ServerStatus) {
+        if let data = try? JSONEncoder().encode(status) {
+            UserDefaults.standard.set(data, forKey: cachedStatusKey(server: server))
+        }
     }
     private static func timeText(_ date: Date) -> String {
         let f = DateFormatter()
