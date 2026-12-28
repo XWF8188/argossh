@@ -86,7 +86,7 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertEqual(AIChatSettings.timeoutOptions, [60, 120, 180, 300, 600, 1200, 1800])
         XCTAssertEqual(AIChatSettings.toolRoundOptions, [10, 25, 50, 100, 200, 500])
         XCTAssertEqual(AIReasoningEffort.allCases.map(\.title),
-                       ["关闭", "最小", "低", "中", "高", "超高", "最大值"])
+                       ["关闭", "低", "低", "中", "高", "高", "高"])
     }
 
     func testProtocolKindsAndOAuthPlaceholder() {
