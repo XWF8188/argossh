@@ -22,11 +22,46 @@ struct ServerStatusSection: View {
     @State private var errorMessage: String?
     /// 最近一次探测失败、当前显示的是上次成功数据（可能已离线）
     @State private var isStale = false
+    /// 已判定离线（拒绝/DNS 立即；超时等连续 2 次）
+    @State private var isOffline = false
+    @State private var consecutiveFailures = 0
+    @State private var lastOnlineAt: Date?
+    @State private var authError: String?
     @State private var loading = false
     @State private var localToken = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if isOffline {
+                HStack(spacing: 6) {
+                    Text(L10n.t("status.offline", language))
+                        .font(.caption.bold())
+                        .foregroundStyle(GlassTheme.statusRed)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(GlassTheme.statusRed.opacity(0.18), in: Capsule())
+                    if let lastOnlineAt {
+                        Text(L10n.tf("status.lastOnline", language, Self.timeText(lastOnlineAt)))
+                            .font(.caption)
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    if status == nil { refreshButton }
+                }
+            } else if status != nil, !isStale, authError == nil {
+                Text(L10n.t("status.online", language))
+                    .font(.caption.bold())
+                    .foregroundStyle(GlassTheme.statusGreen)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(GlassTheme.statusGreen.opacity(0.18), in: Capsule())
+            }
+            if let authError {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.trianglebadge.exclamationmark")
+                    Text(authError).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.caption.bold())
+                .foregroundStyle(GlassTheme.statusOrange)
+            }
             if let status {
                 // 圆环+网速+刷新同排填满；长语言网速标签放不下才上下排
                 ViewThatFits(in: .horizontal) {
@@ -49,8 +84,8 @@ struct ServerStatusSection: View {
                         }
                     }
                 }
-                .opacity(isStale ? 0.55 : 1)
-                if isStale {
+                .opacity(isOffline ? 0.45 : (isStale ? 0.55 : 1))
+                if isStale, !isOffline {
                     HStack(spacing: 6) {
                         Image(systemName: "wifi.slash")
                         Text(L10n.t("status.stale", language))
@@ -99,7 +134,12 @@ struct ServerStatusSection: View {
             status = nil
             errorMessage = nil
             isStale = false
+            isOffline = false
+            consecutiveFailures = 0
+            authError = nil
+            lastOnlineAt = Self.loadLastOnline(server: server)
         }
+        .onAppear { lastOnlineAt = Self.loadLastOnline(server: server) }
         .task(id: "\(server.id)-\(server.host)-\(server.port)-\(server.username)-\(server.authPriority.rawValue)-\(localToken)-\(scenePhase == .active)") {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
@@ -122,15 +162,16 @@ struct ServerStatusSection: View {
 
     @ViewBuilder
     private func statusRings(_ status: ServerStatus) -> some View {
+        // 离线时圆环变灰，旧数据不冒充在线
         StatusRing(label: "CPU", percent: status.cpuPercent,
-                   fixedColor: GlassTheme.statusBlue,
-                   level: level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
+                   fixedColor: isOffline ? .gray : GlassTheme.statusBlue,
+                   level: isOffline ? nil : level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
         StatusRing(label: L10n.t("status.memory", language), percent: status.memPercent,
-                   fixedColor: GlassTheme.statusPurple,
-                   level: level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
+                   fixedColor: isOffline ? .gray : GlassTheme.statusPurple,
+                   level: isOffline ? nil : level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
         StatusRing(label: L10n.t("status.disk", language), percent: status.diskPercent,
-                   fixedColor: GlassTheme.statusPink,
-                   level: level(percent: status.diskPercent, yellow: diskYellow, red: diskRed))
+                   fixedColor: isOffline ? .gray : GlassTheme.statusPink,
+                   level: isOffline ? nil : level(percent: status.diskPercent, yellow: diskYellow, red: diskRed))
     }
 
     private func networkStack(_ status: ServerStatus) -> some View {
@@ -177,31 +218,67 @@ struct ServerStatusSection: View {
     }
 
     private func load() async {
-        // 已有状态时后台静默刷新：不切 spinner、不无条件重绘整卡
         if status == nil { loading = true }
         defer { loading = false }
         do {
             let fresh = try await SSHService.fetchStatus(server: server)
             if Task.isCancelled { return }
             if fresh != status { status = fresh }
-            if errorMessage != nil { errorMessage = nil }
-            if isStale { isStale = false }
+            errorMessage = nil
+            isStale = false
+            isOffline = false
+            consecutiveFailures = 0
+            authError = nil
+            lastOnlineAt = Date()
+            Self.saveLastOnline(server: server, date: lastOnlineAt!)
         } catch let error as SSHService.StatusError {
             if Task.isCancelled { return }
-            if status == nil {
-                errorMessage = error.message
-            } else {
-                // 保留旧数据但明确标陈旧，不冒充实时
-                isStale = true
-            }
+            handleFailure(message: error.message, kind: error.kind)
         } catch {
             if Task.isCancelled { return }
-            if status == nil {
-                errorMessage = L10n.tf("status.readFailed", language, error.localizedDescription)
-            } else {
-                isStale = true
-            }
+            handleFailure(message: L10n.tf("status.readFailed", language, error.localizedDescription),
+                          kind: .offlineSuspect)
         }
+    }
+
+    /// 离线口径：连接拒绝/DNS 立即离线；超时等连续 2 次才离线；
+    /// 认证失败只报认证错误、不误报离线。
+    private func handleFailure(message: String, kind: SSHFailureKind) {
+        switch kind {
+        case .authentication:
+            authError = message
+            isOffline = false
+            consecutiveFailures = 0
+            if status != nil { isStale = true }
+        case .offlineImmediate:
+            authError = nil
+            consecutiveFailures += 1
+            isOffline = true
+            isStale = status != nil
+            if status == nil { errorMessage = message }
+        case .offlineSuspect, .other:
+            authError = nil
+            consecutiveFailures += 1
+            if consecutiveFailures >= 2 { isOffline = true }
+            isStale = status != nil
+            if status == nil { errorMessage = message }
+        }
+    }
+
+    private static func lastOnlineKey(server: ServerProfile) -> String {
+        "status.lastOnline.\(server.id).\(server.host).\(server.port).\(server.username)"
+    }
+    private static func loadLastOnline(server: ServerProfile) -> Date? {
+        let t = UserDefaults.standard.double(forKey: lastOnlineKey(server: server))
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+    private static func saveLastOnline(server: ServerProfile, date: Date) {
+        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: lastOnlineKey(server: server))
+    }
+    private static func timeText(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .short; f.timeStyle = .short
+        return f.string(from: date)
     }
 }
 

@@ -176,7 +176,7 @@ struct RunLogView: View {
                             ? L10n.t("log.done", language)
                             : L10n.t("log.doneLinks", language)
                     }
-                case .failed(let message):
+                case .failed(let message, _):
                     isRunning = false
                     statusIsError = true
                     statusMessage = message

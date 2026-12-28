@@ -157,12 +157,20 @@ final class SSHFallbackAuthDelegate: NIOSSHClientUserAuthenticationDelegate, @un
     }
 }
 
+/// SSH 失败分类：状态探测据此判定离线，认证失败不误报离线。
+enum SSHFailureKind: Equatable {
+    case offlineImmediate   // 连接拒绝/DNS：明确连不上，立即离线
+    case offlineSuspect     // 超时等：连续 2 次才离线，防单次抖动误报
+    case authentication     // 认证失败：服务器在线，只报认证错误
+    case other
+}
+
 /// SSH 执行过程抛给界面的事件。
 enum SSHRunEvent {
     case log(String)          // 一段原始输出（可能不以换行结尾）
     case notice(String)       // App 自己的提示，如 host key 指纹
     case finished             // 命令正常结束（退出码 0）
-    case failed(String)       // 中文大白话错误
+    case failed(String, SSHFailureKind = .other)  // 大白话错误+分类
 }
 
 /// 流式增量 UTF-8 解码：SSH 分块可能把一个多字节字符劈在两块之间，
@@ -250,7 +258,7 @@ enum SSHService {
                            serverName: server.name, error: error)
             let message = (error as? LocalizedError)?.errorDescription ?? L10n.c("svc.credentialsReadFailed")
             return AsyncStream { continuation in
-                continuation.yield(.failed(message))
+                continuation.yield(.failed(message, .authentication))
                 continuation.finish()
             }
         }
@@ -286,7 +294,7 @@ enum SSHService {
                                   serverName: server.name, success: false,
                                   errorCode: "privateKeyParseFailed",
                                   durationMs: AppLogStore.durationMs(since: logStart))
-                    continuation.yield(.failed(keyProblem ?? L10n.c("svc.keyParseFailed")))
+                    continuation.yield(.failed(keyProblem ?? L10n.c("svc.keyParseFailed"), .authentication))
                     continuation.finish()
                     return
                 }
@@ -377,9 +385,10 @@ enum SSHService {
                     AppLog.failure(.ssh, operation: logOperation,
                                    serverName: server.name, error: error,
                                    since: logStart)
-                    continuation.yield(.failed(friendlyMessage(
+                    let failure = failureInfo(
                         for: error, delegate: delegate, server: server,
-                        authDelegate: authDelegate, keyProblem: keyProblem)))
+                        authDelegate: authDelegate, keyProblem: keyProblem)
+                    continuation.yield(.failed(failure.message, failure.kind))
                 }
 
                 if let client {
@@ -396,6 +405,7 @@ enum SSHService {
 
     struct StatusError: Error {
         let message: String
+        var kind: SSHFailureKind = .other
     }
 
     /// 真 PTY 交互终端连接（v1.1.1）：请求 PTY + shell 长连接，
@@ -563,8 +573,8 @@ enum SSHService {
             switch event {
             case .log(let text):
                 output += text
-            case .failed(let message):
-                throw StatusError(message: message)
+            case .failed(let message, let kind):
+                throw StatusError(message: message, kind: kind)
             case .notice, .finished:
                 break
             }
@@ -580,14 +590,21 @@ enum SSHService {
     static func friendlyMessage(for error: Error, delegate: TOFUHostKeyDelegate, server: ServerProfile,
                                 authDelegate: SSHFallbackAuthDelegate? = nil,
                                 keyProblem: String? = nil) -> String {
+        failureInfo(for: error, delegate: delegate, server: server,
+                    authDelegate: authDelegate, keyProblem: keyProblem).message
+    }
+
+    static func failureInfo(for error: Error, delegate: TOFUHostKeyDelegate, server: ServerProfile,
+                            authDelegate: SSHFallbackAuthDelegate? = nil,
+                            keyProblem: String? = nil) -> (message: String, kind: SSHFailureKind) {
         if case .mismatched(let stored, let presented) = delegate.outcome {
-            return L10n.cf("svc.fingerprintChanged", stored, presented)
+            return (L10n.cf("svc.fingerprintChanged", stored, presented), .other)
         }
         if error is HostKeyMismatchError {
-            return L10n.c("svc.fingerprintMismatch")
+            return (L10n.c("svc.fingerprintMismatch"), .other)
         }
         if let failed = error as? SSHClient.CommandFailed {
-            return L10n.cf("svc.commandExitCode", failed.exitCode)
+            return (L10n.cf("svc.commandExitCode", failed.exitCode), .other)
         }
 
         let text = String(describing: error).lowercased()
@@ -595,19 +612,19 @@ enum SSHService {
         // 以前「试过登录 + 错误里带 failed」就报认证失败，
         // 通道打开失败、命令执行失败等登录后错误全被误报成密码不对。
         if text.contains("connecttimeout") || text.contains("timed out") || text.contains("timeout") {
-            return L10n.c("svc.timeout")
+            return (L10n.c("svc.timeout"), .offlineSuspect)
         }
         if text.contains("connection refused") || text.contains("econnrefused") {
-            return L10n.c("svc.refused")
+            return (L10n.c("svc.refused"), .offlineImmediate)
         }
         if text.contains("unknown host") || text.contains("nodename") || text.contains("dns") || text.contains("name resolution") {
-            return L10n.c("svc.dnsFailed")
+            return (L10n.c("svc.dnsFailed"), .offlineImmediate)
         }
         if text.contains("invalidhostkey") {
-            return L10n.c("svc.fingerprintVerifyFailed")
+            return (L10n.c("svc.fingerprintVerifyFailed"), .other)
         }
         if text.contains("channel") {
-            return L10n.c("svc.channelFailed")
+            return (L10n.c("svc.channelFailed"), .offlineSuspect)
         }
         // 认证失败只认明确标记，不认光秃秃的 failed/authentication 子串
         if text.contains("allauthentication")
@@ -615,9 +632,9 @@ enum SSHService {
             || text.contains("authentication failed")
             || text.contains("invalid credentials")
             || text.contains("permission denied") {
-            return authFailureMessage(authDelegate: authDelegate, keyProblem: keyProblem)
+            return (authFailureMessage(authDelegate: authDelegate, keyProblem: keyProblem), .authentication)
         }
-        return L10n.cf("svc.connectOrExecFailed", String(reflecting: error))
+        return (L10n.cf("svc.connectOrExecFailed", String(reflecting: error)), .offlineSuspect)
     }
 
     /// 登录失败文案：说清试了哪几种、哪种被服务器关着、下一步查什么。
