@@ -25,7 +25,8 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 - 服务器列表增删改、可排序；密码与私钥双套登录（Ed25519 / ECDSA / RSA，
   有口令的私钥可存口令），可选优先顺序，失败自动回退
 - VPS 状态：CPU / 内存 / 硬盘圆环、网络速率、系统、负载、运行时间，
-  前台每 10 秒自动刷新；状态阈值可调，超限圆环变黄 / 变红
+  前台每 10 秒自动刷新；状态阈值可调，超限圆环变黄 / 变红；
+  服务器掉线显示红色离线徽标与最后在线时间，圆环变灰
 - 15 个协议开关 + 端口（留空随机），Xray / Sing-box 分组，
   Argo 三隧道协议互斥联动，Naiveproxy 与 alns 依赖联动
 - 全局参数：UUID 一键生成、Reality 域名、节点前缀、WARP 出站组合；
@@ -73,7 +74,7 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 ## 下载与安装
 
 到 [Releases](https://github.com/XWF8188/argossh/releases) 下载
-`ArgoSSH-v1.0.4-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
+`ArgoSSH-v1.0.5-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
 最低系统 iOS 26。
 
 仓库里另有 `windows/` 目录的 Windows 版（Tauri），可自行编译使用。
