@@ -87,18 +87,6 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 - AI 工具结果与 MCP 参数出站前脱敏；脱敏为规则匹配，敏感信息请勿
   主动发给模型。
 
-## 怎么自己编译
-
-本地不需要 Mac，编译在 GitHub Actions 上跑：
-
-- iOS：`.github/workflows/build-ipa.yml`，macos-26 runner，先跑单元测试
-  再打包未签名 IPA；改 `ios/**` 自动触发，也可手动 Run workflow。
-  产物在运行记录的 Artifacts 里。
-- Windows：`.github/workflows/build-windows.yml`，windows-latest runner，
-  Tauri 打包 NSIS 安装包与 exe；改 `windows/**` 自动触发。
-
-本地开发：iOS 用 XcodeGen 生成工程（`cd ios && xcodegen generate`）；
-Windows 见 `windows/README.md`。
 
 ## 致谢
 
