@@ -21,11 +21,21 @@ final class PTYTerminalSession: ObservableObject {
     let emulator = TerminalEmulator(cols: 80, rows: 24)
 
     private var connection: SSHService.TerminalConnection?
+    /// 连接代次：每次 connect/disconnect 递增，旧连接的迟到回调
+    /// （onData/onNotice/onEnd）凭代次不符直接丢弃，不串到新连接。
+    private var generation = 0
     private var pendingPublish = false
+
+    deinit {
+        // 视图已消失但会话被释放时兜底断开 PTY，不留悬空 SSH 连接
+        connection?.close()
+    }
     private(set) var serverID: UUID?
 
     func connect(server: ServerProfile, cols: Int, rows: Int) {
         disconnect(silent: true)
+        generation += 1
+        let currentGeneration = generation
         serverID = server.id
         emulator.resize(cols: cols, rows: rows)
         state = .connecting
@@ -34,23 +44,26 @@ final class PTYTerminalSession: ObservableObject {
             server: server, cols: cols, rows: rows,
             onData: { [weak self] data in
                 Task { @MainActor [weak self] in
-                    self?.emulator.feed(data)
-                    self?.schedulePublish()
+                    guard let self, self.generation == currentGeneration else { return }
+                    emulator.feed(data)
+                    schedulePublish()
                 }
             },
             onNotice: { [weak self] notice in
                 Task { @MainActor [weak self] in
+                    guard let self, self.generation == currentGeneration else { return }
                     if notice == L10n.c("svc.connected") {
-                        self?.state = .connected
+                        state = .connected
                     } else {
-                        self?.feedNotice(notice)
+                        feedNotice(notice)
                     }
                 }
             },
             onEnd: { [weak self] message in
                 Task { @MainActor [weak self] in
-                    self?.state = .ended(message ?? L10n.c("term.ended"))
-                    self?.feedNotice(message ?? L10n.c("term.endedReconnect"))
+                    guard let self, self.generation == currentGeneration else { return }
+                    state = .ended(message ?? L10n.c("term.ended"))
+                    feedNotice(message ?? L10n.c("term.endedReconnect"))
                 }
             })
     }
@@ -71,6 +84,7 @@ final class PTYTerminalSession: ObservableObject {
     }
 
     func disconnect(silent: Bool = false) {
+        generation += 1
         connection?.close()
         connection = nil
         if !silent { state = .idle }
@@ -332,6 +346,10 @@ struct TerminalView: View {
             if session.state == .idle, let server {
                 session.connect(server: server, cols: cols, rows: rows)
             }
+        }
+        .onDisappear {
+            // 离开终端页即断开 PTY，不留后台 shell；回来 onAppear 重连
+            session.disconnect()
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshBackupRestored)) { _ in

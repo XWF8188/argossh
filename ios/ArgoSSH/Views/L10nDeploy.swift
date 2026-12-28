@@ -135,6 +135,7 @@ extension L10n {
         "status.uptime": ["运行 %@", "運行 %@", "Up %@", "稼働 %@", "가동 %@", "Läuft %@", "Actif %@", "Activo %@"],
         "status.load": ["负载 %.2f / %.2f / %.2f", "負載 %.2f / %.2f / %.2f", "Load %.2f / %.2f / %.2f", "負荷 %.2f / %.2f / %.2f", "부하 %.2f / %.2f / %.2f", "Last %.2f / %.2f / %.2f", "Charge %.2f / %.2f / %.2f", "Carga %.2f / %.2f / %.2f"],
         "status.readFailed": ["读取状态失败：%@", "讀取狀態失敗：%@", "Failed to read status: %@", "状態の読み取りに失敗：%@", "상태 읽기 실패: %@", "Status konnte nicht gelesen werden: %@", "Échec de lecture de l’état : %@", "Error al leer el estado: %@"],
+        "status.stale": ["连接失败，显示上次数据（可能已离线）", "連接失敗，顯示上次資料（可能已離線）", "Connection failed — showing last data (may be offline)", "接続失敗 — 前回のデータを表示中（オフラインの可能性）", "연결 실패 — 이전 데이터 표시 중(오프라인일 수 있음)", "Verbindung fehlgeschlagen — letzte Daten (evtl. offline)", "Échec de connexion — dernières données (peut-être hors ligne)", "Error de conexión: últimos datos (puede estar sin conexión)"],
         "status.uptimeDH": ["%d 天 %d 小时", "%d 天 %d 小時", "%dd %dh", "%d日 %d時間", "%d일 %d시간", "%d T %d Std.", "%d j %d h", "%d d %d h"],
         "status.uptimeHM": ["%d 小时 %d 分", "%d 小時 %d 分", "%dh %dm", "%d時間 %d分", "%d시간 %d분", "%d Std. %d Min.", "%d h %d min", "%d h %d min"],
         "status.uptimeM": ["%d 分钟", "%d 分鐘", "%dm", "%d分", "%d분", "%d Min.", "%d min", "%d min"],

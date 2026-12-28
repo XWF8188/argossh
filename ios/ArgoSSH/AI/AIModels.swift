@@ -255,6 +255,13 @@ struct AIChatSettings: Codable, Equatable {
     static let maxOutputOptions = [0, 500, 2000, 8000]
     static let timeoutOptions = [60, 120, 180, 300, 600, 1200, 1800]
     static let toolRoundOptions = [10, 25, 50, 100, 200, 500]
+
+    /// 实际生效值钳制：备份恢复/旧数据里可能是 0、负数或天文数字，
+    /// 0 轮会让一轮对话直接无回复，超大超时会让 sleep 溢出/久挂。
+    var effectiveMaxToolRounds: Int { min(max(maxToolRounds, 1), 500) }
+    var effectiveCommandTimeoutSeconds: Int {
+        min(max(commandTimeoutSeconds, 5), 3600)
+    }
     static let languageOptions = ["自动", "英语", "中文", "日语", "韩语", "西班牙语", "法语", "德语"]
 }
 
@@ -279,9 +286,13 @@ extension AIChatSettings {
             confirmMode = .oncePerTurn       // 旧版开着/无字段 → 新默认每轮一次，不再每条弹窗
         }
         confirmCommands = confirmMode != .destructiveOnly
-        commandTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .commandTimeoutSeconds) ?? d.commandTimeoutSeconds
+        commandTimeoutSeconds = min(max(
+            try c.decodeIfPresent(Int.self, forKey: .commandTimeoutSeconds)
+                ?? d.commandTimeoutSeconds, 5), 3600)
         browserSkillEnabled = try c.decodeIfPresent(Bool.self, forKey: .browserSkillEnabled) ?? d.browserSkillEnabled
-        maxToolRounds = try c.decodeIfPresent(Int.self, forKey: .maxToolRounds) ?? d.maxToolRounds
+        maxToolRounds = min(max(
+            try c.decodeIfPresent(Int.self, forKey: .maxToolRounds)
+                ?? d.maxToolRounds, 1), 500)
         userAgentMode = try c.decodeIfPresent(String.self, forKey: .userAgentMode)
             ?? ((try c.decodeIfPresent(String.self, forKey: .customUserAgent) ?? "").isEmpty ? "默认" : "自定义")
         customUserAgent = try c.decodeIfPresent(String.self, forKey: .customUserAgent) ?? d.customUserAgent
@@ -751,9 +762,11 @@ enum AICompactLogic {
         messages.filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count >= 2
     }
 
-    /// 压缩成功后替换历史：一条摘要消息继续聊。
+    /// 压缩成功后替换历史：一条摘要消息继续聊。角色用 user：
+    /// 摘要是给模型看的上下文而非模型自己的发言，且 Anthropic
+    /// 要求首条消息为 user，assistant 开头会被接口拒绝。
     static func replacedMessages(summary: String) -> [AIMessage] {
-        [AIMessage(role: .assistant,
+        [AIMessage(role: .user,
                    content: L10n.cf("model.compact.replaced",
                                     summary.trimmingCharacters(in: .whitespacesAndNewlines)))]
     }
@@ -1068,6 +1081,16 @@ enum DangerCommandGuard {
         return prefixes.contains { path.lowercased().hasPrefix($0) }
     }
 
+    /// 跟随输出标志：-f、合并短选项（-fn/-fu）、--follow 与
+    /// --follow=name/--follow=true 等带值写法都算。
+    static func hasFollowFlag(_ args: [String]) -> Bool {
+        args.contains { arg in
+            if arg.hasPrefix("--follow") { return true }
+            return arg.hasPrefix("-") && !arg.hasPrefix("--")
+                && arg.dropFirst().contains("f")
+        }
+    }
+
     /// 只读巡检命令（inspect_server 只允许这类，且免确认）。
     /// 收紧口径：env/curl/mount/date/hostname 这类能执行/能改状态的一律不在白名单；
     /// 前导环境赋值、重定向、命令替换、写参数（-o/-K/--vacuum 等）一律不算只读；
@@ -1121,23 +1144,72 @@ enum DangerCommandGuard {
                 let subs = args.filter { !$0.hasPrefix("-") }
                 let ok = ["ps", "stats", "images", "logs", "inspect", "version", "info"]
                 guard let sub = subs.first, ok.contains(sub) else { return false }
-                if args.contains("-f") || args.contains("--follow") { return false }
+                if args.contains("-f") || hasFollowFlag(args) { return false }
             case "ip":
-                let bad = ["add", "del", "delete", "flush", "set", "replace", "change"]
+                let bad = ["add", "del", "delete", "flush", "set", "replace", "change",
+                           "exec"]
                 guard !args.contains(where: { bad.contains($0) }) else { return false }
+                // -batch/-b 从文件/stdin 批量执行任意 ip 命令，
+                // ip netns exec 直接执行任意命令，都不算只读巡检
+                if args.contains(where: {
+                    $0 == "-b" || $0 == "-batch" || $0 == "--batch"
+                        || $0.hasPrefix("-batch=") || $0.hasPrefix("--batch=")
+                }) { return false }
             case "ping":
-                // 不带 -c 会一直 ping 到超时，不算巡检
-                guard args.contains("-c") || args.contains(where: { $0.hasPrefix("-c") && $0.count > 2 })
-                else { return false }
+                // -f/--flood 洪水模式不算巡检（含合并写法 -fc）
+                if args.contains(where: {
+                    $0.hasPrefix("--flood")
+                        || ($0.hasPrefix("-") && !$0.hasPrefix("--")
+                            && $0.dropFirst().contains("f"))
+                }) { return false }
+                // 不带 -c 会一直 ping 到超时，不算巡检；次数钳上限，
+                // 防 -c 100000 这类长时间占用/打流量
+                var count: Int?
+                for (index, arg) in args.enumerated() {
+                    if arg == "-c", index + 1 < args.count {
+                        count = Int(args[index + 1])
+                    } else if arg.hasPrefix("-c"), arg.count > 2 {
+                        count = Int(arg.dropFirst(2))
+                    }
+                }
+                guard let count, (1...20).contains(count) else { return false }
+                // 间隔过小等同洪水；-w 总时长钳上限
+                for (index, arg) in args.enumerated() {
+                    let value: String?
+                    if arg == "-i" || arg == "-w" {
+                        value = index + 1 < args.count ? args[index + 1] : nil
+                    } else if arg.hasPrefix("-i"), arg.count > 2 {
+                        value = String(arg.dropFirst(2))
+                    } else if arg.hasPrefix("-w"), arg.count > 2 {
+                        value = String(arg.dropFirst(2))
+                    } else {
+                        value = nil
+                    }
+                    if let value, let number = Double(value) {
+                        if arg.hasPrefix("-i"), number < 0.2 { return false }
+                        if arg.hasPrefix("-w"), number > 30 { return false }
+                    }
+                }
             case "top":
                 guard args.contains("-b") || args.contains(where: { $0.hasPrefix("-") && $0.contains("b") })
                 else { return false }
             case "dmesg":
                 if args.contains("-C") || args.contains("-c") { return false }
             case "tail":
-                if args.contains("-f") || args.contains("--follow") { return false }
+                if hasFollowFlag(args) { return false }
             case "journalctl":
-                if args.contains("-f") || args.contains("--follow") { return false }
+                if hasFollowFlag(args) { return false }
+                // 写状态/改读源的参数：--setup-keys 生成密钥、
+                // --update-catalog 写目录、--cursor-file 写游标文件，
+                // --file/--directory/--root/--image 改读任意路径
+                let journalWrite = ["--setup-keys", "--update-catalog",
+                                    "--cursor-file", "--file", "--directory",
+                                    "--root", "--image", "--force"]
+                if args.contains(where: { arg in
+                    journalWrite.contains {
+                        arg == $0 || arg.hasPrefix($0 + "=")
+                    }
+                }) { return false }
             default:
                 break
             }

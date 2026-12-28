@@ -1366,7 +1366,21 @@ class ThemeManager: @unchecked Sendable {
             ? 0.8 : defaults.double(forKey: "APP.hdrStrength")
         hdrColorEnabled = defaults.object(forKey: "APP.hdrColorEnabled") == nil
             ? true : defaults.bool(forKey: "APP.hdrColorEnabled")
-        cornerScale = AppCorner.storedScale()
+        // cornerScale 直读恢复后的 defaults：storedScale() 有进程内缓存，
+        // 恢复后读它拿到的是旧值；直读后 didSet 会同步回写缓存。
+        if let stored = defaults.object(forKey: "APP.cornerScaleCustom") as? NSNumber,
+           stored.doubleValue > 0 {
+            cornerScale = min(max(CGFloat(stored.doubleValue),
+                                  AppCorner.minScale), AppCorner.maxScale)
+        } else if let legacy = defaults.object(forKey: "APP.cornerStyle") as? NSNumber {
+            switch legacy.intValue {
+            case 1: cornerScale = 0.72
+            case 2: cornerScale = 1.35
+            default: cornerScale = 1.0
+            }
+        } else {
+            cornerScale = 1.0
+        }
         fontFamily = defaults.string(forKey: "APP.fontFamily")
             .flatMap(AppFontFamily.init(rawValue:)) ?? .yahei
         let custom = defaults.string(forKey: "APP.customFontFamily")

@@ -2,10 +2,10 @@ import SwiftUI
 
 /// 服务器实时状态区：App 在前台时每 10 秒自动 SSH 拉一次，
 /// 切到桌面/后台立即停（不常驻、省电），回前台自动恢复并立即刷一次。
-/// 首页卡片和部署页共用。refreshToken 变化时也会立即重拉（首页一键刷新全部）。
+/// 首页卡片和部署页共用。探测失败且已有旧数据时标陈旧/可能离线，
+/// 不冒充实时；从未成功过则直接显示错误。
 struct ServerStatusSection: View {
     let server: ServerProfile
-    var refreshToken: Int = 0
     var detailed: Bool = false
 
     @Environment(\.scenePhase) private var scenePhase
@@ -20,6 +20,8 @@ struct ServerStatusSection: View {
     @AppStorage(StatusMetric.disk.redKey) private var diskRed = StatusMetric.disk.defaultRed
     @State private var status: ServerStatus?
     @State private var errorMessage: String?
+    /// 最近一次探测失败、当前显示的是上次成功数据（可能已离线）
+    @State private var isStale = false
     @State private var loading = false
     @State private var localToken = 0
 
@@ -46,6 +48,16 @@ struct ServerStatusSection: View {
                             refreshButton
                         }
                     }
+                }
+                .opacity(isStale ? 0.55 : 1)
+                if isStale {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wifi.slash")
+                        Text(L10n.t("status.stale", language))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.caption.bold())
+                    .foregroundStyle(GlassTheme.statusOrange)
                 }
                 Text(detailLine(status))
                     .font(.caption)
@@ -81,7 +93,14 @@ struct ServerStatusSection: View {
                 }
             }
         }
-        .task(id: "\(refreshToken + localToken)-\(scenePhase == .active)") {
+        .onChange(of: server) { _, _ in
+            // 服务器字段（host/端口/账号/优先顺序）变化：旧状态作废，
+            // 不拿上一台/旧地址的数据冒充新配置的实时状态
+            status = nil
+            errorMessage = nil
+            isStale = false
+        }
+        .task(id: "\(server.id)-\(server.host)-\(server.port)-\(server.username)-\(server.authPriority.rawValue)-\(localToken)-\(scenePhase == .active)") {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 let start = ContinuousClock.now
@@ -163,12 +182,25 @@ struct ServerStatusSection: View {
         defer { loading = false }
         do {
             let fresh = try await SSHService.fetchStatus(server: server)
+            if Task.isCancelled { return }
             if fresh != status { status = fresh }
             if errorMessage != nil { errorMessage = nil }
+            if isStale { isStale = false }
         } catch let error as SSHService.StatusError {
-            if status == nil { errorMessage = error.message }
+            if Task.isCancelled { return }
+            if status == nil {
+                errorMessage = error.message
+            } else {
+                // 保留旧数据但明确标陈旧，不冒充实时
+                isStale = true
+            }
         } catch {
-            if status == nil { errorMessage = L10n.tf("status.readFailed", language, error.localizedDescription) }
+            if Task.isCancelled { return }
+            if status == nil {
+                errorMessage = L10n.tf("status.readFailed", language, error.localizedDescription)
+            } else {
+                isStale = true
+            }
         }
     }
 }

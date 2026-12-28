@@ -107,6 +107,7 @@ struct GlassCard<Content: View>: View {
 
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @State private var expanded: Bool
+    private let defaultExpandedValue: Bool
 
     init(title: String? = nil, footer: String? = nil, shadow: Bool = true,
          collapseKey: String? = nil, defaultExpanded: Bool = true,
@@ -115,6 +116,7 @@ struct GlassCard<Content: View>: View {
         self.footer = footer
         self.shadow = shadow
         self.collapseKey = collapseKey
+        self.defaultExpandedValue = defaultExpanded
         self.content = content()
         if let collapseKey,
            let saved = UserDefaults.standard.object(
@@ -202,6 +204,15 @@ struct GlassCard<Content: View>: View {
                     .onTapGesture { toggleCollapse() }
                     .accessibilityHidden(true)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshBackupRestored)) { _ in
+            // 备份恢复热生效：已挂载卡片按恢复后的 defaults 重读折叠状态，
+            // 键不存在回落到本卡默认值，不等重进页面
+            guard let collapseKey else { return }
+            let saved = UserDefaults.standard.object(
+                forKey: "settingsSectionExpanded.\(collapseKey)") as? Bool
+            expanded = saved ?? defaultExpandedValue
         }
     }
 }

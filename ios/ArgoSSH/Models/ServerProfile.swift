@@ -79,8 +79,32 @@ final class ServerStore: ObservableObject {
 
     func update(_ server: ServerProfile) {
         guard let index = servers.firstIndex(where: { $0.id == server.id }) else { return }
+        let old = servers[index]
         servers[index] = server
+        // 地址/账号变了 = 换了一台逻辑服务器：旧预设（含 agk）不能带到新地址，
+        // 旧主机指纹也不能留着让新地址冒充已信任（或反过来误报指纹变更）。
+        // 只改名称/登录优先顺序不动这两样。
+        let addressChanged = Self.normalizedHost(old.host) != Self.normalizedHost(server.host)
+            || old.port != server.port
+        let identityChanged = addressChanged
+            || old.username.trimmingCharacters(in: .whitespaces)
+                != server.username.trimmingCharacters(in: .whitespaces)
+        if identityChanged {
+            PresetStore.delete(server: old)
+        }
+        if addressChanged, !servers.contains(where: {
+            $0.id != server.id
+                && Self.normalizedHost($0.host) == Self.normalizedHost(old.host)
+                && $0.port == old.port
+        }) {
+            // 还有别的条目指向旧地址时指纹归它继续用，不误删
+            HostKeyStore.forget(host: old.host, port: old.port)
+        }
         save()
+    }
+
+    private static func normalizedHost(_ host: String) -> String {
+        host.trimmingCharacters(in: .whitespaces).lowercased()
     }
 
     /// 主页排序：把服务器上移/下移一位并持久化
@@ -93,10 +117,21 @@ final class ServerStore: ObservableObject {
     }
 
     func delete(_ server: ServerProfile) {
+        // 以已存条目为准清理：编辑页草稿的地址可能已改未存，
+        // 按草稿删会漏掉旧地址的预设/指纹
+        let stored = servers.first { $0.id == server.id } ?? server
         servers.removeAll { $0.id == server.id }
         KeychainStore.deleteSSHCredentials(for: server.id)
         SSHPrivateKeyParser.clearCache()
-        HostKeyStore.forget(host: server.host, port: server.port)
+        PresetStore.delete(server: stored)
+        // 同主机:端口还有别的条目时指纹继续归它用；删光了才忘，
+        // 免得同地址重加时把旧指纹当已信任直接放行
+        if !servers.contains(where: {
+            Self.normalizedHost($0.host) == Self.normalizedHost(stored.host)
+                && $0.port == stored.port
+        }) {
+            HostKeyStore.forget(host: stored.host, port: stored.port)
+        }
         save()
     }
 

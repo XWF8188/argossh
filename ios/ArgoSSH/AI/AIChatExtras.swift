@@ -875,7 +875,9 @@ struct AIBrowserView: View {
     }
 
     private func openFromAddressBar() {
-        switch AIBrowserURL.validate(urlText) {
+        // 地址栏是用户本人输入：允许私网/本机地址（看路由器后台等）；
+        // AI browser_open 走默认校验，私网/回环/内嵌凭据一律拦截。
+        switch AIBrowserURL.validate(urlText, allowPrivateNetwork: true) {
         case .success(let url):
             addressError = nil
             urlText = url.absoluteString
@@ -899,9 +901,15 @@ struct AIWebView: UIViewRepresentable {
 /// AI browser_open 工具：用 WKWebView 真加载页面并运行 JavaScript，
 /// 取渲染后的正文文本（innerText）交回助手；失败时回退抓 HTML 剥文本。
 /// 地址栏 / browser_open 共用的 URL 校验：只许 http/https 且带主机名。
+/// AI 发起的打开（allowPrivateNetwork=false，默认）另拦截回环/私网/
+/// 链路本地/localhost/.local 等本机与内网目标和 URL 内嵌凭据，
+/// 防模型（或被网页内容诱导）拿浏览器探内网服务；用户在地址栏
+/// 手动输入时传 true，不拦私网。注意：这里只查字面主机名/IP，
+/// 公网域名 DNS 解析到私网地址（rebinding）不在字面校验范围内。
 enum AIBrowserURL {
     struct Failure: Error, Equatable { var message: String }
-    static func validate(_ raw: String) -> Result<URL, Failure> {
+    static func validate(_ raw: String,
+                         allowPrivateNetwork: Bool = false) -> Result<URL, Failure> {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure(Failure(message: L10n.c("extras.url.empty"))) }
         if !text.contains("://") { text = "https://" + text }
@@ -915,7 +923,179 @@ enum AIBrowserURL {
         guard let host = url.host, !host.isEmpty else {
             return .failure(Failure(message: L10n.cf("extras.url.noHost", raw)))
         }
+        if !allowPrivateNetwork, isBlockedForAI(url) {
+            return .failure(Failure(message: L10n.cf("extras.url.invalid", host)))
+        }
         return .success(url)
+    }
+
+    /// AI 打开/跳转的目标是否应拦截：内嵌凭据、非 http/https、
+    /// 或主机是回环/私网/链路本地/localhost/.local 等非公网目标。
+    static func isBlockedForAI(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty else { return true }
+        if url.user != nil || url.password != nil { return true }
+        return isNonPublicHost(host)
+    }
+
+    /// 字面主机名/IP 是否非公网：localhost、*.localhost、*.local、
+    /// *.home.arpa、回环/私网/链路本地/CGNAT/组播/保留段的
+    /// IPv4（含整数/十六进制/八进制/少段等 inet_aton 变体写法）
+    /// 与 IPv6（含 v4-mapped/NAT64 内嵌 IPv4）。
+    static func isNonPublicHost(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespaces).lowercased()
+        // 全角句点等 IDNA 分隔符归一、百分号编码解码，防变体写法绕过
+        for dot in ["。", "．", "｡"] {
+            host = host.replacingOccurrences(of: dot, with: ".")
+        }
+        host = host.removingPercentEncoding ?? host
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") { host.removeLast() }
+        if let zone = host.firstIndex(of: "%") {
+            host = String(host[..<zone])
+        }
+        guard !host.isEmpty else { return true }
+        if host == "localhost" || host.hasSuffix(".localhost")
+            || host.hasSuffix(".local") || host.hasSuffix(".home.arpa") {
+            return true
+        }
+        if host.contains(":") {
+            guard let groups = parseIPv6(host) else { return true }
+            return isNonPublicIPv6(groups)
+        }
+        if let value = parseIPv4Value(host) {
+            return isNonPublicIPv4(value)
+        }
+        // 形似数字 IP 却解析不了（如 999.1.1.1、1.2.3.4.5）：不放行，
+        // 免得系统解析器按别的口径理解成内网地址。
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        if labels.allSatisfy({ label in
+            let text = String(label)
+            if text.hasPrefix("0x") {
+                return text.count > 2 && text.dropFirst(2).allSatisfy({ $0.isHexDigit })
+            }
+            return !text.isEmpty && text.allSatisfy({ $0.isNumber })
+        }) {
+            return true
+        }
+        return false
+    }
+
+    private static func isNonPublicIPv4(_ value: UInt32) -> Bool {
+        let a = value >> 24
+        let b = (value >> 16) & 0xff
+        switch a {
+        case 0, 10, 127: return true                 // 本网段/私网/回环
+        case 100: return (64...127).contains(b)      // CGNAT（含 Tailscale）
+        case 169: return b == 254                    // 链路本地
+        case 172: return (16...31).contains(b)       // 私网
+        case 192:
+            return b == 168                          // 私网
+                || (value >> 8) == 0xC00000          // 192.0.0.0/24 特殊用途
+                || (value >> 8) == 0xC00002          // 192.0.2.0/24 文档段
+        case 198:
+            return b == 18 || b == 19                // 基准测试段
+                || (value >> 8) == 0xC63364          // 198.51.100.0/24 文档段
+        case 203: return (value >> 8) == 0xCB0071    // 203.0.113.0/24 文档段
+        default: return a >= 224                     // 组播 + 保留 + 广播
+        }
+    }
+
+    /// inet_aton 口径解析 IPv4：1–4 段，每段可十进制/八进制(0 前缀)/
+    /// 十六进制(0x 前缀)，少段时末段占剩余字节。非数字主机名返回 nil。
+    private static func parseIPv4Value(_ host: String) -> UInt32? {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...4).contains(labels.count) else { return nil }
+        var parts: [UInt32] = []
+        for label in labels {
+            guard let part = parseIPv4Part(String(label)) else { return nil }
+            parts.append(part)
+        }
+        for part in parts.dropLast() where part > 255 { return nil }
+        let lastLimit: UInt32 = parts.count == 4 ? 255
+            : parts.count == 3 ? 0xffff
+            : parts.count == 2 ? 0xffffff : 0xffffffff
+        guard let last = parts.last, last <= lastLimit else { return nil }
+        var value: UInt32 = 0
+        for (index, part) in parts.dropLast().enumerated() {
+            value |= part << UInt32(24 - index * 8)
+        }
+        return value | last
+    }
+
+    private static func parseIPv4Part(_ label: String) -> UInt32? {
+        guard !label.isEmpty else { return nil }
+        if label.hasPrefix("0x") {
+            let digits = String(label.dropFirst(2))
+            guard !digits.isEmpty,
+                  digits.allSatisfy({ $0.isHexDigit }) else { return nil }
+            return UInt32(digits, radix: 16)
+        }
+        guard label.allSatisfy({ $0.isNumber }) else { return nil }
+        if label.count > 1, label.hasPrefix("0") {
+            guard label.allSatisfy({ ("0"..."7").contains($0) }) else { return nil }
+            return UInt32(label, radix: 8)
+        }
+        return UInt32(label, radix: 10)
+    }
+
+    /// 解析 IPv6 为 8 组 16 位（含 :: 压缩与尾部内嵌 IPv4）；失败返回 nil。
+    private static func parseIPv6(_ host: String) -> [UInt16]? {
+        var text = host
+        var tailGroups: [UInt16] = []
+        if text.contains(".") {
+            guard let colon = text.lastIndex(of: ":") else { return nil }
+            let v4Text = String(text[text.index(after: colon)...])
+            guard let value = parseIPv4Value(v4Text),
+                  v4Text.split(separator: ".").count == 4 else { return nil }
+            tailGroups = [UInt16(value >> 16), UInt16(value & 0xffff)]
+            text = String(text[..<colon])
+            if text.hasSuffix(":") { text += ":" }   // "::ffff:1.2.3.4" 切尾后补回 ::
+        }
+        let halves = text.components(separatedBy: "::")
+        guard halves.count <= 2 else { return nil }
+        func groups(_ part: String) -> [UInt16]? {
+            if part.isEmpty { return [] }
+            var out: [UInt16] = []
+            for label in part.split(separator: ":", omittingEmptySubsequences: false) {
+                guard !label.isEmpty, label.count <= 4,
+                      label.allSatisfy({ $0.isHexDigit }),
+                      let value = UInt16(label, radix: 16) else { return nil }
+                out.append(value)
+            }
+            return out
+        }
+        guard let head = groups(halves[0]) else { return nil }
+        if halves.count == 1 {
+            let all = head + tailGroups
+            return all.count == 8 ? all : nil
+        }
+        guard let tail = groups(halves[1]) else { return nil }
+        let known = head + tail + tailGroups
+        guard known.count < 8 else { return nil }
+        return head + Array(repeating: 0, count: 8 - known.count) + tail + tailGroups
+    }
+
+    private static func isNonPublicIPv6(_ g: [UInt16]) -> Bool {
+        guard g.count == 8 else { return true }
+        if g.allSatisfy({ $0 == 0 }) { return true }              // :: 未指定
+        if g[0..<7].allSatisfy({ $0 == 0 }), g[7] == 1 { return true }  // ::1 回环
+        if (g[0] & 0xffc0) == 0xfe80 { return true }              // fe80::/10 链路本地
+        if (g[0] & 0xfe00) == 0xfc00 { return true }              // fc00::/7 唯一本地
+        if (g[0] & 0xff00) == 0xff00 { return true }              // ff00::/8 组播
+        if g[0] == 0x2001, g[1] == 0x0db8 { return true }        // 文档段
+        // v4-mapped ::ffff:a.b.c.d 与 NAT64 64:ff9b::a.b.c.d：按内嵌 IPv4 判
+        let embedded = (UInt32(g[6]) << 16) | UInt32(g[7])
+        if g[0..<5].allSatisfy({ $0 == 0 }), g[5] == 0xffff {
+            return isNonPublicIPv4(embedded)
+        }
+        if g[0] == 0x0064, g[1] == 0xff9b, g[2..<6].allSatisfy({ $0 == 0 }) {
+            return isNonPublicIPv4(embedded)
+        }
+        return false
     }
 
     /// 回传文本截断并标注（先由调用方脱敏，这里只截断标注）。
@@ -944,7 +1124,16 @@ enum AIBrowserTool {
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15",
                          forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 30
-            let (data, response) = try await URLSession.shared.data(for: req)
+            // ephemeral 不落 Cookie/缓存；重定向逐跳复查，跳到私网/内嵌
+            // 凭据地址直接拒绝（公网跨域重定向正常跟随）。
+            let session = URLSession(configuration: .ephemeral,
+                                     delegate: AIBrowserRedirectGuard(),
+                                     delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: req)
+            if let finalURL = response.url, AIBrowserURL.isBlockedForAI(finalURL) {
+                return L10n.cf("extras.browser.invalidURL", finalURL.host ?? "")
+            }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let html = String(decoding: data.prefix(400_000), as: UTF8.self)
             let plain = stripHTML(html)
@@ -972,6 +1161,21 @@ enum AIBrowserTool {
     }
 }
 
+/// browser_open 回退抓取的重定向守卫：每一跳都复查目标，
+/// 跳到回环/私网/链路本地/.local 或内嵌凭据地址就拒绝跟随。
+final class AIBrowserRedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        if let url = request.url, AIBrowserURL.isBlockedForAI(url) {
+            completionHandler(nil)
+        } else {
+            completionHandler(request)
+        }
+    }
+}
+
 /// 后台 WKWebView 渲染器：加载页面、等 JS 跑完、取 document.body.innerText。
 @MainActor
 final class AIBrowserRenderer: NSObject, WKNavigationDelegate {
@@ -983,6 +1187,9 @@ final class AIBrowserRenderer: NSObject, WKNavigationDelegate {
     func renderText(url: URL) async -> String? {
         finish(nil)   // 上一个未完成的先收尾，避免 continuation 泄漏
         let config = WKWebViewConfiguration()
+        // AI 渲染用非持久数据仓：Cookie/localStorage/缓存不落盘、
+        // 不与手动浏览器共享登录态，渲染完即弃。
+        config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844),
                              configuration: config)
@@ -1006,6 +1213,27 @@ final class AIBrowserRenderer: NSObject, WKNavigationDelegate {
         webView = nil
         continuation?.resume(returning: text)
         continuation = nil
+    }
+
+    /// 导航守卫：初始地址已校验，但页面重定向/JS 跳转可能去私网，
+    /// 每一跳复查；非 http/https（如 file:/自定义 scheme）同样拒绝。
+    /// 注：子资源请求（img/fetch）不走导航代理，字面校验拦不住，
+    /// 非持久数据仓至少保证不带手动浏览器的登录态去请求。
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = navigationAction.request.url,
+           AIBrowserURL.isBlockedForAI(url) {
+            decisionHandler(.cancel)
+            // 只有主框架被拦才收尾整次渲染；子框架（如私网 iframe）
+            // 取消该框架即可，不误杀主页面。
+            if webView === self.webView,
+               navigationAction.targetFrame?.isMainFrame ?? true {
+                finish(nil)
+            }
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

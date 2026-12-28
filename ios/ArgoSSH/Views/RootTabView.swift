@@ -239,6 +239,10 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshAIChatDisappeared)) { _ in
             pushedAIChatVisible = false
+            // 推入聊天返回：取消展开后的自动再缩计时，
+            // 免得回部署页几秒后标签栏被旧计时缩掉
+            aiTabCollapseTask?.cancel()
+            aiTabCollapseTask = nil
             // 返回部署页恢复完整栏（AI 标签内不走此路径）
             if selectedTab != 1 {
                 tabExpanded = true
@@ -269,6 +273,12 @@ struct RootTabView: View {
         // 主题系统的日夜必须跟随 App 实际外观（日间/夜间/跟随系统），
         // 否则卡面按夜间色、文字按日间色，会黑卡黑字。
         .onAppear {
+            // 冷启动锁定打开备份：内容页解锁后才挂载，挂载时检查收件箱，
+            // 有待导入文件直接跳设置页（取走再放回，消费仍归备份分区）
+            if let data = BackupImportInbox.shared.take() {
+                BackupImportInbox.shared.store(data)
+                selectedTab = 2
+            }
             syncTheme()
             scrollSensor.onFlip = { expanded in
                 // 传感器只在服务器/部署/设置页翻转；AI 页不响应

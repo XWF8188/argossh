@@ -65,7 +65,7 @@ enum BackupService {
         "Feather.userInterfaceStyle",
     ]
     static let keyPrefixes = [
-        "deployPreset.", "deployPreset", "hostkey.",
+        "deployPreset.", "hostkey.",
         "statusThresholds.", "settingsSectionExpanded.", "APP.",
     ]
     /// 本机安全设置不迁移：换机后由用户在新机重新开启。
@@ -98,6 +98,116 @@ enum BackupService {
     }
     static func credentialManifestLine(_ language: AppLanguage) -> String {
         L10n.t("backup.m.credentials", language)
+    }
+
+    // MARK: - 明文脱敏（凭据字段）
+
+    /// 凭据字段名（归一化：小写、去 _/-）。明文备份里这些字段一律清空，
+    /// 导入明文时带非空凭据字段的备份直接判损坏——明文不许夹带凭据。
+    static let credentialFieldNames: Set<String> = [
+        "agk", "subid", "uuid", "apikey", "password", "passwd", "passphrase",
+        "privatekey", "token", "accesstoken", "refreshtoken", "secret",
+        "clientsecret", "authorization", "socks5password", "mcptoken",
+    ]
+    /// 值是 Data(JSON) 的配置键：明文导出时递归 scrub 凭据字段，
+    /// 导入明文时递归检查凭据字段。聊天/记忆等内容键不在此列
+    /// （内容本身由用户决定是否备份，字段级脱敏管不到正文）。
+    static let configJSONKeys: Set<String> = [
+        "servers.v1", "ai.providers.v1", "ai.mcpServers.v1", "ai.settings.v1",
+    ]
+
+    private static func normalizedFieldName(_ name: String) -> String {
+        name.lowercased().filter { $0 != "_" && $0 != "-" }
+    }
+
+    private static func scrubbedCredentialFields(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (key, element) in dict {
+                if credentialFieldNames.contains(normalizedFieldName(key)) {
+                    // 字符串凭据清空保留字段（解码不缺字段）；非字符串直接删
+                    if element is String { out[key] = "" }
+                } else {
+                    out[key] = scrubbedCredentialFields(element)
+                }
+            }
+            return out
+        }
+        if let array = value as? [Any] {
+            return array.map(scrubbedCredentialFields)
+        }
+        return value
+    }
+
+    private static func containsCredentialField(_ value: Any) -> Bool {
+        if let dict = value as? [String: Any] {
+            for (key, element) in dict {
+                if credentialFieldNames.contains(normalizedFieldName(key)) {
+                    if let text = element as? String {
+                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return true
+                        }
+                    } else if !(element is NSNull) {
+                        return true
+                    }
+                } else if containsCredentialField(element) {
+                    return true
+                }
+            }
+            return false
+        }
+        if let array = value as? [Any] {
+            return array.contains(where: containsCredentialField)
+        }
+        return false
+    }
+
+    private static func plistValue(fromBase64 b64: String) -> Any? {
+        guard let raw = Data(base64Encoded: b64) else { return nil }
+        return try? PropertyListSerialization.propertyList(
+            from: raw, options: [], format: nil)
+    }
+
+    private static func base64Plist(_ value: Any) -> String? {
+        guard let data = try? PropertyListSerialization.data(
+            fromPropertyList: value, format: .binary, options: 0)
+        else { return nil }
+        return data.base64EncodedString()
+    }
+
+    /// 明文备份的 defaults 脱敏：预设清 uuid/subid/agk，配置 JSON 递归清
+    /// 凭据字段。解不开的预设/配置键直接丢弃——宁可少备一项，
+    /// 不能把证明不了无凭据的数据明文带出去。
+    static func plaintextDefaults(_ defaults: [String: String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for (key, b64) in defaults {
+            if key.hasPrefix("deployPreset") {
+                guard key == "deployPreset.v1"
+                        || key.hasPrefix("deployPreset.v2.")
+                        || key.hasPrefix("deployPreset.v3.")
+                        || key.hasPrefix("deployPreset.v4."),
+                      let data = plistValue(fromBase64: b64) as? Data,
+                      var config = try? JSONDecoder().decode(DeployConfig.self, from: data)
+                else { continue }
+                config.uuid = ""
+                config.subid = ""
+                config.agk = ""
+                guard let encoded = try? JSONEncoder().encode(config),
+                      let scrubbed = base64Plist(encoded) else { continue }
+                out[key] = scrubbed
+            } else if configJSONKeys.contains(key) {
+                guard let data = plistValue(fromBase64: b64) as? Data,
+                      let json = try? JSONSerialization.jsonObject(with: data),
+                      let encoded = try? JSONSerialization.data(
+                          withJSONObject: scrubbedCredentialFields(json),
+                          options: [.sortedKeys]),
+                      let scrubbed = base64Plist(encoded) else { continue }
+                out[key] = scrubbed
+            } else {
+                out[key] = b64
+            }
+        }
+        return out
     }
 
     // MARK: - 收集
@@ -148,7 +258,10 @@ enum BackupService {
 
     static func makeBackup(password: String?) throws -> Data {
         let payload = Payload(
-            defaults: collectDefaults(),
+            // 明文备份不含任何凭据：预设的 uuid/subid/agk 与配置里的
+            // 同类凭据字段先脱敏再进 payload（加密备份才带全量）
+            defaults: password == nil
+                ? plaintextDefaults(collectDefaults()) : collectDefaults(),
             credentials: password == nil ? [:] : collectCredentials())
         let payloadData = try JSONEncoder().encode(payload)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -173,6 +286,214 @@ enum BackupService {
         return try encoder.encode(envelope)
     }
 
+    // MARK: - 导入校验（语义 + 信封不变量，清旧数据之前全部过完）
+
+    /// 信封不变量：加密 ⇔ 含凭据；明文必须带 payload 且不带
+    /// salt/sealedBox/凭据；加密必须带 salt/sealedBox 且不带明文 payload。
+    /// 不满足一律判损坏——防止构造备份绕过「明文不含凭据」，
+    /// 或用 includesCredentials 标记骗导入流程清掉/写入凭据。
+    private static func validateEnvelope(_ envelope: Envelope) throws {
+        guard envelope.format == format else { throw BackupError.notBackup }
+        guard envelope.version >= 1 else { throw BackupError.corrupted }
+        guard envelope.version <= currentVersion else {
+            throw BackupError.unsupportedVersion(envelope.version)
+        }
+        guard envelope.encrypted == envelope.includesCredentials else {
+            throw BackupError.corrupted
+        }
+        if envelope.encrypted {
+            guard envelope.payload == nil,
+                  let saltB64 = envelope.salt,
+                  let salt = Data(base64Encoded: saltB64), salt.count >= 8,
+                  let boxB64 = envelope.sealedBox,
+                  let combined = Data(base64Encoded: boxB64), combined.count >= 28
+            else { throw BackupError.corrupted }
+        } else {
+            guard envelope.salt == nil, envelope.sealedBox == nil,
+                  let payload = envelope.payload, payload.credentials.isEmpty
+            else { throw BackupError.corrupted }
+        }
+    }
+
+    /// payload 语义校验：主要键类型、凭据键格式与归属、明文无凭据。
+    /// 任一不满足整体拒绝，调用方此时还没动任何现有数据。
+    private static func validatePayload(_ payload: Payload,
+                                        encrypted: Bool) throws {
+        // 值是 Data(JSON 数组) 的主要键
+        let jsonArrayKeys: Set<String> = [
+            "servers.v1", "ai.providers.v1", "ai.conversations.v1",
+            "ai.skills.v1", "ai.sentMessages.v1", "ai.memories.v1",
+            "ai.mcpServers.v1", "ai.openChatIDs.v1", "ai.usageStats.v1",
+            "terminal.snippets.v1", "appLog.entries.v1",
+        ]
+        var serverIDs: Set<UUID> = []
+        var providerIDs: Set<UUID> = []
+        var mcpIDs: Set<UUID> = []
+
+        for (key, b64) in payload.defaults {
+            guard isBackupKey(key), let value = plistValue(fromBase64: b64)
+            else { throw BackupError.corrupted }
+
+            if jsonArrayKeys.contains(key) || key == "ai.settings.v1" {
+                guard let data = value as? Data,
+                      let json = try? JSONSerialization.jsonObject(with: data)
+                else { throw BackupError.corrupted }
+                if !encrypted, configJSONKeys.contains(key),
+                   containsCredentialField(json) {
+                    throw BackupError.corrupted
+                }
+                if key == "ai.settings.v1" {
+                    guard json is [String: Any] else { throw BackupError.corrupted }
+                    continue
+                }
+                guard let array = json as? [Any] else { throw BackupError.corrupted }
+                switch key {
+                case "servers.v1":
+                    guard let servers = try? JSONDecoder().decode(
+                        [ServerProfile].self, from: data),
+                        Set(servers.map(\.id)).count == servers.count,
+                        servers.allSatisfy({ $0.validationError == nil })
+                    else { throw BackupError.corrupted }
+                    serverIDs = Set(servers.map(\.id))
+                case "ai.providers.v1", "ai.mcpServers.v1":
+                    var ids: Set<UUID> = []
+                    for element in array {
+                        guard let dict = element as? [String: Any]
+                        else { throw BackupError.corrupted }
+                        // 旧版 provider JSON 可能没 id（解码时自动生成），
+                        // 缺 id 放行；有 id 必须是合法 UUID 且不重复
+                        if let raw = dict["id"] {
+                            guard let text = raw as? String,
+                                  let id = UUID(uuidString: text),
+                                  ids.insert(id).inserted
+                            else { throw BackupError.corrupted }
+                        } else if key == "ai.mcpServers.v1" {
+                            throw BackupError.corrupted
+                        }
+                    }
+                    if key == "ai.providers.v1" { providerIDs = ids } else { mcpIDs = ids }
+                case "ai.openChatIDs.v1":
+                    guard (try? JSONDecoder().decode([UUID].self, from: data)) != nil
+                    else { throw BackupError.corrupted }
+                case "appLog.entries.v1":
+                    guard (try? JSONDecoder().decode([AppLogEntry].self, from: data)) != nil
+                    else { throw BackupError.corrupted }
+                case "terminal.snippets.v1":
+                    guard (try? JSONDecoder().decode([CommandSnippet].self, from: data)) != nil
+                    else { throw BackupError.corrupted }
+                default:
+                    guard array.allSatisfy({ $0 is [String: Any] })
+                    else { throw BackupError.corrupted }
+                }
+                continue
+            }
+
+            switch key {
+            case "appearance":
+                guard let text = value as? String,
+                      AppearanceMode(rawValue: text) != nil
+                else { throw BackupError.corrupted }
+            case "appLanguage":
+                guard let text = value as? String,
+                      AppLanguage(rawValue: text) != nil
+                else { throw BackupError.corrupted }
+            case "ai.activeProviderID":
+                guard let text = value as? String,
+                      UUID(uuidString: text) != nil
+                else { throw BackupError.corrupted }
+            case "Feather.userInterfaceStyle":
+                guard value is String || value is NSNumber
+                else { throw BackupError.corrupted }
+            default:
+                try validatePrefixedValue(key: key, value: value,
+                                          encrypted: encrypted)
+            }
+        }
+
+        // 凭据：键格式严格、值非空、归属 ID 必须在备份的配置里
+        // （防构造备份往 Keychain 塞不属于任何条目的孤儿凭据）
+        for (key, credential) in payload.credentials {
+            guard !credential.isEmpty else { throw BackupError.corrupted }
+            if key == "socks5Password" { continue }
+            let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let id = UUID(uuidString: parts[1])
+            else { throw BackupError.corrupted }
+            switch parts[0] {
+            case "sshPassword", "sshPrivateKey", "sshPrivateKeyPassphrase":
+                guard serverIDs.contains(id) else { throw BackupError.corrupted }
+            case "apiKey":
+                guard providerIDs.contains(id) else { throw BackupError.corrupted }
+            case "mcpToken":
+                guard mcpIDs.contains(id) else { throw BackupError.corrupted }
+            default:
+                throw BackupError.corrupted
+            }
+        }
+        if !encrypted, !payload.credentials.isEmpty {
+            throw BackupError.corrupted
+        }
+    }
+
+    private static func validatePrefixedValue(key: String, value: Any,
+                                              encrypted: Bool) throws {
+        if key == "deployPreset.v1"
+            || key.hasPrefix("deployPreset.v2.")
+            || key.hasPrefix("deployPreset.v3.")
+            || key.hasPrefix("deployPreset.v4.") {
+            guard let data = value as? Data,
+                  let config = try? JSONDecoder().decode(DeployConfig.self, from: data)
+            else { throw BackupError.corrupted }
+            if !encrypted {
+                // 明文备份的预设不许带 uuid/subid/agk（旧版明文备份带了的
+                // 会被拒，需用新版重新导出明文或改用加密备份）
+                let secrets = [config.uuid, config.subid, config.agk]
+                guard secrets.allSatisfy({
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }) else { throw BackupError.corrupted }
+            }
+            return
+        }
+        if key.hasPrefix("hostkey.") {
+            // 键形如 hostkey.<host>:<port>（IPv6 host 本身带冒号，取最后一个）
+            let suffix = String(key.dropFirst("hostkey.".count))
+            guard let text = value as? String, !text.isEmpty,
+                  let colon = suffix.lastIndex(of: ":"),
+                  colon != suffix.startIndex,
+                  let port = Int(suffix[suffix.index(after: colon)...]),
+                  (1...65535).contains(port)
+            else { throw BackupError.corrupted }
+            return
+        }
+        if key.hasPrefix("statusThresholds.") {
+            let suffix = String(key.dropFirst("statusThresholds.".count))
+            if suffix == "enabled" {
+                guard value is NSNumber else { throw BackupError.corrupted }
+                return
+            }
+            let parts = suffix.split(separator: ".").map(String.init)
+            guard parts.count == 2,
+                  ["cpu", "memory", "disk"].contains(parts[0]),
+                  ["yellow", "red"].contains(parts[1]),
+                  let number = value as? NSNumber,
+                  (0...100).contains(number.doubleValue)
+            else { throw BackupError.corrupted }
+            return
+        }
+        if key.hasPrefix("settingsSectionExpanded.") {
+            guard key.count > "settingsSectionExpanded.".count,
+                  value is NSNumber
+            else { throw BackupError.corrupted }
+            return
+        }
+        if key.hasPrefix("APP.") {
+            guard key.count > "APP.".count,
+                  value is String || value is NSNumber
+            else { throw BackupError.corrupted }
+            return
+        }
+        throw BackupError.corrupted
+    }
+
     // MARK: - 导入（先全量校验，失败不破坏现有数据）
 
     struct Preview {
@@ -182,11 +503,9 @@ enum BackupService {
 
     /// 解析并解密（加密备份需密码），校验通过才返回；不写任何数据。
     static func parse(_ data: Data, password: String?) throws -> Preview {
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-              envelope.format == format else { throw BackupError.notBackup }
-        guard envelope.version <= currentVersion else {
-            throw BackupError.unsupportedVersion(envelope.version)
-        }
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data)
+        else { throw BackupError.notBackup }
+        try validateEnvelope(envelope)
         var payload: Payload
         if envelope.encrypted {
             guard let password, !password.isEmpty,
@@ -203,21 +522,24 @@ enum BackupService {
             guard let plain = envelope.payload else { throw BackupError.corrupted }
             payload = plain
         }
-        // 已移除功能的旧键先丢弃，其余逐项校验可还原，任一坏项整体拒绝
+        // 已移除功能的旧键先丢弃，其余做语义校验，任一坏项整体拒绝
         payload.defaults = payload.defaults.filter {
             !legacyIgnoredKeys.contains($0.key)
         }
-        for (key, b64) in payload.defaults {
-            guard isBackupKey(key), let raw = Data(base64Encoded: b64),
-                  (try? PropertyListSerialization.propertyList(
-                      from: raw, options: [], format: nil)) != nil
-            else { throw BackupError.corrupted }
-        }
+        try validatePayload(payload, encrypted: envelope.encrypted)
         return Preview(envelope: envelope, payload: payload)
     }
 
     /// 应用导入：先快照现有数据，中途失败自动回滚。
     static func apply(_ preview: Preview, defaults: UserDefaults = .standard) throws {
+        // 应用前再全量校验一遍（Preview 可能不是 parse 来的）：
+        // 校验不过直接抛，此时还没清任何旧数据
+        try validateEnvelope(preview.envelope)
+        var payload = preview.payload
+        payload.defaults = payload.defaults.filter {
+            !legacyIgnoredKeys.contains($0.key)
+        }
+        try validatePayload(payload, encrypted: preview.envelope.encrypted)
         let snapshotDefaults = collectDefaults(defaults)
         let snapshotCredentials = collectCredentials(defaults: defaults)
         do {
@@ -225,8 +547,7 @@ enum BackupService {
             for key in defaults.dictionaryRepresentation().keys where isBackupKey(key) {
                 defaults.removeObject(forKey: key)
             }
-            for (key, b64) in preview.payload.defaults
-            where !legacyIgnoredKeys.contains(key) {
+            for (key, b64) in payload.defaults {
                 guard let raw = Data(base64Encoded: b64),
                       let value = try? PropertyListSerialization.propertyList(
                           from: raw, options: [], format: nil)
@@ -234,9 +555,11 @@ enum BackupService {
                 defaults.set(value, forKey: key)
             }
             if preview.envelope.includesCredentials {
-                // 先清旧凭据再写新凭据（按旧 ID 清，防残留）
-                writeCredentials(snapshotCredentials, deleting: true)
-                writeCredentials(preview.payload.credentials, deleting: false)
+                // 先清旧凭据再写新凭据（按旧 ID 清，防残留）；
+                // 任一写失败抛错走回滚，不留半套凭据
+                guard writeCredentials(snapshotCredentials, deleting: true),
+                      writeCredentials(payload.credentials, deleting: false)
+                else { throw BackupError.corrupted }
             }
         } catch {
             // 回滚
@@ -251,49 +574,53 @@ enum BackupService {
                 }
             }
             if preview.envelope.includesCredentials {
-                writeCredentials(preview.payload.credentials, deleting: true)
+                writeCredentials(payload.credentials, deleting: true)
                 writeCredentials(snapshotCredentials, deleting: false)
             }
             throw error
         }
     }
 
-    private static func writeCredentials(_ credentials: [String: String], deleting: Bool) {
+    @discardableResult
+    private static func writeCredentials(_ credentials: [String: String],
+                                         deleting: Bool) -> Bool {
+        var allSucceeded = true
         for (key, value) in credentials {
             let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
             switch parts.first {
             case "sshPassword":
                 if let id = parts.last.flatMap(UUID.init(uuidString:)) {
-                    deleting ? KeychainStore.deletePassword(for: id)
-                             : KeychainStore.savePassword(value, for: id)
+                    allSucceeded = (deleting ? KeychainStore.deletePassword(for: id)
+                             : KeychainStore.savePassword(value, for: id)) && allSucceeded
                 }
             case "sshPrivateKey":
                 if let id = parts.last.flatMap(UUID.init(uuidString:)) {
-                    deleting ? KeychainStore.deletePrivateKey(for: id)
-                             : KeychainStore.savePrivateKey(value, for: id)
+                    allSucceeded = (deleting ? KeychainStore.deletePrivateKey(for: id)
+                             : KeychainStore.savePrivateKey(value, for: id)) && allSucceeded
                 }
             case "sshPrivateKeyPassphrase":
                 if let id = parts.last.flatMap(UUID.init(uuidString:)) {
-                    deleting ? KeychainStore.deletePrivateKeyPassphrase(for: id)
-                             : KeychainStore.savePrivateKeyPassphrase(value, for: id)
+                    allSucceeded = (deleting ? KeychainStore.deletePrivateKeyPassphrase(for: id)
+                             : KeychainStore.savePrivateKeyPassphrase(value, for: id)) && allSucceeded
                 }
             case "apiKey":
                 if parts.count == 2 {
-                    deleting ? KeychainStore.deleteAICredential(account: "apikey.\(parts[1])")
-                             : KeychainStore.saveAICredential(value, account: "apikey.\(parts[1])")
+                    allSucceeded = (deleting ? KeychainStore.deleteAICredential(account: "apikey.\(parts[1])")
+                             : KeychainStore.saveAICredential(value, account: "apikey.\(parts[1])")) && allSucceeded
                 }
             case "socks5Password":
-                deleting ? KeychainStore.deleteAICredential(account: "socks5.password")
-                         : KeychainStore.saveAICredential(value, account: "socks5.password")
+                allSucceeded = (deleting ? KeychainStore.deleteAICredential(account: "socks5.password")
+                         : KeychainStore.saveAICredential(value, account: "socks5.password")) && allSucceeded
             case "mcpToken":
                 if let id = parts.last.flatMap(UUID.init(uuidString:)) {
-                    deleting ? KeychainStore.deleteMCPToken(for: id)
-                             : KeychainStore.saveMCPToken(value, for: id)
+                    allSucceeded = (deleting ? KeychainStore.deleteMCPToken(for: id)
+                             : KeychainStore.saveMCPToken(value, for: id)) && allSucceeded
                 }
             default:
-                break
+                allSucceeded = false
             }
         }
+        return allSucceeded
     }
 
     // MARK: - 密钥派生

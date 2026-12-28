@@ -24,6 +24,9 @@ struct ArgoSSHApp: App {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @AppStorage("faceIDLockEnabled") private var faceIDEnabled = false
     @Environment(\.scenePhase) private var scenePhase
+    /// 锁定期间外部打开了备份文件：解锁后再通知跳转设置页，
+    /// 冷启动锁定（内容页未挂载）时通知不会丢。
+    @State private var pendingBackupOpen = false
 
     var body: some Scene {
         WindowGroup {
@@ -55,15 +58,37 @@ struct ArgoSSHApp: App {
             .onChange(of: scenePhase) { _, phase in
                 lockManager.handleScenePhase(phase)
             }
+            .onChange(of: lockManager.isLocked) { _, locked in
+                if !locked, pendingBackupOpen {
+                    pendingBackupOpen = false
+                    NotificationCenter.default.post(
+                        name: .argosshOpenBackupFile, object: nil)
+                }
+            }
             // Files 里点备份文件用 ArgoSSH 打开：拷贝读入收件箱，
             // 切到设置页后由备份分区弹出导入页（锁定中也不丢）。
             .onOpenURL { url in
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url) {
+                // 先查大小再读：超限文件不整份读进内存（备份正常远小于此）
+                let maxBackupBytes = 50 * 1024 * 1024
+                let fileSize = (try? url.resourceValues(
+                    forKeys: [.fileSizeKey]))?.fileSize
+                if let fileSize, fileSize > maxBackupBytes {
+                    AppLog.record(.app, .warning, operation: "app.exception",
+                                  success: false, errorCode: "openURLTooLarge")
+                    return
+                }
+                if let data = try? Data(contentsOf: url),
+                   data.count <= maxBackupBytes {
                     BackupImportInbox.shared.store(data)
-                    NotificationCenter.default.post(
-                        name: .argosshOpenBackupFile, object: nil)
+                    if lockManager.isLocked {
+                        // 锁定中先记下，解锁后由 onChange(isLocked) 补发
+                        pendingBackupOpen = true
+                    } else {
+                        NotificationCenter.default.post(
+                            name: .argosshOpenBackupFile, object: nil)
+                    }
                 } else {
                     AppLog.record(.app, .warning, operation: "app.exception",
                                   success: false, errorCode: "openURLReadFailed")

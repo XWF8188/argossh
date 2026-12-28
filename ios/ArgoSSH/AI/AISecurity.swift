@@ -26,7 +26,11 @@ enum AISecretRedactor {
 
     /// knownSecrets：本机已知的真实凭据（SSH 密码/私钥/口令 / API Key / SOCKS5 密码），
     /// 精确字符串打码——正则认不出的短密码、自定义格式靠这层兜底。
-    static func redact(_ input: String, knownSecrets: [String] = []) -> Result {
+    /// preserveLegitIDs：MCP 参数出站专用——合法 UUID/长哈希 ID（如任务 ID、
+    /// 文件哈希）不按格式打码，免得参数被打坏导致工具调用失效；敏感键、
+    /// 已知凭据与已知凭据格式（Bearer/API Key/节点链接等）照常打码。
+    static func redact(_ input: String, knownSecrets: [String] = [],
+                       preserveLegitIDs: Bool = false) -> Result {
         var text = input
         var count = 0
 
@@ -92,20 +96,39 @@ enum AISecretRedactor {
             return String(match[...colon.lowerBound]) + " ***"
         }
 
-        // 5) JSON 键值："password": "xxx"（含 uuid/psk/token 等）
+        // 4c) /etc/shadow 密码哈希（crypt $6$… / argon2…）：整段打掉，
+        // salt 也在内。普通 $ 变量/价格不命中（要求算法标记+长哈希体）。
         count += replace(in: &text,
-                         pattern: #"(?i)("(?:[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|psk|uuid|auth|credentials?|session[_-]?id|session|cookie|signature|sig|key)[A-Za-z0-9_.-]*)"\s*:\s*")[^"]*(")"#) { match in
-            // 保留 "key": " 前缀与结尾引号，只换中间的值
-            guard let colon = match.range(of: #":\s*""#, options: .regularExpression) else { return match }
-            let head = String(match[..<colon.upperBound])
-            let value = String(match[colon.upperBound...].dropLast())
-            if isPlaceholder(value) { return match }
-            return head + "***\""
+                         pattern: #"\$(?:1|2[aby]|5|6|7|y|gy)\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,}(?:\$[./A-Za-z0-9]{8,})+"#) { _ in
+            "***"
+        }
+        count += replace(in: &text,
+                         pattern: #"\$argon2(?:id|i|d)\$[^\s:]+"#) { _ in "***" }
+
+        // 5) JSON 键值："password": "xxx" / "pin": 1234（数值/布尔值同样打码，
+        // 不能因为没引号就漏）。键是否敏感按拆词判定（isSensitiveJSONKey），
+        // shipping/passenger 这类含 pin/pass 子串的普通键不误伤。
+        count += replace(in: &text,
+                         pattern: #""([^"]+)"\s*:\s*("[^"]*"|-?\d+(?:\.\d+)?|true|false)"#) { match in
+            guard let keyEnd = match.range(of: #""\s*:"#,
+                                           options: .regularExpression)
+            else { return match }
+            let key = String(match[match.index(after: match.startIndex)..<keyEnd.lowerBound])
+            guard isSensitiveJSONKey(key) else { return match }
+            let head = String(match[..<keyEnd.upperBound])
+            let rawValue = String(match[keyEnd.upperBound...])
+                .trimmingCharacters(in: .whitespaces)
+            if rawValue.hasPrefix("\"") {
+                let value = String(rawValue.dropFirst().dropLast())
+                if isPlaceholder(value) { return match }
+            }
+            return head + " \"***\""
         }
 
         // 6) 通用键值：password=xxx / token: xxx / DB_PASSWORD = "xxx" / psk='xxx'
+        // 数值型值同样命中（pin/password 写成纯数字不漏）。
         count += replace(in: &text,
-                         pattern: #"(?i)\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|psk|uuid|auth|credentials?|cookie|session|signature|sig|key)[A-Za-z0-9_.-]*)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}\]]+)"#) { match in
+                         pattern: #"(?i)\b([A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|psk|uuid|auth|credentials?|cookie|session|signature|sig|key)[A-Za-z0-9_.-]*)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}\]]+)"#) { match in
             guard let sep = match.range(of: #"\s*[:=]\s*"#, options: .regularExpression) else { return match }
             let head = String(match[..<sep.upperBound])
             let rawValue = String(match[sep.upperBound...])
@@ -116,9 +139,31 @@ enum AISecretRedactor {
             return head + "***"
         }
 
+        // 6a) 短敏感键 pass/pin/otp：要求分隔符或驼峰边界，
+        // shipping/passenger/compass 这类含子串的普通词不误伤；
+        // 值可为纯数字（pin=1234、otp: 654321）。
+        for pattern in [
+            #"(?i)\b((?:[A-Za-z0-9]+[_.-])?(?:pass|pin|otp)(?:[_.-][A-Za-z0-9]+)?)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}\]]+)"#,
+            #"\b([a-z]+(?:Pass|Pin|Otp)(?:[A-Z][A-Za-z0-9]*)?|(?:pass|pin|otp)(?:[A-Z][A-Za-z0-9]*))(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}\]]+)"#,
+        ] {
+            count += replace(in: &text, pattern: pattern) { match in
+                guard let sep = match.range(of: #"\s*[:=]\s*"#,
+                                            options: .regularExpression)
+                else { return match }
+                let head = String(match[..<sep.upperBound])
+                let rawValue = String(match[sep.upperBound...])
+                let value = rawValue.trimmingCharacters(
+                    in: CharacterSet(charactersIn: "\"'"))
+                if isPlaceholder(value) { return match }
+                if rawValue.hasPrefix("\"") { return head + "\"***\"" }
+                if rawValue.hasPrefix("'") { return head + "'***'" }
+                return head + "***"
+            }
+        }
+
         // 6b) 中文标签：密码：xxx / 密码是 xxx / 密钥=xxx / 口令 xxx
         count += replace(in: &text,
-                         pattern: #"(密码|口令|密钥|令牌|私钥密码|账号密码|登录密码)(\s*[:：=]\s*|\s*是\s*|\s+)([^\s,;，。；）)\]]+)"#) { match in
+                         pattern: #"(密码|口令|密钥|令牌|私钥密码|账号密码|登录密码|验证码|动态口令|一次性密码)(\s*[:：=]\s*|\s*是\s*|\s+)([^\s,;，。；）)\]]+)"#) { match in
             // 保留标签与分隔符，只换值
             guard let sep = match.range(of: #"[:：=]|是|\s"#, options: .regularExpression)
             else { return match }
@@ -136,20 +181,23 @@ enum AISecretRedactor {
             return String(match[..<schemeEnd.upperBound]) + "***@"
         }
 
-        // 8) UUID 格式（节点 uuid 等）
-        count += replace(in: &text,
-                         pattern: #"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"#) { _ in
-            "********-****-****-****-************"
-        }
+        // 8) UUID 格式（节点 uuid 等）。MCP 参数出站（preserveLegitIDs）
+        // 不打：合法 ID 打坏会导致工具调用失效，敏感键/已知凭据已在上层拦。
+        if !preserveLegitIDs {
+            count += replace(in: &text,
+                             pattern: #"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"#) { _ in
+                "********-****-****-****-************"
+            }
 
-        // 9) 长随机串 / 哈希指纹 / base64 块
-        count += replace(in: &text,
-                         pattern: #"\b[A-Za-z0-9+/=]{32,}\b"#) { token in
-            isLikelySecretToken(token) ? L10n.c("sec.redactedLongToken") : token
-        }
-        count += replace(in: &text,
-                         pattern: #"\b[A-Za-z0-9_-]{40,}\b"#) { token in
-            isLikelySecretToken(token) ? L10n.c("sec.redactedLongToken") : token
+            // 9) 长随机串 / 哈希指纹 / base64 块（同上，MCP 参数不打合法长哈希 ID）
+            count += replace(in: &text,
+                             pattern: #"\b[A-Za-z0-9+/=]{32,}\b"#) { token in
+                isLikelySecretToken(token) ? L10n.c("sec.redactedLongToken") : token
+            }
+            count += replace(in: &text,
+                             pattern: #"\b[A-Za-z0-9_-]{40,}\b"#) { token in
+                isLikelySecretToken(token) ? L10n.c("sec.redactedLongToken") : token
+            }
         }
 
         return Result(text: text, count: count)
@@ -158,8 +206,10 @@ enum AISecretRedactor {
     // MARK: 参数出站脱敏（MCP 工具参数发送前）
 
     /// MCP 工具参数 JSON 出站脱敏：递归对象/数组，
-    /// - 敏感键（password/token/uuid/agk 等）的值整体打码，不看值长什么样；
-    /// - 其余字符串值过一遍 `redact`（含已知凭据精确打码）；
+    /// - 敏感键（password/token/uuid/agk 等）的值整体打码，不看值长什么样
+    ///   （数值/布尔/对象/数组值同样打码）；
+    /// - 其余字符串值过一遍 `redact`（含已知凭据精确打码），但合法
+    ///   UUID/长哈希 ID 不按格式打码，免得参数被打坏；
     /// - 键名本身若含已知凭据也打码。
     /// 返回脱敏后的 JSON（键排序的紧凑形式）与打码处数。
     /// 非法 JSON：整串按普通文本脱敏后原样返回——它仍然不是合法 JSON，
@@ -173,7 +223,8 @@ enum AISecretRedactor {
               let parsed = try? JSONSerialization.jsonObject(with: data,
                                                               options: [.fragmentsAllowed])
         else {
-            let result = redact(json, knownSecrets: knownSecrets)
+            let result = redact(json, knownSecrets: knownSecrets,
+                                preserveLegitIDs: true)
             return (result.text, result.count)
         }
         var count = 0
@@ -190,7 +241,8 @@ enum AISecretRedactor {
                text.hasPrefix("["), text.hasSuffix("]") {
                 return (String(text.dropFirst().dropLast()), count)
             }
-            let result = redact(json, knownSecrets: knownSecrets)
+            let result = redact(json, knownSecrets: knownSecrets,
+                                preserveLegitIDs: true)
             return (result.text, result.count)
         }
         return (text, count)
@@ -202,7 +254,8 @@ enum AISecretRedactor {
         case let dict as [String: Any]:
             var out: [String: Any] = [:]
             for (key, element) in dict {
-                let keyResult = redact(key, knownSecrets: knownSecrets)
+                let keyResult = redact(key, knownSecrets: knownSecrets,
+                                       preserveLegitIDs: true)
                 count += keyResult.count
                 var outKey = keyResult.text
                 if out[outKey] != nil {
@@ -227,7 +280,8 @@ enum AISecretRedactor {
         case let array as [Any]:
             return array.map { redactJSONValue($0, knownSecrets: knownSecrets, count: &count) }
         case let string as String:
-            let result = redact(string, knownSecrets: knownSecrets)
+            let result = redact(string, knownSecrets: knownSecrets,
+                                preserveLegitIDs: true)
             count += result.count
             return result.text
         default:
@@ -246,14 +300,16 @@ enum AISecretRedactor {
     static func isSensitiveJSONKey(_ key: String) -> Bool {
         let words = keyWords(key)
         let sensitiveWords: Set<String> = [
-            "password", "passwd", "pwd", "secret", "token", "psk", "uuid",
+            "password", "passwd", "passphrase", "pass", "pwd", "pin", "otp",
+            "secret", "token", "psk", "uuid",
             "auth", "authorization", "credential", "credentials", "cookie",
-            "session", "signature", "key", "bearer", "subid", "agk",
+            "session", "signature", "sig", "key", "bearer", "subid", "agk",
         ]
         if words.contains(where: sensitiveWords.contains) { return true }
         let joined = words.joined()
-        let sensitiveJoined = ["password", "passwd", "apikey", "accesskey",
-                               "privatekey", "secretkey", "sessionid",
+        let sensitiveJoined = ["password", "passwd", "passphrase", "apikey",
+                               "accesskey", "privatekey", "secretkey",
+                               "authkey", "sessionid",
                                "credential", "authorization", "subid"]
         if joined == "agk" { return true }
         return sensitiveJoined.contains { joined.contains($0) }

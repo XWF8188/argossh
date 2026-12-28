@@ -73,6 +73,10 @@ struct DeployView: View {
     private var deployCommand: String { CommandBuilder.deployCommand(config) }
     /// 实际执行/预览的命令：repMode 时命令末尾多出 rep（调整并更新）
     private var effectiveCommand: String { repMode ? deployCommand + " rep" : deployCommand }
+    /// 预览草稿被改过/粘贴过、还没解析应用：框里看到的 ≠ 复制/部署实际执行的。
+    /// 这种状态下禁用复制与部署，必须先「解析应用」或「恢复生成命令」，
+    /// 不让用户以为部署的是框里那条、实际跑的是开关生成的那条。
+    private var draftMismatch: Bool { commandDraft != effectiveCommand }
 
     var body: some View {
         ScrollView {
@@ -116,6 +120,9 @@ struct DeployView: View {
             }
             commandDraft = effectiveCommand
             lastGeneratedCommand = effectiveCommand
+        }
+        .onChange(of: commandDraft) { _, _ in
+            if draftMismatch { copiedPreview = false }
         }
         .onChange(of: effectiveCommand) { _, newCommand in
             // 用户没改过预览框时，开关变化自动同步；改过/粘贴过则保留，等解析应用
@@ -690,7 +697,7 @@ struct DeployView: View {
                     .foregroundStyle(Color.white.opacity(0.92))
                     .tint(GlassTheme.codeCyan)
 
-                if commandDraft != effectiveCommand {
+                if draftMismatch {
                     AdaptiveButtonPair {
                         parseApplyButton
                     } second: {
@@ -799,6 +806,7 @@ struct DeployView: View {
                         icon: "doc.on.doc")
         }
         .buttonStyle(.glass)
+        .disabled(draftMismatch)
     }
 
     private var deployButton: some View {
@@ -810,7 +818,7 @@ struct DeployView: View {
         }
         .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
                                              foreground: GlassTheme.deployGreenText))
-        .disabled(!problems.isEmpty)
+        .disabled(!problems.isEmpty || draftMismatch)
     }
 
     // MARK: - 维护
@@ -841,7 +849,7 @@ struct DeployView: View {
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
                                                          foreground: .white))
-                    .disabled(!problems.isEmpty)
+                    .disabled(!problems.isEmpty || draftMismatch)
                 }
 
                 Button(role: .destructive) {

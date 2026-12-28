@@ -165,6 +165,62 @@ enum SSHRunEvent {
     case failed(String)       // 中文大白话错误
 }
 
+/// 流式增量 UTF-8 解码：SSH 分块可能把一个多字节字符劈在两块之间，
+/// 逐块 String(decoding:) 会把劈开的字符变成两个 �。
+/// 这里把尾部不完整序列留到下一块拼齐再解；真正非法的字节才出 �。
+struct IncrementalUTF8Decoder {
+    private var pending: [UInt8] = []
+
+    mutating func decode(_ bytes: some Collection<UInt8>) -> String {
+        pending.append(contentsOf: bytes)
+        var output: [UInt8] = []
+        var index = 0
+        while index < pending.count {
+            let lead = pending[index]
+            let length: Int
+            switch lead {
+            case 0x00...0x7F: length = 1
+            case 0xC2...0xDF: length = 2
+            case 0xE0...0xEF: length = 3
+            case 0xF0...0xF4: length = 4
+            default: length = 0   // 续字节/过长编码首字节，非法
+            }
+            if length == 0 {
+                output.append(contentsOf: [0xEF, 0xBF, 0xBD])
+                index += 1
+                continue
+            }
+            let available = pending.count - index
+            if available < length {
+                // 尾部不完整：已到的续字节都合法就留待下一块，否则是非法字节
+                let continuationsValid = pending[(index + 1)...]
+                    .allSatisfy { (0x80...0xBF).contains($0) }
+                if continuationsValid { break }
+                output.append(contentsOf: [0xEF, 0xBF, 0xBD])
+                index += 1
+                continue
+            }
+            let sequence = Array(pending[index..<(index + length)])
+            if String(bytes: sequence, encoding: .utf8) != nil {
+                output.append(contentsOf: sequence)
+                index += length
+            } else {
+                output.append(contentsOf: [0xEF, 0xBF, 0xBD])
+                index += 1
+            }
+        }
+        pending = Array(pending[index...])
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    /// 流结束时调用：还剩的不完整尾巴按一个 � 收尾。
+    mutating func flush() -> String {
+        guard !pending.isEmpty else { return "" }
+        pending = []
+        return "\u{FFFD}"
+    }
+}
+
 enum SSHService {
     /// 从 Keychain 读一台服务器的登录凭据（密码+私钥+口令+优先顺序）。
     /// 两种都没存时抛中文错误；私钥内容不在这里解析（连接时解析，失败可回退密码）。
@@ -291,15 +347,20 @@ enum SSHService {
                     continuation.yield(.notice(L10n.c("svc.connectedExecuting")))
                     let wrapped = "bash -c \(CommandBuilder.shellQuoted(command))"
                     let stream = try await connected.executeCommandStream(wrapped)
+                    var decoder = IncrementalUTF8Decoder()
                     for try await event in stream {
                         try Task.checkCancellation()
                         switch event {
                         case .stdout(let buffer), .stderr(let buffer):
-                            let text = String(decoding: buffer.readableBytesView, as: UTF8.self)
+                            let text = decoder.decode(buffer.readableBytesView)
                             if !text.isEmpty {
                                 continuation.yield(.log(text))
                             }
                         }
+                    }
+                    let tail = decoder.flush()
+                    if !tail.isEmpty {
+                        continuation.yield(.log(tail))
                     }
                     if logOnSuccess {
                         AppLog.success(.ssh, operation: logOperation,
@@ -530,10 +591,9 @@ enum SSHService {
         }
 
         let text = String(describing: error).lowercased()
-        if text.contains("allauthentication") || text.contains("authentication")
-            || (authDelegate?.attemptedKinds.isEmpty == false && text.contains("failed")) {
-            return authFailureMessage(authDelegate: authDelegate, keyProblem: keyProblem)
-        }
+        // 先判明确的网络/通道/协商类错误，最后才判认证：
+        // 以前「试过登录 + 错误里带 failed」就报认证失败，
+        // 通道打开失败、命令执行失败等登录后错误全被误报成密码不对。
         if text.contains("connecttimeout") || text.contains("timed out") || text.contains("timeout") {
             return L10n.c("svc.timeout")
         }
@@ -548,6 +608,14 @@ enum SSHService {
         }
         if text.contains("channel") {
             return L10n.c("svc.channelFailed")
+        }
+        // 认证失败只认明确标记，不认光秃秃的 failed/authentication 子串
+        if text.contains("allauthentication")
+            || text.contains("authenticationfailed")
+            || text.contains("authentication failed")
+            || text.contains("invalid credentials")
+            || text.contains("permission denied") {
+            return authFailureMessage(authDelegate: authDelegate, keyProblem: keyProblem)
         }
         return L10n.cf("svc.connectOrExecFailed", String(reflecting: error))
     }

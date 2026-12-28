@@ -786,8 +786,11 @@ struct AppExtrasSettingsSections: View {
     @State private var cacheBusy = false
     @State private var showClearConfirm = false
     @State private var clearResult: CacheClearResult?
-    /// 选择性清理勾选，默认全选。
-    @State private var selectedCache: Set<CacheCategory> = Set(CacheCategory.allCases)
+    /// 选择性清理勾选：默认勾选除临时目录外的项。临时目录含系统/
+    /// 分享/导入在途文件，默认不勾，避免一键清掉正在用的临时文件；
+    /// 用户仍可手动勾选清理。
+    @State private var selectedCache: Set<CacheCategory> =
+        Set(CacheCategory.allCases).subtracting([.temporary])
 
     var body: some View {
         GlassCard(title: L10n.t("settings.general", language),

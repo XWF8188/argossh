@@ -202,10 +202,20 @@ enum CommandParser {
             case "cdnym": config.cdnym = value
             case "name": config.name = value
             case "ippz": config.ippz = value
-            case "sub": config.subEnabled = true
-            case "subid": config.subid = value; config.subEnabled = true
-            case "subpt": config.subpt = value; config.subEnabled = true
-            case "argo": config.argoMode = value
+            case "sub":
+                // sub='' 是空值不是开启（官方开启写 sub='y'），不能误开订阅
+                if !value.isEmpty { config.subEnabled = true }
+            case "subid":
+                config.subid = value
+                if !value.isEmpty { config.subEnabled = true }
+            case "subpt":
+                config.subpt = value
+                if !value.isEmpty { config.subEnabled = true }
+            case "argo":
+                // argo 只认三个隧道协议；垃圾值忽略，不写进预设让部署校验/联动错乱
+                if ["vmpt", "vwpt", "vxpt"].contains(value) {
+                    config.argoMode = value
+                }
             case "agqc": config.agqcUDP = value == "y"
             case "agn": config.agn = value
             case "agk": config.agk = value
@@ -224,12 +234,14 @@ enum CommandParser {
             notes.append(L10n.cf("svc.trioExclusive", title))
             if config.argoMode.isEmpty { config.argoMode = keep }
         }
-        if !config.argoMode.isEmpty, !config.state(for: config.argoMode).enabled,
-           ProtocolCatalog.all.contains(where: { $0.variable == config.argoMode }) {
+        if !config.argoMode.isEmpty, !config.state(for: config.argoMode).enabled {
             var state = config.state(for: config.argoMode)
             state.enabled = true
             config.setState(state, for: config.argoMode)
         }
+        // 一个协议都没认出来（如只粘了 uuid='...'）不算解析成功：
+        // 返回 nil 让调用方保留现有配置，不拿空配置覆盖掉用户已选协议
+        guard !config.enabledVariables.isEmpty else { return nil }
         return Result(config: config, recognized: recognizedVars.count, notes: notes)
     }
 }
@@ -246,8 +258,9 @@ enum LinkExtractor {
         var seen = Set<String>()
 
         let schemePattern = schemes.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
-        // 节点链接 + http(s) 订阅链接；链接里不含空白和引号类字符
-        let pattern = "(?:\(schemePattern))://[^\\s\"'<>\\[\\]{}|]+|https?://[^\\s\"'<>\\[\\]{}|]+"
+        // 节点链接 + http(s) 订阅链接；链接里不含空白和引号类字符。
+        // 方括号不能排除：IPv6 主机写成 [::1]，排掉会把链接从 [ 处截断
+        let pattern = "(?:\(schemePattern))://[^\\s\"'<>{}|]+|https?://[^\\s\"'<>{}|]+"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
 
         let range = NSRange(text.startIndex..., in: text)
@@ -256,6 +269,12 @@ enum LinkExtractor {
             var link = String(text[matchRange])
             // 去掉句尾标点误吞
             while let last = link.last, "，。；、,.);".contains(last) {
+                link.removeLast()
+            }
+            // Markdown [文字](链接) 或句尾多吞的 ]：右括号多于左括号时削掉多余的，
+            // IPv6 的 [::1] 左右配平不受影响
+            while link.hasSuffix("]"),
+                  link.filter({ $0 == "]" }).count > link.filter({ $0 == "[" }).count {
                 link.removeLast()
             }
             // 脚本/生成器/证书脚本等说明链接不是节点，过滤掉
@@ -324,9 +343,12 @@ enum LinkExtractor {
         if let port = components?.port {
             parts.append(port == 443 || port == 80 ? L10n.cf("svc.portNamed", "\(port)") : L10n.cf("svc.port", "\(port)"))
         }
-        let query = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).compactMap { item in
-            item.value.map { (item.name.lowercased(), $0) }
-        })
+        // query 里同名参数重复出现（type=tcp&type=ws）不能崩：保留第一个
+        let query = Dictionary(
+            (components?.queryItems ?? []).compactMap { item in
+                item.value.map { (item.name.lowercased(), $0) }
+            },
+            uniquingKeysWith: { first, _ in first })
         if let type = query["type"], !type.isEmpty { parts.append(type) }
         if let security = query["security"], !security.isEmpty { parts.append(security) }
         let hostText = [components?.host ?? "", query["host"] ?? "", query["sni"] ?? ""].joined(separator: " ")

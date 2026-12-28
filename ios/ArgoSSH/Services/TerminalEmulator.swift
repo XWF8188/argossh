@@ -20,7 +20,9 @@ struct TerminalColor: Equatable {
         .init(r: 0x7E, g: 0xE0, b: 0xEA), .init(r: 0xFF, g: 0xFF, b: 0xFF),
     ]
     static func xterm256(_ n: Int) -> TerminalColor {
-        if n < 16 { return palette[max(0, n)] }
+        // 钳到 0...255：超界值（如 38;5;999）会让灰阶 UInt8 溢出/色块下标越界崩溃
+        let n = min(max(n, 0), 255)
+        if n < 16 { return palette[n] }
         if n >= 232 {
             let v = UInt8(8 + (n - 232) * 10)
             return .init(r: v, g: v, b: v)
@@ -61,22 +63,37 @@ final class TerminalEmulator {
     let scrollbackLimit = 2000
 
     init(cols: Int = 80, rows: Int = 24) {
-        self.cols = max(10, cols)
-        self.rows = max(4, rows)
+        self.cols = min(max(10, cols), 1000)
+        self.rows = min(max(4, rows), 500)
         self.screen = Array(repeating: Array(repeating: TerminalCell.blank, count: self.cols), count: self.rows)
         self.scrollBottom = self.rows - 1
     }
 
     func resize(cols newCols: Int, rows newRows: Int) {
-        let c = max(10, newCols), r = max(4, newRows)
+        let c = min(max(10, newCols), 1000), r = min(max(4, newRows), 500)
         guard c != cols || r != rows else { return }
-        var next = Array(repeating: Array(repeating: TerminalCell.blank, count: c), count: r)
-        for row in 0..<min(r, rows) {
-            for col in 0..<min(c, cols) { next[row][col] = screen[row][col] }
+        screen = Self.resized(screen, cols: c, rows: r)
+        // 备用屏幕的保存画面同步缩放：不缩放的话退出 vim 恢复旧尺寸，
+        // 之后 put/清行按新 cols/rows 下标访问旧数组会越界崩溃
+        if let saved = savedScreen {
+            savedScreen = Self.resized(saved, cols: c, rows: r)
         }
-        screen = next; cols = c; rows = r
+        cols = c; rows = r
         scrollTop = 0; scrollBottom = r - 1
         cursorRow = min(cursorRow, r - 1); cursorCol = min(cursorCol, c - 1)
+        savedCursor = (min(savedCursor.row, r - 1), min(savedCursor.col, c - 1))
+    }
+
+    private static func resized(_ grid: [[TerminalCell]],
+                                cols: Int, rows: Int) -> [[TerminalCell]] {
+        var next = Array(repeating: Array(repeating: TerminalCell.blank, count: cols),
+                         count: rows)
+        for row in 0..<min(rows, grid.count) {
+            for col in 0..<min(cols, grid[row].count) {
+                next[row][col] = grid[row][col]
+            }
+        }
+        return next
     }
 
     /// 全部可见行（回滚+屏幕），尾部空行裁掉但保留光标行。
@@ -228,9 +245,11 @@ final class TerminalEmulator {
             paramBytes.removeFirst()
         }
         let paramText = String(decoding: paramBytes, as: UTF8.self)
+        // 参数钳到 0...10000：恶意/损坏输出给天文数字时，
+        // 光标加法溢出、插删行循环天文次数都会崩或卡死
         let params = paramText.isEmpty ? [] : paramText
             .split(separator: ";", omittingEmptySubsequences: false)
-            .map { Int($0) ?? 0 }
+            .map { min(max(Int($0) ?? 0, 0), 10_000) }
         func p(_ index: Int, _ fallback: Int) -> Int {
             index < params.count && params[index] != 0 ? params[index] : fallback
         }
@@ -266,12 +285,12 @@ final class TerminalEmulator {
             default: clearRow(cursorRow)
             }
         case "L":
-            for _ in 0..<p(0, 1) where cursorRow <= scrollBottom {
+            for _ in 0..<min(p(0, 1), rows) where cursorRow <= scrollBottom {
                 screen.remove(at: scrollBottom)
                 screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: cursorRow)
             }
         case "M":
-            for _ in 0..<p(0, 1) where cursorRow <= scrollBottom {
+            for _ in 0..<min(p(0, 1), rows) where cursorRow <= scrollBottom {
                 screen.remove(at: cursorRow)
                 screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollBottom)
             }
@@ -288,13 +307,18 @@ final class TerminalEmulator {
                     ? screen[cursorRow][col - count] : .blank
             }
         case "S":
-            for _ in 0..<p(0, 1) {
+            for _ in 0..<min(p(0, 1), rows) {
                 let removed = screen.remove(at: scrollTop)
-                if scrollTop == 0 && savedScreen == nil { scrollback.append(removed) }
+                if scrollTop == 0 && savedScreen == nil {
+                    scrollback.append(removed)
+                    if scrollback.count > scrollbackLimit {
+                        scrollback.removeFirst(scrollback.count - scrollbackLimit)
+                    }
+                }
                 screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollBottom)
             }
         case "T":
-            for _ in 0..<p(0, 1) {
+            for _ in 0..<min(p(0, 1), rows) {
                 screen.remove(at: scrollBottom)
                 screen.insert(Array(repeating: TerminalCell.blank, count: cols), at: scrollTop)
             }
@@ -322,7 +346,8 @@ final class TerminalEmulator {
                         screen = Array(repeating: Array(repeating: TerminalCell.blank, count: cols), count: rows)
                         cursorRow = 0; cursorCol = 0
                     } else if !entering, let saved = savedScreen {
-                        screen = saved
+                        // 兜底：保存画面尺寸与当前不一致时先缩放再恢复，防下标越界
+                        screen = Self.resized(saved, cols: cols, rows: rows)
                         savedScreen = nil
                         cursorRow = min(savedCursor.row, rows - 1)
                         cursorCol = min(savedCursor.col, cols - 1)

@@ -77,6 +77,9 @@ final class AppLogStore: ObservableObject {
 
     private let lock = NSLock()
     private var storedEntries: [AppLogEntry] = []
+    /// 变更序号：publish 乱序到达主线程时丢弃旧快照，不让界面回退到旧日志
+    private var mutationGeneration = 0
+    private var publishedGeneration = 0
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -110,61 +113,84 @@ final class AppLogStore: ObservableObject {
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"]
                 as? String ?? "")
         lock.lock()
-        // 状态探测每 10 秒一次：同一服务器同一错误 5 分钟内只记一条，
-        // 免得离线服务器把 500 条上限刷满、挤掉其它日志。
+        // 状态探测每 10 秒一次：同一类（分类+操作+服务器+错误码）失败
+        // 5 分钟内只记一条，免得离线服务器把 500 条上限刷满、挤掉其它日志。
+        // 按类查窗口内任意一条，不只看最后一条——多台服务器/其它日志
+        // 交错写入时只看尾条会漏去重，照样刷满。
         if operation == "ssh.status", success == false,
-           let last = storedEntries.last,
-           last.operation == operation, last.serverName == entry.serverName,
-           last.errorCode == entry.errorCode,
-           date.timeIntervalSince(last.date) < 300 {
+           let duplicate = storedEntries.last(where: {
+               $0.category == category && $0.operation == operation
+                   && $0.serverName == entry.serverName
+                   && $0.errorCode == entry.errorCode
+                   && $0.success == false
+                   && abs(date.timeIntervalSince($0.date)) < 300
+           }) {
             lock.unlock()
-            return last
+            return duplicate
         }
         storedEntries.append(entry)
         if storedEntries.count > Self.maxEntries {
             storedEntries.removeFirst(storedEntries.count - Self.maxEntries)
         }
         let snapshot = storedEntries
-        lock.unlock()
+        // 持锁持久化（串行化）：并发 record/clear/reload 的落盘顺序
+        // 与内存顺序一致，不会出现旧快照后落盘盖掉新日志、
+        // clear 后被在途 persist 复活、恢复后被旧 persist 盖回。
         persist(snapshot)
-        publish(snapshot)
+        mutationGeneration += 1
+        let generation = mutationGeneration
+        lock.unlock()
+        publish(snapshot, generation: generation)
         return entry
     }
 
     /// 备份恢复后热刷新：重读 defaults 里的日志条目。
     func reloadFromDefaults() {
+        // 读 defaults 与换内存同锁：不和在途 persist 交错，
+        // 读到的要么是恢复后的新值，要么 persist 已先落盘完毕。
+        lock.lock()
         var loaded: [AppLogEntry] = []
         if let data = defaults.data(forKey: Self.storageKey),
            let decoded = try? JSONDecoder().decode([AppLogEntry].self, from: data) {
             loaded = Array(decoded.suffix(Self.maxEntries))
         }
-        lock.lock()
         storedEntries = loaded
+        mutationGeneration += 1
+        let generation = mutationGeneration
         lock.unlock()
-        publish(loaded)
+        publish(loaded, generation: generation)
     }
 
     func clear() {
         lock.lock()
         storedEntries = []
-        lock.unlock()
         defaults.removeObject(forKey: Self.storageKey)
-        publish([])
+        mutationGeneration += 1
+        let generation = mutationGeneration
+        lock.unlock()
+        publish([], generation: generation)
     }
 
+    /// 调用方必须持 lock（串行持久化，见 record）。
     private func persist(_ snapshot: [AppLogEntry]) {
         if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: Self.storageKey)
         }
     }
 
-    private func publish(_ snapshot: [AppLogEntry]) {
+    private func publish(_ snapshot: [AppLogEntry], generation: Int) {
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let stale = generation < self.publishedGeneration
+            if !stale { self.publishedGeneration = generation }
+            self.lock.unlock()
+            if !stale { self.entries = snapshot }
+        }
         if Thread.isMainThread {
-            entries = snapshot
+            apply()
         } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.entries = snapshot
-            }
+            DispatchQueue.main.async(execute: apply)
         }
     }
 

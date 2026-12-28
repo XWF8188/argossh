@@ -7,7 +7,6 @@ struct ServerListView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @State private var editingServer: ServerProfile?
     @State private var isAdding = false
-    @State private var refreshToken = 0
     @State private var pendingDelete: ServerProfile?
     @State private var isReordering = false
 
@@ -182,7 +181,7 @@ struct ServerListView: View {
 
             GlassDivider()
 
-            ServerStatusSection(server: server, refreshToken: refreshToken)
+            ServerStatusSection(server: server)
         }
         .padding(GlassTheme.cardPadding)
         .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
@@ -220,9 +219,13 @@ struct ServerEditView: View {
     private let privateKeyEditorMinHeight: CGFloat = 110
 
     private let isNew: Bool
+    /// 进编辑页时的原始服务器：删除按它执行，草稿里改过但未保存的
+    /// host/端口不影响预设与主机密钥的清理对象。
+    private let originalServer: ServerProfile
 
     init(server: ServerProfile, isNew: Bool) {
         self.isNew = isNew
+        self.originalServer = server
         _draft = State(initialValue: server)
         _portText = State(initialValue: String(server.port))
         _password = State(initialValue: isNew ? "" : (KeychainStore.password(for: server.id) ?? ""))
@@ -393,8 +396,8 @@ struct ServerEditView: View {
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog(L10n.t("servers.deleteTitle", language), isPresented: $showDeleteConfirm, titleVisibility: .visible) {
                 Button(L10n.t("common.delete", language), role: .destructive) {
-                    store.delete(draft)
-                    PresetStore.delete(server: draft)
+                    store.delete(originalServer)
+                    PresetStore.delete(server: originalServer)
                     dismiss()
                 }
                 Button(L10n.t("common.cancel", language), role: .cancel) {}

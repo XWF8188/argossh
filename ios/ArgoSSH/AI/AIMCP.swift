@@ -529,8 +529,17 @@ enum AIMCPToolDefinitions {
         if let data = tool.inputSchemaJSON.data(using: .utf8),
            var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if obj["type"] == nil { obj["type"] = "object" }
-            if obj["type"] as? String == "object", obj["properties"] == nil {
+            // type 不是 object（如 string/array）或 properties 不是对象：
+            // 三协议都会拒整份请求，兜底空对象 schema 而不是透传坏 schema
+            guard obj["type"] as? String == "object" else {
+                return ["type": "object", "properties": [String: Any]()]
+            }
+            if !(obj["properties"] is [String: Any]) {
                 obj["properties"] = [String: Any]()
+            }
+            if let required = obj["required"],
+               !(required is [String]) {
+                obj.removeValue(forKey: "required")
             }
             return obj
         }
@@ -572,9 +581,11 @@ enum AIMCPToolDefinitions {
 
 // MARK: - 重定向守卫（令牌只发给确切地址）
 
-/// URLSession 跟随重定向时，跨 origin 或 https 降 http 必须剥掉
-/// Authorization 与 Mcp-Session-Id——令牌只属于配置里那个确切地址，
-/// 服务器一个 302 不能把令牌带到别的域名/明文链路上。同 origin 保留。
+/// URLSession 跟随重定向时，跨 origin 或 https 降 http 直接拒绝跟随
+/// （旧做法是剥掉 Authorization 与 Mcp-Session-Id 后继续跟随，但请求体
+/// 里的工具参数仍会被带到别的地址）——令牌与参数只属于配置里那个
+/// 确切地址，服务器一个 302 不能把它们带到别的域名/明文链路上。
+/// 同 origin 重定向照常跟随。
 enum AIMCPRedirectGuard {
     static func shouldStripCredentials(original: URL, redirect: URL) -> Bool {
         if redirect.user != nil || redirect.password != nil { return true }
@@ -595,14 +606,14 @@ final class AIMCPRedirectDelegate: NSObject, URLSessionTaskDelegate {
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        var request = request
         if let original = task.originalRequest?.url, let redirect = request.url,
            AIMCPRedirectGuard.shouldStripCredentials(original: original,
                                                      redirect: redirect) {
-            request.setValue(nil, forHTTPHeaderField: "Authorization")
-            request.setValue(nil, forHTTPHeaderField: "Mcp-Session-Id")
+            // 拒绝跟随：URLSession 把 3xx 响应本身交回，checkHTTP 明说
+            completionHandler(nil)
+        } else {
+            completionHandler(request)
         }
-        completionHandler(request)
     }
 }
 
@@ -623,7 +634,7 @@ final class AIMCPClient {
     init(server: AIMCPServerConfig, token: String, timeoutSeconds: Int = 30) {
         self.server = server
         self.token = token
-        self.timeoutSeconds = max(timeoutSeconds, 5)
+        self.timeoutSeconds = min(max(timeoutSeconds, 5), 3600)
     }
 
     private func makeSession() -> URLSession {
@@ -634,7 +645,7 @@ final class AIMCPClient {
         config.httpShouldUsePipelining = false
         config.timeoutIntervalForRequest = TimeInterval(timeoutSeconds)
         config.timeoutIntervalForResource = TimeInterval(timeoutSeconds)
-        // 重定向守卫：跨 origin / https 降 http 时剥 Authorization 与会话 ID
+        // 重定向守卫：跨 origin / https 降 http 时拒绝跟随
         return URLSession(configuration: config, delegate: AIMCPRedirectDelegate(),
                           delegateQueue: nil)
     }
@@ -680,7 +691,10 @@ final class AIMCPClient {
         let (data, response) = try await send(
             body: body, retryOnConnectionLost: method != "tools/call")
         if let http = response as? HTTPURLResponse, http.statusCode == 404,
-           sessionID != nil, allowSessionRetry, method != "initialize" {
+           sessionID != nil, allowSessionRetry, method != "initialize",
+           method != "tools/call" {
+            // tools/call 不在此重发：404 也可能是工具已执行/路径问题，
+            // 重发有重复执行风险，与断线不重发同一口径。
             // 会话被服务器回收：清掉旧会话，重新握手后重试这一次
             sessionID = nil
             initialized = false

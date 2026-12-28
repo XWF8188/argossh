@@ -47,6 +47,11 @@ struct AIClient {
     }
 
     private func makeSession() -> URLSession {
+        // 跨 origin 重定向直接拒绝（scheme/主机/端口任一变化都算跨，
+        // 含同主机 http->https）：Authorization 虽会被系统剥掉，
+        // x-api-key 等自定义头不会，令牌只发给配置里那个确切地址。
+        // 同 origin 重定向照常跟随。
+        // 调用方用完 finishTasksAndInvalidate，免得 delegate 被 session 留住。
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
         if settings.socks5Enabled {
@@ -63,7 +68,9 @@ struct AIClient {
             }
             config.connectionProxyDictionary = proxy
         }
-        return URLSession(configuration: config)
+        return URLSession(configuration: config,
+                          delegate: AIClientRedirectDelegate(),
+                          delegateQueue: nil)
     }
 
     private func makeRequest(url: URL, method: String = "POST") -> URLRequest {
@@ -105,7 +112,9 @@ struct AIClient {
         guard let url = provider.endpoint("models") else {
             throw AIClientError(message: L10n.cf("client.baseURLInvalid", provider.baseURL))
         }
-        let (data, response) = try await makeSession().data(for: makeRequest(url: url, method: "GET"))
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: makeRequest(url: url, method: "GET"))
         try checkHTTP(response, data: data)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = obj["data"] as? [[String: Any]] else {
@@ -152,7 +161,9 @@ struct AIClient {
         var req = makeRequest(url: url)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         req.timeoutInterval = 30
-        let (data, response) = try await makeSession().data(for: req)
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: req)
         try checkHTTP(response, data: data)
     }
 
@@ -431,7 +442,9 @@ struct AIClient {
 
         var req = makeRequest(url: url)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, response) = try await makeSession().bytes(for: req)
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (bytes, response) = try await session.bytes(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes { data.append(byte); if data.count > 500 { break } }
@@ -440,12 +453,30 @@ struct AIClient {
 
         var toolAccum: [Int: AIToolCall] = [:]
         var sawStreamEnd = false
+        var eventName = ""
         for try await line in bytes.lines {
+            if line.hasPrefix("event:") {
+                eventName = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            if line.isEmpty { eventName = ""; continue }
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             if payload == "[DONE]" { sawStreamEnd = true; break }
             guard let data = payload.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                if eventName == "error" {
+                    throw AIClientError(message: payload)
+                }
+                continue
+            }
+            // 服务端中途报错（event: error 或 data 带 error 对象）是明确失败，
+            // 不是断流：抛 AIClientError 明说，不走网络中断自动重试。
+            if eventName == "error"
+                || (obj["error"] != nil && !(obj["error"] is NSNull))
+                || obj["type"] as? String == "error" {
+                throw AIClientError(message: sseErrorMessage(obj))
+            }
             if let usage = obj["usage"] as? [String: Any] {
                 continuation.yield(.usage(parseOpenAIUsage(usage)))
             }
@@ -522,6 +553,11 @@ struct AIClient {
             case .system: break
             }
         }
+        // Anthropic 要求首条消息为 user：旧版 /compact 摘要以 assistant
+        // 开头会被拒，发送前把开头的 assistant 归一为 user（新摘要已是 user）。
+        if messages.first?["role"] as? String == "assistant" {
+            messages[0]["role"] = "user"
+        }
         // Anthropic 接口 max_tokens 必填：「无限制」按 16384 发送；
         // 开 extended thinking 时预算必须小于 max_tokens，且温度只能为 1（不发送）。
         let thinkingBudget = settings.reasoningEffort.anthropicThinkingBudget
@@ -546,7 +582,9 @@ struct AIClient {
 
         var req = makeRequest(url: url)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, response) = try await makeSession().bytes(for: req)
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (bytes, response) = try await session.bytes(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes { data.append(byte); if data.count > 500 { break } }
@@ -556,12 +594,27 @@ struct AIClient {
         var usage = TokenUsage()
         var sawStreamEnd = false
         var toolAccum: [Int: AIToolCall] = [:]
+        var eventName = ""
         for try await line in bytes.lines {
+            if line.hasPrefix("event:") {
+                eventName = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            if line.isEmpty { eventName = ""; continue }
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             guard let data = payload.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = obj["type"] as? String else { continue }
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                if eventName == "error" {
+                    throw AIClientError(message: payload)
+                }
+                continue
+            }
+            // Anthropic 中途 error 事件：明确失败明说，不当断流自动重试
+            if eventName == "error" || obj["type"] as? String == "error" {
+                throw AIClientError(message: sseErrorMessage(obj))
+            }
+            guard let type = obj["type"] as? String else { continue }
             switch type {
             case "message_stop":
                 sawStreamEnd = true
@@ -660,7 +713,9 @@ struct AIClient {
 
         var req = makeRequest(url: url)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, response) = try await makeSession().bytes(for: req)
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        let (bytes, response) = try await session.bytes(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes { data.append(byte); if data.count > 500 { break } }
@@ -725,6 +780,22 @@ struct AIClient {
         if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
     }
 
+    /// SSE error 事件的错误文案提取（OpenAI/Anthropic 共用）：
+    /// error 为对象取 message，为字符串直接用，都没有给通用文案。
+    private func sseErrorMessage(_ obj: [String: Any]) -> String {
+        if let error = obj["error"] as? [String: Any],
+           let message = error["message"] as? String, !message.isEmpty {
+            return message
+        }
+        if let error = obj["error"] as? String, !error.isEmpty {
+            return error
+        }
+        if let message = obj["message"] as? String, !message.isEmpty {
+            return message
+        }
+        return L10n.c("client.responsesFailed")
+    }
+
     private func parseResponsesUsage(_ usage: [String: Any]) -> TokenUsage {
         var u = TokenUsage()
         u.inputTokens = usage["input_tokens"] as? Int ?? 0
@@ -733,5 +804,24 @@ struct AIClient {
             u.cachedInputTokens = details["cached_tokens"] as? Int ?? 0
         }
         return u
+    }
+}
+
+/// AI 服务商请求的重定向守卫：跨 origin（scheme/主机/端口任一变化）
+/// 或重定向地址内嵌凭据时拒绝跟随，API Key 不被 302 带到别的地址。
+/// 判定复用 MCP 的 origin 比对逻辑；拒绝后 URLSession 把 3xx 响应
+/// 本身交回调用方，由 checkHTTP/状态检查按 HTTP 错误明说。
+final class AIClientRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        if let original = task.originalRequest?.url, let redirect = request.url,
+           AIMCPRedirectGuard.shouldStripCredentials(original: original,
+                                                     redirect: redirect) {
+            completionHandler(nil)
+        } else {
+            completionHandler(request)
+        }
     }
 }

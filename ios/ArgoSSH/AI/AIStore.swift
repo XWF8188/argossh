@@ -15,6 +15,9 @@ final class AIStore: ObservableObject {
     @Published var modelUsageStats: [ModelUsageStat] = []   // 全局按模型累计用量（v1.1.3 起，删会话不清）
 
     private let defaults: UserDefaults
+    /// 已删除会话的墓碑：删除后旧引擎的在途任务再 upsert 也不复活。
+    /// 备份恢复 reload 时清空（恢复回来的同 id 会话照常入库）。
+    private var deletedConversationIDs: Set<UUID> = []
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -66,6 +69,7 @@ final class AIStore: ObservableObject {
     }
 
     func upsertConversation(_ conversation: AIConversation) {
+        guard !deletedConversationIDs.contains(conversation.id) else { return }
         // 落盘前清空助手占位（工具轮次正文为空的残留气泡不进历史）
         var sanitized = conversation
         sanitized.removeEmptyAssistantPlaceholders()
@@ -112,6 +116,7 @@ final class AIStore: ObservableObject {
     }
 
     func deleteConversation(_ conversation: AIConversation) {
+        deletedConversationIDs.insert(conversation.id)
         conversations.removeAll { $0.id == conversation.id }
         openChatIDs.removeAll { $0 == conversation.id }
         save()
@@ -363,6 +368,9 @@ final class AIStore: ObservableObject {
     func fetchMCPTools() async -> (resolved: [AIMCPResolvedTool], failures: [String]) {
         let servers = enabledMCPServers
         guard !servers.isEmpty else { return ([], []) }
+        // 拉取时快照：回程时逐台比对，期间改了地址/令牌或被停用/删除的，
+        // 拉到的清单不记到新配置头上、本轮不用（防旧地址清单给新地址背书）。
+        let tokenSnapshot = servers.map { mcpToken(for: $0) }
         let results = await withTaskGroup(
             of: (Int, [AIMCPTool]?, String?).self
         ) { group in
@@ -389,13 +397,23 @@ final class AIStore: ObservableObject {
         for (index, tools, failure) in results {
             if let tools {
                 let snapshot = servers[index]
-                guard let gated = applyMCPToolListGate(serverID: snapshot.id,
-                                                       tools: tools) else {
+                guard let current = mcpServers.first(where: { $0.id == snapshot.id })
+                else {
                     failures.append(L10n.cf("store.mcpDeletedDuringFetch", snapshot.name))
                     continue
                 }
-                if !gated.server.isEnabled {
+                if !current.isEnabled {
                     failures.append(L10n.cf("store.mcpDisabledDuringFetch", snapshot.name))
+                    continue
+                }
+                if current.url != snapshot.url
+                    || mcpToken(for: current) != tokenSnapshot[index] {
+                    failures.append(L10n.cf("store.mcpListChanged", snapshot.name))
+                    continue
+                }
+                guard let gated = applyMCPToolListGate(serverID: snapshot.id,
+                                                       tools: tools) else {
+                    failures.append(L10n.cf("store.mcpDeletedDuringFetch", snapshot.name))
                     continue
                 }
                 switch gated.decision {
@@ -439,38 +457,87 @@ final class AIStore: ObservableObject {
     /// 免得恢复后还要重启 App、或旧内存下一次 save 把恢复数据盖回去。
     func reloadFromDefaults() { load() }
 
+    /// 解码失败时保留原始数据：原样备份到 <key>.undecodable-backup
+    /// （已有不同备份时另存带时间戳的键，已有相同备份不重复写），
+    /// 之后内存里的空/残缺值再 save 也不会把原始数据彻底冲掉。
+    private func preserveUndecodable(key: String, data: Data) {
+        let base = key + ".undecodable-backup"
+        for (existingKey, value) in defaults.dictionaryRepresentation()
+        where existingKey.hasPrefix(base) {
+            if let existing = value as? Data, existing == data { return }
+        }
+        if defaults.data(forKey: base) == nil {
+            defaults.set(data, forKey: base)
+        } else {
+            let stamped = base + "." + String(Int(Date().timeIntervalSince1970))
+            defaults.set(data, forKey: stamped)
+        }
+    }
+
+    /// 读一个 JSON 数组键：键不存在返回 nil；整表解码失败时先备份原始
+    /// 数据，再逐条容错解码，能救回的条目保留、坏条目跳过，
+    /// 不因一条坏数据清空整表后又被 save 覆盖。
+    private func decodeList<T: Decodable>(key: String) -> [T]? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        if let decoded = try? JSONDecoder().decode([T].self, from: data) {
+            return decoded
+        }
+        preserveUndecodable(key: key, data: data)
+        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return [] }
+        var salvaged: [T] = []
+        for element in raw {
+            if let wrapped = try? JSONSerialization.data(withJSONObject: [element]),
+               let decoded = try? JSONDecoder().decode([T].self, from: wrapped),
+               let first = decoded.first {
+                salvaged.append(first)
+            }
+        }
+        return salvaged
+    }
+
+    /// 读一个 JSON 对象键：键不存在或解码失败返回 nil，
+    /// 解码失败时原始数据先备份（见 preserveUndecodable）。
+    private func decodeObject<T: Decodable>(key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        if let decoded = try? JSONDecoder().decode(T.self, from: data) {
+            return decoded
+        }
+        preserveUndecodable(key: key, data: data)
+        return nil
+    }
+
     private func load() {
         providers = []
         activeProviderID = nil
         settings = AIChatSettings()
         conversations = []
+        skills = []
         sentMessages = []
         memories = []
         mcpServers = []
         openChatIDs = []
         modelUsageStats = []
-        if let data = defaults.data(forKey: "ai.providers.v1"),
-           let decoded = try? JSONDecoder().decode([AIProviderConfig].self, from: data) {
-            providers = decoded
-        }
+        deletedConversationIDs = []
+        providers = (decodeList(key: "ai.providers.v1") as [AIProviderConfig]?) ?? []
         if let raw = defaults.string(forKey: "ai.activeProviderID") {
-            activeProviderID = UUID(uuidString: raw)
-        }
-        if let data = defaults.data(forKey: "ai.settings.v1"),
-           let decoded = try? JSONDecoder().decode(AIChatSettings.self, from: data) {
-            settings = decoded
-        }
-        if let data = defaults.data(forKey: "ai.conversations.v1"),
-           let decoded = try? JSONDecoder().decode([AIConversation].self, from: data) {
-            // 加载时过滤历史空助手占位；清完只剩本地提示/空的会话不进历史列表
-            conversations = decoded.compactMap { conversation in
-                var c = conversation
-                c.removeEmptyAssistantPlaceholders()
-                return c.messages.allSatisfy(\.isLocalOnly) ? nil : c
+            if let parsed = UUID(uuidString: raw) {
+                activeProviderID = parsed
+            } else {
+                preserveUndecodable(key: "ai.activeProviderID",
+                                    data: Data(raw.utf8))
             }
         }
-        if let data = defaults.data(forKey: "ai.skills.v1"),
-           let decoded = try? JSONDecoder().decode([AISkill].self, from: data), !decoded.isEmpty {
+        settings = (decodeObject(key: "ai.settings.v1") as AIChatSettings?) ?? AIChatSettings()
+        // 加载时过滤历史空助手占位；清完只剩本地提示/空的会话不进历史列表
+        conversations = (decodeList(key: "ai.conversations.v1")
+            ?? [AIConversation]()).compactMap { conversation in
+            var c = conversation
+            c.removeEmptyAssistantPlaceholders()
+            return c.messages.allSatisfy(\.isLocalOnly) ? nil : c
+        }
+        if let decoded: [AISkill] = decodeList(key: "ai.skills.v1"),
+           !decoded.isEmpty {
             skills = decoded
             // 内置技能升级刷新文案、保留用户开关；新内置技能（如呼叫 Muse）自动补入且默认启用
             for (offset, builtIn) in AISkill.builtIns.enumerated() {
@@ -486,26 +553,11 @@ final class AIStore: ObservableObject {
         } else {
             skills = AISkill.builtIns
         }
-        if let data = defaults.data(forKey: "ai.sentMessages.v1"),
-           let decoded = try? JSONDecoder().decode([AISentMessage].self, from: data) {
-            sentMessages = decoded
-        }
-        if let data = defaults.data(forKey: "ai.memories.v1"),
-           let decoded = try? JSONDecoder().decode([AIMemoryEntry].self, from: data) {
-            memories = decoded
-        }
-        if let data = defaults.data(forKey: "ai.mcpServers.v1"),
-           let decoded = try? JSONDecoder().decode([AIMCPServerConfig].self, from: data) {
-            mcpServers = decoded
-        }
-        if let data = defaults.data(forKey: "ai.openChatIDs.v1"),
-           let decoded = try? JSONDecoder().decode([UUID].self, from: data) {
-            openChatIDs = decoded
-        }
-        if let data = defaults.data(forKey: "ai.usageStats.v1"),
-           let decoded = try? JSONDecoder().decode([ModelUsageStat].self, from: data) {
-            modelUsageStats = decoded
-        }
+        sentMessages = (decodeList(key: "ai.sentMessages.v1") as [AISentMessage]?) ?? []
+        memories = (decodeList(key: "ai.memories.v1") as [AIMemoryEntry]?) ?? []
+        mcpServers = (decodeList(key: "ai.mcpServers.v1") as [AIMCPServerConfig]?) ?? []
+        openChatIDs = (decodeList(key: "ai.openChatIDs.v1") as [UUID]?) ?? []
+        modelUsageStats = (decodeList(key: "ai.usageStats.v1") as [ModelUsageStat]?) ?? []
     }
 
     private func save() {

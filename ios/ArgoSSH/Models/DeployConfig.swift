@@ -133,16 +133,17 @@ enum PresetStore {
     private static let legacyKey = "deployPreset.v1"
     private static func key(for serverID: UUID) -> String { "deployPreset.v2.\(serverID.uuidString)" }
 
+    /// 读一份预设：键不存在/损坏返回 nil，与「存了空配置」严格区分——
+    /// 空配置是用户明确清空的墓碑，读到就返回空，绝不回退旧兜底复活。
+    private static func storedConfig(forKey key: String) -> DeployConfig? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(DeployConfig.self, from: data)
+    }
+
     static func load(serverID: UUID) -> DeployConfig {
         // 只认本机专属预设。旧的全局预设会让新服务器串到置顶那台的命令，已废弃并清掉
         UserDefaults.standard.removeObject(forKey: legacyKey)
-        for k in [key(for: serverID)] {
-            if let data = UserDefaults.standard.data(forKey: k),
-               let config = try? JSONDecoder().decode(DeployConfig.self, from: data) {
-                return config
-            }
-        }
-        return DeployConfig()
+        return storedConfig(forKey: key(for: serverID)) ?? DeployConfig()
     }
 
     static func save(_ config: DeployConfig, serverID: UUID) {
@@ -150,27 +151,47 @@ enum PresetStore {
         UserDefaults.standard.set(data, forKey: key(for: serverID))
     }
 
-    // 按主机地址再存一份兜底：服务器条目重建/ID 变化时预设不丢
+    // 按「用户名@主机:端口」再存一份兜底：服务器条目重建/ID 变化时预设不丢。
+    // 键里带用户名：同主机不同账号是两台逻辑服务器，预设（含 agk）不能串。
+    // 用户名/主机做百分号编码防分隔符歧义（如用户名本身带 @ 或冒号）。
     private static func hostKey(for server: ServerProfile) -> String {
+        "deployPreset.v4.\(escaped(server.username))@\(escaped(server.host.lowercased())):\(server.port)"
+    }
+    /// 旧兜底键（只有主机:端口）：只读迁移，save/delete 时清掉。
+    private static func legacyHostKey(for server: ServerProfile) -> String {
         "deployPreset.v3.\(server.host):\(server.port)"
+    }
+    private static func escaped(_ text: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._")
+        return text.trimmingCharacters(in: .whitespaces)
+            .addingPercentEncoding(withAllowedCharacters: allowed) ?? text
     }
 
     static func load(server: ServerProfile) -> DeployConfig {
-        for k in [key(for: server.id), hostKey(for: server)] {
-            if let data = UserDefaults.standard.data(forKey: k),
-               let config = try? JSONDecoder().decode(DeployConfig.self, from: data),
-               !config.enabledVariables.isEmpty {
-                return config
-            }
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+        // ID 份存在就以它为准，哪怕是空配置（用户已清空），不回退兜底
+        if let config = storedConfig(forKey: key(for: server.id)) {
+            return config
         }
-        return load(serverID: server.id)
+        // 兜底份同理：存在（含空墓碑）就以它为准；新键优先，旧键迁移兼容
+        if let config = storedConfig(forKey: hostKey(for: server)) {
+            return config
+        }
+        if let config = storedConfig(forKey: legacyHostKey(for: server)) {
+            return config
+        }
+        return DeployConfig()
     }
 
     static func save(_ config: DeployConfig, server: ServerProfile) {
         save(config, serverID: server.id)
-        guard !config.enabledVariables.isEmpty,
-              let data = try? JSONEncoder().encode(config) else { return }
+        guard let data = try? JSONEncoder().encode(config) else { return }
+        // 兜底份无条件同步写入，空配置也写（墓碑）：以前空配置不写兜底，
+        // 旧兜底残留，清空/重置后下次打开旧预设（含 agk）又复活。
         UserDefaults.standard.set(data, forKey: hostKey(for: server))
+        // 迁移完成：旧键清掉，免得之后清空了新键、旧键又把预设带回来
+        UserDefaults.standard.removeObject(forKey: legacyHostKey(for: server))
     }
 
     static func delete(serverID: UUID) {
@@ -178,10 +199,11 @@ enum PresetStore {
     }
 
     /// 删服务器时连主机兜底预设一起删：预设里有固定 Token（agk），
-    /// 只删 ID 份会让同主机重加时把旧 Token 带回来。
+    /// 只删 ID 份会让同主机重加时把旧 Token 带回来。旧键一并删。
     static func delete(server: ServerProfile) {
         delete(serverID: server.id)
         UserDefaults.standard.removeObject(forKey: hostKey(for: server))
+        UserDefaults.standard.removeObject(forKey: legacyHostKey(for: server))
     }
 
     /// 全部部署预设里已知的真实凭据（uuid / subid / agk），供出站脱敏精确打码：

@@ -48,6 +48,20 @@ final class AIChatEngine: ObservableObject {
     private var mcpConfirmedThisTurn = false
     /// 递增令牌：用户停止/新发消息后，旧的延迟自动重试作废
     private var retryGeneration = 0
+    /// 引擎代次：stop/新一轮/compact 时递增。在途旧任务落盘、改状态、
+    /// 弹确认前都比对代次，删除/恢复/clear 后旧任务不复活会话、
+    /// 不清掉新一轮的 isStreaming/isCompacting。
+    private var generation = 0
+
+    private func isCurrentGeneration(_ gen: Int) -> Bool {
+        gen == generation && !Task.isCancelled
+    }
+
+    /// 代次守卫落盘：旧任务的 upsert 直接丢弃。
+    private func upsertIfCurrent(ai: AIStore, generation gen: Int) {
+        guard gen == generation else { return }
+        ai.upsertConversation(conversation)
+    }
 
     private struct TurnContext {
         weak var ai: AIStore?
@@ -80,10 +94,13 @@ final class AIChatEngine: ObservableObject {
 
     func stop() {
         retryGeneration += 1
+        generation += 1
         pendingAutoRetry = false
         canRetry = false
         streamTask?.cancel()
+        streamTask = nil
         isStreaming = false
+        isCompacting = false
         backgroundKeeper.end()
         resolveConfirm(false)
     }
@@ -91,7 +108,7 @@ final class AIChatEngine: ObservableObject {
     /// 用户点「重试」：只重新发模型请求续接，历史里的工具结果保留，
     /// 已执行的服务器命令绝不重跑。
     func retry() {
-        guard !isStreaming else { return }
+        guard !isStreaming, !isCompacting else { return }
         pendingAutoRetry = false
         autoRetriedThisTurn = false
         appWasBackgroundedThisTurn = false
@@ -110,13 +127,18 @@ final class AIChatEngine: ObservableObject {
             return
         }
         let original = conversation.messages
+        generation += 1
+        let gen = generation
         isCompacting = true
         errorMessage = nil
         backgroundKeeper.begin(name: "AICompact")
         streamTask = Task {
             defer {
-                isCompacting = false
-                backgroundKeeper.end()
+                // 旧任务收尾不清新一轮的状态（stop 已清过，这里只清自己的）
+                if gen == generation {
+                    isCompacting = false
+                    backgroundKeeper.end()
+                }
             }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
@@ -131,24 +153,27 @@ final class AIChatEngine: ObservableObject {
                     switch event {
                     case .textDelta(let delta): summary += delta
                     case .usage(let usage):
-                        conversation.usage.add(usage)
-                        ai.recordUsage(provider: provider, usage: usage)
+                        if isCurrentGeneration(gen) {
+                            conversation.usage.add(usage)
+                            ai.recordUsage(provider: provider, usage: usage)
+                        }
                     default: break
                     }
                 }
             } catch {
-                if !(error is CancellationError) {
+                if gen == generation, !(error is CancellationError) {
                     errorMessage = L10n.cf("chat.compact.failed", error.localizedDescription)
                 }
                 return
             }
+            guard isCurrentGeneration(gen) else { return }
             guard !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 errorMessage = L10n.c("chat.compact.noSummary")
                 return
             }
             conversation.messages = AICompactLogic.replacedMessages(summary: summary)
             conversation.contextTokens = 0
-            ai.upsertConversation(conversation)
+            upsertIfCurrent(ai: ai, generation: gen)
         }
     }
 
@@ -178,7 +203,8 @@ final class AIChatEngine: ObservableObject {
     }
 
     private func retryInternal() {
-        guard !isStreaming, let context = lastContext, let ai = context.ai else { return }
+        guard !isStreaming, !isCompacting,
+              let context = lastContext, let ai = context.ai else { return }
         // 重试是新的一轮确认：普通命令重新确认，不沿用上一轮的「已确认」
         confirmedThisTurn = false
         mcpConfirmedThisTurn = false
@@ -194,6 +220,8 @@ final class AIChatEngine: ObservableObject {
     }
 
     private func askConfirm(tool: String, command: String, server: ServerProfile) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        resolveConfirm(false)   // 防上一个未决确认的 continuation 泄漏
         pendingCommand = PendingCommand(toolName: tool, command: command, serverName: server.displayName,
                                         destructiveWarnings: AIDestructiveGuard.warnings(for: command))
         return await withCheckedContinuation { confirmContinuation = $0 }
@@ -203,6 +231,8 @@ final class AIChatEngine: ObservableObject {
     /// 破坏性自判命中时标红二次确认；服务器自报只读不作免确认依据。
     private func askConfirmMCP(resolved: AIMCPResolvedTool, redactedArgumentsJSON: String,
                                redactedCount: Int, warnings: [String]) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        resolveConfirm(false)
         let redactionNote = redactedCount > 0
             ? L10n.cf("chat.mcp.redactedNote", redactedCount)
             : L10n.c("chat.mcp.fullParamsNote")
@@ -219,6 +249,12 @@ final class AIChatEngine: ObservableObject {
 
     /// 发送一轮：流式回复 + 工具调用循环（上限 settings.maxToolRounds）。
     func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil) {
+        // 与生成/压缩互斥：进行中不追加消息、不起第二轮（UI 本就禁用，
+        // 这里是引擎层硬边界，斜杠技能等入口同样受约束）
+        guard !isStreaming, !isCompacting else {
+            errorMessage = L10n.c("chat.generatingSwitchNote")
+            return
+        }
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
             errorMessage = L10n.c("chat.noModel")
             return
@@ -250,17 +286,26 @@ final class AIChatEngine: ObservableObject {
             return
         }
         lastContext = TurnContext(ai: ai, server: server, extraSystem: extraSystem)
+        generation += 1
+        let gen = generation
+        let maxRounds = ai.settings.effectiveMaxToolRounds
         isStreaming = true
+        isCompacting = false
         errorMessage = nil
         canRetry = false
+        lastUsageMissing = false
         // 流式回复/工具执行期间申请后台时间，切后台不立刻断流
         backgroundKeeper.begin(name: "AIChatTurn")
 
         streamTask = Task {
             defer {
-                isStreaming = false
-                backgroundKeeper.end()
-                if pendingAutoRetry,
+                // 只有本代任务收尾才清状态：stop 后新一轮已开始时，
+                // 旧任务 defer 不能把新一轮的 isStreaming 清掉
+                if gen == generation {
+                    isStreaming = false
+                    backgroundKeeper.end()
+                }
+                if gen == generation, pendingAutoRetry,
                    UIApplication.shared.applicationState == .active {
                     pendingAutoRetry = false
                     let generation = retryGeneration
@@ -278,6 +323,7 @@ final class AIChatEngine: ObservableObject {
             var mcpResolved: [AIMCPResolvedTool] = []
             if !planMode, !ai.enabledMCPServers.isEmpty {
                 let fetched = await ai.fetchMCPTools()
+                guard isCurrentGeneration(gen) else { return }
                 mcpResolved = fetched.resolved
                 if !fetched.failures.isEmpty {
                     conversation.messages.append(AIMessage(
@@ -285,16 +331,17 @@ final class AIChatEngine: ObservableObject {
                         content: L10n.cf("chat.mcp.fetchFailed",
                                           fetched.failures.joined(separator: "\n")),
                         isLocalOnly: true))
-                    ai.upsertConversation(conversation)
+                    upsertIfCurrent(ai: ai, generation: gen)
                 }
             }
-            if Task.isCancelled { return }
+            if !isCurrentGeneration(gen) { return }
             let mcpForTurn = AIMCPLogic.toolsForTurn(planMode: planMode, resolved: mcpResolved)
             let system = buildSystemPrompt(
                 ai: ai, server: server, extra: extraSystem,
                 mcpServerNames: Array(Set(mcpForTurn.map(\.server.name))).sorted())
             var rounds = 0
-            while rounds < ai.settings.maxToolRounds {
+            while rounds < maxRounds {
+                guard isCurrentGeneration(gen) else { return }
                 rounds += 1
                 var assistantText = ""
                 var reasoningText = ""
@@ -303,6 +350,7 @@ final class AIChatEngine: ObservableObject {
                 // 流式节流：逐字 delta 合并到约 30fps 再发布，避免整表逐字重绘
                 var lastFlush = ContinuousClock.now - .seconds(1)
                 @MainActor func flushStreaming(force: Bool = false) {
+                    guard gen == generation else { return }
                     let now = ContinuousClock.now
                     guard force || now - lastFlush >= .milliseconds(33) else { return }
                     lastFlush = now
@@ -360,20 +408,25 @@ final class AIChatEngine: ObservableObject {
                             toolCalls = calls
                         case .usage(let usage):
                             sawUsageThisRound = true
-                            conversation.usage.add(usage)
-                            ai.recordUsage(provider: provider, usage: usage)
-                            conversation.contextTokens = usage.inputTokens
+                            if gen == generation {
+                                conversation.usage.add(usage)
+                                ai.recordUsage(provider: provider, usage: usage)
+                                conversation.contextTokens = usage.inputTokens
+                            }
                         case .finished:
                             flushStreaming(force: true)
                         }
                     }
                     flushStreaming(force: true)
                 } catch {
+                    // stop/删除/恢复后旧代任务的失败收尾整体跳过：
+                    // assistantIndex 可能已是新一轮的消息，不能误删/落盘
+                    guard gen == generation else { return }
                     // 失败的这一截回复丢弃，重试时模型重新生成，避免重复/半截
                     if conversation.messages.indices.contains(assistantIndex) {
                         conversation.messages.remove(at: assistantIndex)
                     }
-                    ai.upsertConversation(conversation)
+                    upsertIfCurrent(ai: ai, generation: gen)
                     let isCancellation = error is CancellationError
                         || (error as? URLError)?.code == .cancelled
                     let errorCode = (error as? URLError)?.code.rawValue
@@ -412,7 +465,8 @@ final class AIChatEngine: ObservableObject {
                     }
                     return
                 }
-                if !sawUsageThisRound { lastUsageMissing = true }
+                guard isCurrentGeneration(gen) else { return }
+                lastUsageMissing = !sawUsageThisRound
                 // 空正文不留占位气泡：工具轮次模型常只回工具调用（正文为空
                 // 或纯空白），旧逻辑只在正文/思考/工具全空时才删，占位就
                 // 残留成只有复制按钮的空卡并落盘。只有思考时保留思考卡，
@@ -432,7 +486,7 @@ final class AIChatEngine: ObservableObject {
                     conversation.messages[assistantIndex].reasoning =
                         reasoningEmpty ? nil : reasoningText
                 }
-                ai.upsertConversation(conversation)
+                upsertIfCurrent(ai: ai, generation: gen)
 
                 guard !toolCalls.isEmpty, !planMode,
                       server != nil || ai.settings.browserSkillEnabled
@@ -441,8 +495,10 @@ final class AIChatEngine: ObservableObject {
                         || ai.enabledSkills.contains(where: { $0.name == AISkill.skillCreator.name })
                 else { return }
                 for call in toolCalls {
+                    guard isCurrentGeneration(gen) else { return }
                     let started = Date()
                     let result = await runTool(call, ai: ai, server: server, mcpTools: mcpForTurn)
+                    guard isCurrentGeneration(gen) else { return }
                     executedToolCountThisTurn += 1
                     let mcpResolvedTool = mcpForTurn.first { $0.exposedName == call.name }
                     let command = mcpResolvedTool != nil
@@ -461,13 +517,13 @@ final class AIChatEngine: ObservableObject {
                         toolDurationSeconds: Date().timeIntervalSince(started),
                         toolSucceeded: !AIToolCardLogic.isFailureResult(result),
                         toolSource: mcpResolvedTool?.sourceLabel))
-                    ai.upsertConversation(conversation)
+                    upsertIfCurrent(ai: ai, generation: gen)
                 }
-                if rounds >= ai.settings.maxToolRounds {
+                if rounds >= maxRounds {
                     conversation.messages.append(AIMessage(
                         role: .assistant,
-                        content: L10n.cf("chat.toolLimit", ai.settings.maxToolRounds)))
-                    ai.upsertConversation(conversation)
+                        content: L10n.cf("chat.toolLimit", maxRounds)))
+                    upsertIfCurrent(ai: ai, generation: gen)
                     return
                 }
             }
@@ -505,6 +561,8 @@ final class AIChatEngine: ObservableObject {
 
     private func runToolRaw(_ call: AIToolCall, ai: AIStore, server: ServerProfile?,
                             mcpTools: [AIMCPResolvedTool] = []) async -> String {
+        // 已停止：不执行工具、不弹确认（结果会被上层代次守卫丢弃）
+        guard !Task.isCancelled else { return AIPlanGuard.blockedMessage }
         // Plan 模式硬边界：即使模型硬发工具调用也直接拒绝，绝不执行（MCP 同样）
         guard !planMode else { return AIPlanGuard.blockedMessage }
         // MCP 工具：按暴露名映射回服务器+原始工具；不在本轮清单里的 mcp_ 名不执行
@@ -559,8 +617,9 @@ final class AIChatEngine: ObservableObject {
             guard approved else { return L10n.cf("chat.tool.userRejected", command) }
             if decision == .confirm { confirmedThisTurn = true }
         }
+        guard !Task.isCancelled else { return AIPlanGuard.blockedMessage }
         return await executeSSH(command: command, server: server,
-                                timeout: ai.settings.commandTimeoutSeconds)
+                                timeout: ai.settings.effectiveCommandTimeoutSeconds)
     }
 
     /// MCP 工具执行安全边界：
@@ -571,6 +630,7 @@ final class AIChatEngine: ObservableObject {
     /// - 输出回模型前由 runTool 统一脱敏。
     private func runMCPTool(_ call: AIToolCall, resolved: AIMCPResolvedTool,
                             ai: AIStore, server: ServerProfile?) async -> String {
+        guard !Task.isCancelled else { return AIPlanGuard.blockedMessage }
         guard !planMode else { return AIPlanGuard.blockedMessage }
         guard let current = ai.mcpServers.first(where: { $0.id == resolved.server.id }),
               current.isEnabled else {
@@ -600,8 +660,9 @@ final class AIChatEngine: ObservableObject {
             }
             if decision == .confirm { mcpConfirmedThisTurn = true }
         }
+        guard !Task.isCancelled else { return AIPlanGuard.blockedMessage }
         let client = AIMCPClient(server: current, token: ai.mcpToken(for: current),
-                                 timeoutSeconds: ai.settings.commandTimeoutSeconds)
+                                 timeoutSeconds: ai.settings.effectiveCommandTimeoutSeconds)
         do {
             return try await client.callTool(name: resolved.tool.name,
                                              argumentsJSON: redacted.json)

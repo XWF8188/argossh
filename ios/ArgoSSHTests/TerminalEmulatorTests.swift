@@ -66,4 +66,18 @@ final class TerminalEmulatorTests: XCTestCase {
         XCTAssertEqual(emulator.cols, 40)
         XCTAssertTrue(text(emulator).contains("hello"))
     }
+
+    func testHostileCSIParamsDoNotCrash() {
+        let emulator = TerminalEmulator(cols: 40, rows: 6)
+        emulator.feed(Data("\u{1B}[38;5;257mX\u{1B}[999999999999999999B\u{1B}[100000000L\u{1B}[100000000M".utf8))
+        XCTAssertTrue(text(emulator).contains("X"))
+    }
+
+    func testAlternateScreenResizeThenRestore() {
+        let emulator = TerminalEmulator(cols: 40, rows: 6)
+        emulator.feed(Data("main\u{1B}[?1049halt".utf8))
+        emulator.resize(cols: 80, rows: 24)
+        emulator.feed(Data("\u{1B}[?1049lX".utf8))
+        XCTAssertTrue(text(emulator).contains("main"))
+    }
 }
