@@ -88,6 +88,7 @@ struct ServerStatusSection: View {
             }
             if let status {
                 // 卡片固定同排高度不跳位；部署页长语言放不下才上下排
+                Group {
                 if detailed {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
@@ -117,6 +118,7 @@ struct ServerStatusSection: View {
                         refreshButton
                     }
                     .frame(height: 66)
+                }
                 }
                 .opacity(isOffline ? 0.45 : (isStale ? 0.55 : 1))
                 if detailed, isStale, !isOffline {
