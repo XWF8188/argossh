@@ -27,6 +27,7 @@ struct ServerListView: View {
                 }
             }
             .tabBarScrollSensor(scrollSensor)
+            .mainTabSwipe()
             .padding(.horizontal, GlassTheme.pagePadding)
             .padding(.vertical, GlassTheme.cardSpacing)
             .glassPage()

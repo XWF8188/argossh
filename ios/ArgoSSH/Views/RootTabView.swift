@@ -11,6 +11,8 @@ extension Notification.Name {
     /// 终端页出现/消失：终端内取消标签栏，返回恢复
     static let argosshTerminalAppeared = Notification.Name("argossh.terminalAppeared")
     static let argosshTerminalDisappeared = Notification.Name("argossh.terminalDisappeared")
+    /// 主页面全屏左右滑切标签，object 为方向：-1 上一页，1 下一页
+    static let argosshSwipeTab = Notification.Name("argossh.swipeTab")
 }
 
 
@@ -43,6 +45,34 @@ enum TabBarScrollLogic {
             return Decision(expanded: false, anchorMin: offset, anchorMax: offset)
         }
         return Decision(expanded: true, anchorMin: low, anchorMax: high)
+    }
+}
+
+enum TabSwipeLogic {
+    static func direction(startX: Double, width: Double,
+                          height: Double) -> Int? {
+        // AI 页左边缘右划保留回首页；其余主页面全屏左右滑切标签
+        if startX < 28, width > 0 { return nil }
+        guard abs(width) >= 70, abs(width) > abs(height) * 2 else {
+            return nil
+        }
+        return width < 0 ? 1 : -1
+    }
+}
+
+extension View {
+    func mainTabSwipe() -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    guard let direction = TabSwipeLogic.direction(
+                        startX: Double(value.startLocation.x),
+                        width: Double(value.translation.width),
+                        height: Double(value.translation.height))
+                    else { return }
+                    NotificationCenter.default.post(
+                        name: .argosshSwipeTab, object: direction)
+                })
     }
 }
 
@@ -263,6 +293,17 @@ struct RootTabView: View {
             if selectedTab != 1 {
                 tabExpanded = true
                 scrollSensor.reset(expanded: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshSwipeTab)) { note in
+            guard !terminalVisible, !pushedAIChatVisible,
+                  let direction = note.object as? Int else { return }
+            let next = min(max(selectedTab + direction, 0), 2)
+            if next != selectedTab {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    selectedTab = next
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -563,6 +604,7 @@ struct AppSettingsView: View {
                 .padding(GlassTheme.pagePadding)
             }
             .tabBarScrollSensor(scrollSensor)
+            .mainTabSwipe()
             .glassPage()
             .navigationTitle(L10n.t("tab.settings", language))
         }
