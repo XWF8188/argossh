@@ -634,6 +634,7 @@ struct AIMemoryLibraryView: View {
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State private var expandedMemoryIDs: Set<UUID> = []
+    @AppStorage("deleteProtection.memory") private var protectMemory = false
 
     var body: some View {
         NavigationStack {
@@ -696,6 +697,7 @@ struct AIMemoryLibraryView: View {
                                                     .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.glass)
+                                            .disabled(protectMemory)
                                             .accessibilityLabel(L10n.t("extras.memory.deleteA11y", language))
                                         }
                                     }

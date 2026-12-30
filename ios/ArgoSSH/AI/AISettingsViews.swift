@@ -883,6 +883,7 @@ struct AISkillEditView: View {
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State var skill: AISkill
+    @AppStorage("deleteProtection.skills") private var protectSkills = false
     let isNew: Bool
     /// 指令编辑区最小高（固定小字体）。
     private let instructionsMinHeight: CGFloat = 128
@@ -930,6 +931,7 @@ struct AISkillEditView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
+                        .disabled(protectSkills)
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)

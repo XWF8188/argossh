@@ -18,6 +18,7 @@ struct AIContextFilesView: View {
     @State private var userNameDraft = ""
     @State private var assistantNameInitial = ""
     @State private var userNameInitial = ""
+    @AppStorage("deleteProtection.context") private var protectContext = false
 
     private var totalTokens: Int {
         AIContextFileLogic.enabledEstimatedTokens(ai.contextFiles)
@@ -60,6 +61,13 @@ struct AIContextFilesView: View {
                                     .multilineTextAlignment(.trailing)
                             }
                             .buttonStyle(.glass)
+                            .disabled(protectContext)
+                        }
+                        if protectContext {
+                            Label(L10n.t("settings.deleteProtectionLocked", language),
+                                  systemImage: "lock.shield")
+                                .font(.footnote)
+                                .foregroundStyle(GlassTheme.readableSecondary)
                         }
                         if totalTokens > 12_000 {
                             Label(L10n.t("aiset.context.totalWarning", language),
@@ -345,6 +353,7 @@ private struct AIContextFileEditorView: View {
     @State private var content = ""
     @State private var loaded = false
     @State private var showClearConfirm = false
+    @AppStorage("deleteProtection.context") private var protectContext = false
 
     var body: some View {
         ScrollView {
@@ -393,6 +402,7 @@ private struct AIContextFileEditorView: View {
                               systemImage: "trash")
                     }
                     .buttonStyle(.glass)
+                    .disabled(protectContext)
                     Spacer()
                 }
             }

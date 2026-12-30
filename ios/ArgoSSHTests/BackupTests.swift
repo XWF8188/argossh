@@ -137,6 +137,27 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(BackupService.category(forKey: "ai.memories.v1"), .memory)
     }
 
+    func testDeleteProtectionSkipsBackupRestoreCategory() throws {
+        let suite = "backup-protection-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "deleteProtection.memory")
+        defaults.set("keep", forKey: "ai.memories.v1")
+        let payload = BackupService.Payload(defaults: [
+            "appearance": try PropertyListSerialization.data(
+                fromPropertyList: "dark", format: .binary, options: 0).base64EncodedString(),
+        ], credentials: [:], selectedCategories: ["settings", "memory"])
+        let envelope = BackupService.Envelope(
+            format: BackupService.format, version: 2, createdAt: "x",
+            appVersion: "1.0.12", encrypted: false, includesCredentials: false,
+            salt: nil, sealedBox: nil, payload: payload)
+        try BackupService.apply(
+            BackupService.Preview(envelope: envelope, payload: payload),
+            defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: "appearance"), "dark")
+        XCTAssertEqual(defaults.string(forKey: "ai.memories.v1"), "keep")
+    }
+
     /// 恢复后热刷新：store 重读 defaults 立即生效，键被删时清内存不残留，
     /// 不用重启 App（v1.1.5 修复）。
     @MainActor

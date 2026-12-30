@@ -413,6 +413,10 @@ struct AppSettingsView: View {
     var scrollSensor: TabBarScrollSensor
     @AppStorage("appearance") private var appearance: AppearanceMode = .system
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
+    @AppStorage("deleteProtection.memory") private var protectMemory = false
+    @AppStorage("deleteProtection.skills") private var protectSkills = false
+    @AppStorage("deleteProtection.context") private var protectContext = false
+    @AppStorage("deleteProtection.mcp") private var protectMCP = false
     @Environment(ThemeManager.self) private var themeManager
     /// 显示模式选择：分段优先填满，长语言放不下切菜单行。
     @ViewBuilder
@@ -488,6 +492,24 @@ struct AppSettingsView: View {
                         settingsLink(L10n.t("settings.memory", language), icon: "brain") { AIMemoryLibraryView() }
                         GlassDivider()
                         settingsLink(L10n.t("settings.mcp", language), icon: "puzzlepiece.extension") { AIMCPServersView() }
+                        GlassDivider()
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(L10n.t("settings.deleteProtection", language),
+                                  systemImage: "lock.shield")
+                                .font(.headline)
+                            Text(L10n.t("settings.deleteProtectionNote", language))
+                                .font(.footnote)
+                                .foregroundStyle(GlassTheme.readableSecondary)
+                            AdaptiveToggle(L10n.t("settings.memory", language),
+                                           isOn: $protectMemory)
+                            AdaptiveToggle(L10n.t("settings.skills", language),
+                                           isOn: $protectSkills)
+                            AdaptiveToggle(L10n.t("settings.persona", language),
+                                           isOn: $protectContext)
+                            AdaptiveToggle(L10n.t("settings.mcp", language),
+                                           isOn: $protectMCP)
+                        }
+                        .padding(.vertical, 8)
                         }
                     }
                     AboutSettingsSection()

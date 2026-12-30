@@ -1,5 +1,23 @@
 import Foundation
 
+/// 删除保护：本机开关，不进备份，恢复不能绕过。
+enum DeleteProtection: String, CaseIterable, Identifiable {
+    case memory, skills, context, mcp
+    var id: String { rawValue }
+    var defaultsKey: String { "deleteProtection.\(rawValue)" }
+    var titleKey: String {
+        switch self {
+        case .memory: return "settings.memory"
+        case .skills: return "settings.skills"
+        case .context: return "settings.persona"
+        case .mcp: return "settings.mcp"
+        }
+    }
+    func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: defaultsKey)
+    }
+}
+
 /// AI 数据存储：服务商/设置/会话/技能存 UserDefaults JSON，API Key 只进 Keychain。
 @MainActor
 final class AIStore: ObservableObject {
@@ -200,7 +218,8 @@ final class AIStore: ObservableObject {
     }
 
     func deleteSkill(_ skill: AISkill) {
-        guard !skill.isBuiltIn else { return }
+        guard !skill.isBuiltIn,
+              !DeleteProtection.skills.isEnabled(defaults) else { return }
         skills.removeAll { $0.id == skill.id }
         save()
     }
@@ -331,6 +350,7 @@ final class AIStore: ObservableObject {
     }
 
     func deleteMCPServer(_ server: AIMCPServerConfig) {
+        guard !DeleteProtection.mcp.isEnabled(defaults) else { return }
         mcpServers.removeAll { $0.id == server.id }
         KeychainStore.deleteMCPToken(for: server.id)
         save()
@@ -449,6 +469,7 @@ final class AIStore: ObservableObject {
     }
 
     func deleteMemory(_ entry: AIMemoryEntry) {
+        guard !DeleteProtection.memory.isEnabled(defaults) else { return }
         memories.removeAll { $0.id == entry.id }
         save()
     }
@@ -463,6 +484,14 @@ final class AIStore: ObservableObject {
         contextFiles = AIContextFileLogic.normalized(contextFiles)
         guard let i = contextFiles.firstIndex(where: { $0.kind == kind }) else { return }
         if let content {
+            // 删除保护开启时不允许把已有内容清空，普通编辑仍可保存
+            if DeleteProtection.context.isEnabled(defaults),
+               !contextFiles[i].isEmpty,
+               content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let isEnabled { contextFiles[i].isEnabled = isEnabled }
+                save()
+                return
+            }
             contextFiles[i].content = AIContextFileLogic.clipped(content)
         }
         if let isEnabled {
@@ -474,7 +503,8 @@ final class AIStore: ObservableObject {
 
     @discardableResult
     func importContextFiles(_ imported: [(AIContextFileKind, String)]) -> Int {
-        guard !imported.isEmpty else { return 0 }
+        guard !imported.isEmpty,
+              !DeleteProtection.context.isEnabled(defaults) else { return 0 }
         contextFiles = AIContextFileLogic.normalized(contextFiles)
         var count = 0
         var seen: Set<AIContextFileKind> = []

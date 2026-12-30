@@ -162,6 +162,7 @@ struct AIMCPServerEditView: View {
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
     @State var server: AIMCPServerConfig
+    @AppStorage("deleteProtection.mcp") private var protectMCP = false
     let isNew: Bool
     @State private var token: String
     /// 用户是否真编辑过令牌框（手动输入/清空、改地址自动清空都算）。
@@ -336,6 +337,7 @@ struct AIMCPServerEditView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
+                        .disabled(protectMCP)
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)

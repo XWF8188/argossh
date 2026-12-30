@@ -623,8 +623,17 @@ enum BackupService {
         try validatePayload(payload, encrypted: preview.envelope.encrypted)
         let selected = Set((payload.selectedCategories ?? [])
             .compactMap(Category.init(rawValue:)))
-        let categories = payload.selectedCategories == nil
+        var categories = payload.selectedCategories == nil
             ? Set(Category.allCases) : selected
+        // 删除保护是本机开关，恢复跳过受保护类别，不能绕过
+        let protected: [DeleteProtection: Category] = [
+            .memory: .memory, .skills: .skills,
+            .context: .context, .mcp: .mcp,
+        ]
+        for (protection, category) in protected
+        where protection.isEnabled(defaults) {
+            categories.remove(category)
+        }
         let snapshotDefaults = collectDefaults(defaults, categories: categories)
         let snapshotCredentials = collectCredentials(
             defaults: defaults, categories: categories)
@@ -958,14 +967,20 @@ struct BackupSettingsSection: View {
                             } || preview.payload.credentials.keys.contains {
                                 BackupService.category(forCredentialKey: $0) == category
                             }
+                            let isProtected = DeleteProtection(
+                                rawValue: category.rawValue)?.isEnabled() == true
                             Label(
                                 L10n.t(category.manifestKey, language)
-                                    + (hasData ? "" : L10n.t(
+                                    + (isProtected ? L10n.t(
+                                        "backup.previewProtected", language)
+                                       : hasData ? "" : L10n.t(
                                         "backup.previewEmptyCategory", language)),
-                                systemImage: hasData
-                                    ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                                systemImage: isProtected ? "lock.shield"
+                                    : hasData ? "checkmark.circle.fill"
+                                    : "exclamationmark.triangle")
                                 .font(.footnote)
-                                .foregroundStyle(hasData ? .secondary : .orange)
+                                .foregroundStyle(isProtected ? .secondary
+                                                 : hasData ? .secondary : .orange)
                         }
                         if !preview.envelope.includesCredentials,
                            !Set(previewCategories).isDisjoint(
