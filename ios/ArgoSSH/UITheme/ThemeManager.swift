@@ -1028,7 +1028,7 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
-    var accentColor: Color = Color(hex: Self.defaultAccentHex) {
+    var accentColor: Color = Color(hex: ThemeManager.defaultAccentHex) {
         didSet {
             accentForeground = readableAccent()
             updateWindowTintColor()
@@ -1038,7 +1038,7 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
-    private(set) var accentForeground: Color = Color(hex: Self.defaultAccentHex)
+    private(set) var accentForeground: Color = Color(hex: ThemeManager.defaultAccentHex)
 
     var useCustomBackground: Bool = UserDefaults.standard.bool(forKey: "APP.customBackgroundOn") {
         didSet {
