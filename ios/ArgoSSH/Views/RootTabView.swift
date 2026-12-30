@@ -220,6 +220,8 @@ struct RootTabView: View {
     @State private var terminalVisible = false
     @State private var glassSliderEditingUntil = Date.distantPast
     @State private var tabDragOffset: CGFloat = 0
+    @State private var tabPageWidth: CGFloat = 400
+    @State private var tabDragResetTask: Task<Void, Never>?
     /// 标签栏固定小字体尺寸；单项宽度按当前语言最长标签自适应
     /// （短语言窄、德语 Einstellungen 宽），不留空缺不压截。
     private var tabItemWidth: CGFloat {
@@ -239,9 +241,6 @@ struct RootTabView: View {
                 .frame(width: geo.size.width)
                 // 浮层栏不占布局：滚动内容底部留白，最后一张卡可滚到栏上方
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
-                .toolbar(.hidden, for: .tabBar)
-                .tabItem { Label(L10n.t("tab.servers", language), systemImage: "server.rack") }
-                .tag(0)
             NavigationStack {
                 AIChatView()
             }
@@ -250,15 +249,9 @@ struct RootTabView: View {
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
             .frame(width: geo.size.width)
             .padding(.bottom, collapsedBarHeight + 8)
-            .toolbar(.hidden, for: .tabBar)
-            .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
-            .tag(1)
             AppSettingsView(scrollSensor: scrollSensor)
                 .frame(width: geo.size.width)
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
-                .toolbar(.hidden, for: .tabBar)
-                .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
-                .tag(2)
         }
         .frame(width: geo.size.width * 3, alignment: .leading)
         .offset(x: -CGFloat(selectedTab) * geo.size.width + tabDragOffset)
@@ -266,6 +259,9 @@ struct RootTabView: View {
                    value: selectedTab)
         }
         .clipped()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            tabPageWidth = $0
+        }
         .overlay(alignment: .bottom) {
             if !terminalVisible, selectedTab == 1 || !keyboardVisible {
                 // 两栏常驻叠放，展开/缩回只动 offset+opacity（transform），
@@ -331,7 +327,16 @@ struct RootTabView: View {
                 || (selectedTab == 2 && offset < 0) {
                 offset *= 0.35
             }
-            tabDragOffset = offset
+            tabDragOffset = min(max(offset, -tabPageWidth), tabPageWidth)
+            tabDragResetTask?.cancel()
+            tabDragResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, tabDragOffset != 0 else { return }
+                withAnimation(.spring(response: 0.3,
+                                      dampingFraction: 0.92)) {
+                    tabDragOffset = 0
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshSwipeTab)) { note in
@@ -344,6 +349,7 @@ struct RootTabView: View {
                 }
                 return
             }
+            tabDragResetTask?.cancel()
             let next = min(max(selectedTab + direction, 0), 2)
             withAnimation(.spring(response: 0.34,
                                   dampingFraction: 0.92)) {
