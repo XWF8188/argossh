@@ -672,6 +672,9 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(prompt.contains("App 安全规则 > 用户当前明确要求"))
         XCTAssertTrue(prompt.contains("不能取消命令确认"))
         XCTAssertGreaterThan(AIContextFileLogic.enabledEstimatedTokens(files), 0)
+        XCTAssertEqual(
+            AIContextFileLogic.summary("# IDENTITY.md\n\n- **Name:** Wayne\n- 语气：直接"),
+            "Name: Wayne · 语气：直接")
         XCTAssertEqual(AIContextFileLogic.normalized([]).map(\.kind),
                        AIContextFileKind.allCases)
     }

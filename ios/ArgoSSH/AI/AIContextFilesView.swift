@@ -28,8 +28,15 @@ struct AIContextFilesView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "doc.text")
                                 .foregroundStyle(GlassTheme.accent)
-                            Text(L10n.tf("aiset.context.total", language, totalTokens))
-                                .font(.headline)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.tf("aiset.enabledCount", language,
+                                             ai.enabledContextFiles.count,
+                                             ai.contextFiles.count))
+                                    .font(.headline)
+                                Text(L10n.tf("aiset.context.total", language, totalTokens))
+                                    .font(.caption)
+                                    .foregroundStyle(GlassTheme.readableSecondary)
+                            }
                             Spacer()
                             Button {
                                 importFiles()
@@ -82,17 +89,26 @@ struct AIContextFilesView: View {
 
     @ViewBuilder
     private func contextFileCard(_ file: AIContextFile) -> some View {
-        GlassCard {
+        let isPrimary = file.kind == .identity || file.kind == .soul
+        return GlassCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: file.kind.icon)
-                        .font(.title3)
+                        .font(isPrimary ? .title2 : .title3)
                         .foregroundStyle(GlassTheme.accent)
-                        .frame(width: 30, height: 30)
+                        .frame(width: isPrimary ? 36 : 30,
+                               height: isPrimary ? 36 : 30)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.kind.fileName)
                             .font(.headline)
                             .lineLimit(1)
+                        if let summary = AIContextFileLogic.summary(file.content) {
+                            Text(summary)
+                                .font(isPrimary ? .subheadline : .footnote)
+                                .foregroundStyle(.primary)
+                                .lineLimit(isPrimary ? 2 : 1)
+                                .truncationMode(.tail)
+                        }
                         Text("\(L10n.t(file.kind.titleKey, language)) · \(L10n.t(file.kind.detailKey, language))")
                             .font(.footnote)
                             .foregroundStyle(GlassTheme.readableSecondary)
@@ -116,6 +132,7 @@ struct AIContextFilesView: View {
                 }
 
                 HStack(spacing: 10) {
+                    Spacer()
                     NavigationLink {
                         AIContextFileEditorView(kind: file.kind)
                     } label: {
@@ -135,9 +152,9 @@ struct AIContextFilesView: View {
                         }
                         .buttonStyle(.glass)
                     }
-                    Spacer()
                 }
             }
+            .frame(minHeight: isPrimary ? 132 : 112, alignment: .top)
         }
     }
 

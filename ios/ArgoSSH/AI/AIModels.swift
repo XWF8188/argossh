@@ -851,6 +851,24 @@ enum AIContextFileLogic {
         return Int(tokens.rounded(.up))
     }
 
+
+    /// 卡片摘要：取前几条有效文字，跳过标题和空行。
+    static func summary(_ content: String) -> String? {
+        var fragments: [String] = []
+        for rawLine in content.components(separatedBy: .newlines) {
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") || line == "---" { continue }
+            line = line.trimmingCharacters(in: CharacterSet(charactersIn: ">-* "))
+            line = line.replacingOccurrences(of: "**", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            fragments.append(line)
+            if fragments.count == 3 { break }
+        }
+        guard !fragments.isEmpty else { return nil }
+        return String(fragments.joined(separator: " · ").prefix(110))
+    }
+
     static func enabledEstimatedTokens(_ files: [AIContextFile]) -> Int {
         normalized(files)
             .filter { $0.isEnabled && !$0.isEmpty }
