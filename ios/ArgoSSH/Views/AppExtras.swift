@@ -134,9 +134,9 @@ enum L10n {
         "backup.export": ["导出备份文件", "匯出備份檔案", "Export backup file", "バックアップを書き出す", "백업 파일 내보내기", "Sicherungsdatei exportieren", "Exporter le fichier de sauvegarde", "Exportar archivo de copia"],
         "backup.import": ["导入备份文件", "匯入備份檔案", "Import backup file", "バックアップを読み込む", "백업 파일 가져오기", "Sicherungsdatei importieren", "Importer le fichier de sauvegarde", "Importar archivo de copia"],
         "backup.importNote": [
-            "导入会覆盖现有全部数据（先校验、失败自动回滚）。导入完成后立即生效，无需重启。",
-            "匯入會覆蓋現有全部資料（先校驗、失敗自動回滾）。匯入完成後立即生效，無需重啟。",
-            "Importing overwrites all current data (validated first, auto-rollback on failure). It takes effect immediately, no restart needed.",
+            "导入只覆盖备份中选中的数据，未选类别保留现有数据（先校验、失败自动回滚）。导入完成后立即生效，无需重启。",
+            "匯入只覆蓋備份中選取的資料，未選類別保留現有資料（先校驗、失敗自動回滾）。匯入完成後立即生效，無需重啟。",
+            "Importing overwrites only the selected categories in the backup; unselected categories keep current data (validated first, auto-rollback on failure). It takes effect immediately, no restart needed.",
             "インポートは現在の全データを上書きします（事前検証、失敗時は自動ロールバック）。完了後すぐに反映され、再起動は不要です。",
             "가져오기는 현재 모든 데이터를 덮어씁니다(먼저 검증, 실패 시 자동 롤백). 완료 후 바로 적용되며 재시작이 필요 없습니다.",
             "Der Import überschreibt alle aktuellen Daten (vorher geprüft, bei Fehler automatisches Zurücksetzen). Er wirkt sofort, kein Neustart nötig.",

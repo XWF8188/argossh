@@ -633,11 +633,12 @@ struct AIMemoryLibraryView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
     @Environment(\.dismiss) private var dismiss
+    @State private var expandedMemoryIDs: Set<UUID> = []
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     if ai.memories.isEmpty {
                         GlassCard {
                             VStack(spacing: 8) {
@@ -656,21 +657,47 @@ struct AIMemoryLibraryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if !ai.memories.isEmpty {
                         ForEach(ai.memories, id: \.id) { (entry: AIMemoryEntry) in
+                            let expanded = expandedMemoryIDs.contains(entry.id)
                             GlassCard {
-                                HStack(alignment: .top, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(entry.content)
-                                            .textSelection(.enabled)
-                                        Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                            .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
-                                    }
-                                    Spacer()
-                                    Button(role: .destructive) {
-                                        ai.deleteMemory(entry)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Button {
+                                        if expanded { expandedMemoryIDs.remove(entry.id) }
+                                        else { expandedMemoryIDs.insert(entry.id) }
                                     } label: {
-                                        Image(systemName: "trash")
+                                        HStack(alignment: .top, spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(entry.content)
+                                                    .lineLimit(expanded ? nil : 2)
+                                                    .multilineTextAlignment(.leading)
+                                                Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                                                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(GlassTheme.readableSecondary)
+                                                .frame(width: 44, height: 44)
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
-                                    .accessibilityLabel(L10n.t("extras.memory.deleteA11y", language))
+                                    .buttonStyle(.plain)
+                                    if expanded {
+                                        HStack {
+                                            Spacer()
+                                            Button(role: .destructive) {
+                                                ai.deleteMemory(entry)
+                                                expandedMemoryIDs.remove(entry.id)
+                                            } label: {
+                                                Label(L10n.t("common.delete", language),
+                                                      systemImage: "trash")
+                                                    .frame(minHeight: 44)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.glass)
+                                            .accessibilityLabel(L10n.t("extras.memory.deleteA11y", language))
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -32,6 +32,48 @@ enum BackupService {
         var defaults: [String: String]
         /// 凭据键 → 值（仅加密备份内出现）
         var credentials: [String: String]
+        /// 逐项勾选的类别；旧备份无此字段，视为全部类别。
+        var selectedCategories: [String]? = nil
+    }
+
+    enum Category: String, CaseIterable, Identifiable {
+        case servers, presets, hostkeys, providers, chats, skills, memory,
+             context, mcp, usageStats, settings, snippets, applog
+        var id: String { rawValue }
+        var manifestKey: String { "backup.m.\(rawValue)" }
+    }
+
+    static func category(forKey key: String) -> Category? {
+        switch key {
+        case "servers.v1": return .servers
+        case "ai.providers.v1", "ai.activeProviderID": return .providers
+        case "ai.settings.v1", "ai.conversations.v1", "ai.sentMessages.v1",
+             "ai.openChatIDs.v1": return .chats
+        case "ai.skills.v1": return .skills
+        case "ai.memories.v1": return .memory
+        case "ai.contextFiles.v1", "ai.profiles.v1": return .context
+        case "ai.mcpServers.v1": return .mcp
+        case "ai.usageStats.v1": return .usageStats
+        case "appearance", "appLanguage", "Feather.userInterfaceStyle":
+            return .settings
+        case "terminal.snippets.v1": return .snippets
+        case "appLog.entries.v1": return .applog
+        default:
+            if key.hasPrefix("deployPreset.") { return .presets }
+            if key.hasPrefix("hostkey.") { return .hostkeys }
+            if key.hasPrefix("statusThresholds.")
+                || key.hasPrefix("settingsSectionExpanded.")
+                || key.hasPrefix("APP.") { return .settings }
+            return nil
+        }
+    }
+
+    static func category(forCredentialKey key: String) -> Category? {
+        if key.hasPrefix("sshPassword.") || key.hasPrefix("sshPrivateKey.")
+            || key.hasPrefix("sshPrivateKeyPassphrase.") { return .servers }
+        if key.hasPrefix("apiKey.") || key == "socks5Password" { return .providers }
+        if key.hasPrefix("mcpToken.") { return .mcp }
+        return nil
     }
 
     enum BackupError: LocalizedError {
@@ -86,13 +128,7 @@ enum BackupService {
     }
 
     /// 导出前清单（与实际收集范围一致，名实审计用），文案走 L10n 跟随语言。
-    static let manifestKeys = [
-        "backup.m.servers", "backup.m.presets", "backup.m.hostkeys",
-        "backup.m.providers", "backup.m.chats", "backup.m.skills",
-        "backup.m.memory", "backup.m.context", "backup.m.mcp", "backup.m.usageStats",
-        "backup.m.settings",
-        "backup.m.snippets", "backup.m.applog",
-    ]
+    static let manifestKeys = Category.allCases.map(\.manifestKey)
     static func manifestLines(_ language: AppLanguage) -> [String] {
         manifestKeys.map { L10n.t($0, language) }
     }
@@ -212,9 +248,14 @@ enum BackupService {
 
     // MARK: - 收集
 
-    static func collectDefaults(_ defaults: UserDefaults = .standard) -> [String: String] {
+    static func collectDefaults(
+        _ defaults: UserDefaults = .standard,
+        categories: Set<Category> = Set(Category.allCases)
+    ) -> [String: String] {
         var out: [String: String] = [:]
-        for (key, value) in defaults.dictionaryRepresentation() where isBackupKey(key) {
+        for (key, value) in defaults.dictionaryRepresentation()
+        where isBackupKey(key)
+            && category(forKey: key).map(categories.contains) == true {
             if let data = try? PropertyListSerialization.data(
                 fromPropertyList: value, format: .binary, options: 0) {
                 out[key] = data.base64EncodedString()
@@ -224,8 +265,12 @@ enum BackupService {
     }
 
     /// 按已存配置的 ID 逐个从 Keychain 取凭据（不枚举 Keychain 全量）。
-    static func collectCredentials(defaults: UserDefaults = .standard) -> [String: String] {
+    static func collectCredentials(
+        defaults: UserDefaults = .standard,
+        categories: Set<Category> = Set(Category.allCases)
+    ) -> [String: String] {
         var out: [String: String] = [:]
+        if categories.contains(.servers) {
         for id in ids(in: defaults.data(forKey: "servers.v1")) {
             if let v = KeychainStore.password(for: id) { out["sshPassword.\(id.uuidString)"] = v }
             if let v = KeychainStore.privateKey(for: id) { out["sshPrivateKey.\(id.uuidString)"] = v }
@@ -233,6 +278,8 @@ enum BackupService {
                 out["sshPrivateKeyPassphrase.\(id.uuidString)"] = v
             }
         }
+        }
+        if categories.contains(.providers) {
         for id in ids(in: defaults.data(forKey: "ai.providers.v1")) {
             if let v = KeychainStore.aiCredential(account: "apikey.\(id.uuidString)") {
                 out["apiKey.\(id.uuidString)"] = v
@@ -241,8 +288,11 @@ enum BackupService {
         if let v = KeychainStore.aiCredential(account: "socks5.password") {
             out["socks5Password"] = v
         }
+        }
+        if categories.contains(.mcp) {
         for id in ids(in: defaults.data(forKey: "ai.mcpServers.v1")) {
             if let v = KeychainStore.mcpToken(for: id) { out["mcpToken.\(id.uuidString)"] = v }
+        }
         }
         return out
     }
@@ -256,13 +306,20 @@ enum BackupService {
 
     // MARK: - 导出
 
-    static func makeBackup(password: String?) throws -> Data {
+    static func makeBackup(
+        password: String?,
+        categories: Set<Category> = Set(Category.allCases)
+    ) throws -> Data {
+        guard !categories.isEmpty else { throw BackupError.corrupted }
+        let collected = collectDefaults(categories: categories)
         let payload = Payload(
             // 明文备份不含任何凭据：预设的 uuid/subid/agk 与配置里的
             // 同类凭据字段先脱敏再进 payload（加密备份才带全量）
-            defaults: password == nil
-                ? plaintextDefaults(collectDefaults()) : collectDefaults(),
-            credentials: password == nil ? [:] : collectCredentials())
+            defaults: password == nil ? plaintextDefaults(collected) : collected,
+            credentials: password == nil
+                ? [:] : collectCredentials(categories: categories),
+            selectedCategories: Category.allCases
+                .filter(categories.contains).map(\.rawValue))
         let payloadData = try JSONEncoder().encode(payload)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         var envelope = Envelope(
@@ -329,9 +386,21 @@ enum BackupService {
         var serverIDs: Set<UUID> = []
         var providerIDs: Set<UUID> = []
         var mcpIDs: Set<UUID> = []
+        let selected: Set<Category>
+        if let raw = payload.selectedCategories {
+            let parsed = raw.compactMap(Category.init(rawValue:))
+            guard !raw.isEmpty, parsed.count == raw.count,
+                  Set(parsed).count == parsed.count
+            else { throw BackupError.corrupted }
+            selected = Set(parsed)
+        } else {
+            selected = Set(Category.allCases)
+        }
 
         for (key, b64) in payload.defaults {
-            guard isBackupKey(key), let value = plistValue(fromBase64: b64)
+            guard isBackupKey(key),
+                  category(forKey: key).map(selected.contains) == true,
+                  let value = plistValue(fromBase64: b64)
             else { throw BackupError.corrupted }
 
             if jsonArrayKeys.contains(key) || key == "ai.settings.v1" {
@@ -413,7 +482,9 @@ enum BackupService {
         // 凭据：键格式严格、值非空、归属 ID 必须在备份的配置里
         // （防构造备份往 Keychain 塞不属于任何条目的孤儿凭据）
         for (key, credential) in payload.credentials {
-            guard !credential.isEmpty else { throw BackupError.corrupted }
+            guard !credential.isEmpty,
+                  category(forCredentialKey: key).map(selected.contains) == true
+            else { throw BackupError.corrupted }
             if key == "socks5Password" { continue }
             let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
             guard parts.count == 2, let id = UUID(uuidString: parts[1])
@@ -540,11 +611,18 @@ enum BackupService {
             !legacyIgnoredKeys.contains($0.key)
         }
         try validatePayload(payload, encrypted: preview.envelope.encrypted)
-        let snapshotDefaults = collectDefaults(defaults)
-        let snapshotCredentials = collectCredentials(defaults: defaults)
+        let selected = Set((payload.selectedCategories ?? [])
+            .compactMap(Category.init(rawValue:)))
+        let categories = payload.selectedCategories == nil
+            ? Set(Category.allCases) : selected
+        let snapshotDefaults = collectDefaults(defaults, categories: categories)
+        let snapshotCredentials = collectCredentials(
+            defaults: defaults, categories: categories)
         do {
-            // 清掉白名单内现有键再写入，避免旧预设/指纹残留混入
-            for key in defaults.dictionaryRepresentation().keys where isBackupKey(key) {
+            // 只清选中类别再写入，未选类别保留现有数据
+            for key in defaults.dictionaryRepresentation().keys
+            where isBackupKey(key)
+                && category(forKey: key).map(categories.contains) == true {
                 defaults.removeObject(forKey: key)
             }
             for (key, b64) in payload.defaults {
@@ -562,8 +640,10 @@ enum BackupService {
                 else { throw BackupError.corrupted }
             }
         } catch {
-            // 回滚
-            for key in defaults.dictionaryRepresentation().keys where isBackupKey(key) {
+            // 回滚只动选中类别
+            for key in defaults.dictionaryRepresentation().keys
+            where isBackupKey(key)
+                && category(forKey: key).map(categories.contains) == true {
                 defaults.removeObject(forKey: key)
             }
             for (key, b64) in snapshotDefaults {
@@ -657,6 +737,7 @@ struct BackupSettingsSection: View {
     @State private var exportPassword = ""
     @State private var exportPasswordConfirm = ""
     @State private var includeCredentials = true
+    @State private var selectedCategories = Set(BackupService.Category.allCases)
     @State private var exportFile: BackupFile?
     // 导入页是本视图唯一的 sheet；文件选择器走 UIKit 直接呈现（见
     // BackupPickerPresenter），不再嵌进 SwiftUI sheet 与导入页串联——
@@ -673,11 +754,31 @@ struct BackupSettingsSection: View {
         GlassCard(title: L10n.t("backup.title", language), collapseKey: "backup", defaultExpanded: false) {
             Text(L10n.t("backup.includes", language))
                 .font(.subheadline.bold())
-            VStack(alignment: .leading, spacing: 5) {
-            ForEach(BackupService.manifestLines(language), id: \.self) { line in
-                Label(line, systemImage: "checkmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(GlassTheme.readableSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+            ForEach(BackupService.Category.allCases) { category in
+                let selected = selectedCategories.contains(category)
+                Button {
+                    if selected { selectedCategories.remove(category) }
+                    else { selectedCategories.insert(category) }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: selected
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected
+                                             ? GlassTheme.accent
+                                             : GlassTheme.readableSecondary)
+                        Text(L10n.t(category.manifestKey, language))
+                            .font(.footnote)
+                            .multilineTextAlignment(.leading)
+                            .foregroundStyle(selected
+                                             ? GlassTheme.readableSecondary
+                                             : GlassTheme.readableSecondary.opacity(0.55))
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             Label(BackupService.credentialManifestLine(language),
                   systemImage: includeCredentials ? "lock.fill" : "lock.open")
@@ -707,7 +808,7 @@ struct BackupSettingsSection: View {
                     .frame(maxWidth: .infinity, minHeight: 36)
             }
             .buttonStyle(.glassProminent)
-            .disabled(busy || (includeCredentials &&
+            .disabled(busy || selectedCategories.isEmpty || (includeCredentials &&
                         (exportPassword.count < 8 || exportPassword != exportPasswordConfirm)))
             } second: {
             Button {
@@ -768,7 +869,8 @@ struct BackupSettingsSection: View {
         defer { busy = false }
         do {
             let data = try BackupService.makeBackup(
-                password: includeCredentials ? exportPassword : nil)
+                password: includeCredentials ? exportPassword : nil,
+                categories: selectedCategories)
             exportFile = BackupFile(data: data)
             exportPassword = ""
             exportPasswordConfirm = ""
