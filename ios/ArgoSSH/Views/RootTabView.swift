@@ -239,6 +239,8 @@ struct RootTabView: View {
         HStack(spacing: 0) {
             ServerListView(scrollSensor: scrollSensor)
                 .frame(width: geo.size.width)
+                .allowsHitTesting(selectedTab == 0 || tabDragOffset != 0)
+                .accessibilityHidden(selectedTab != 0)
                 // 浮层栏不占布局：滚动内容底部留白，最后一张卡可滚到栏上方
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
             NavigationStack {
@@ -248,9 +250,13 @@ struct RootTabView: View {
             // 若预留高度随展开变化，弹簧动画会让消息列表+输入栏逐帧重排
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
             .frame(width: geo.size.width)
+            .allowsHitTesting(selectedTab == 1 || tabDragOffset != 0)
+            .accessibilityHidden(selectedTab != 1)
             .padding(.bottom, collapsedBarHeight + 8)
             AppSettingsView(scrollSensor: scrollSensor)
                 .frame(width: geo.size.width)
+                .allowsHitTesting(selectedTab == 2 || tabDragOffset != 0)
+                .accessibilityHidden(selectedTab != 2)
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
         }
         .frame(width: geo.size.width * 3, alignment: .leading)
