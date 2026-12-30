@@ -945,6 +945,35 @@ struct BackupSettingsSection: View {
                                     ? "backup.previewWithCred" : "backup.previewNoCred",
                                 language),
                             preview.envelope.createdAt, preview.envelope.appVersion))
+                        let previewCategories = BackupService.Category.allCases.filter {
+                            preview.payload.selectedCategories == nil
+                                || preview.payload.selectedCategories?
+                                    .contains($0.rawValue) == true
+                        }
+                        Text(L10n.t("backup.previewCategories", language))
+                            .font(.footnote.bold())
+                        ForEach(previewCategories) { category in
+                            let hasData = preview.payload.defaults.keys.contains {
+                                BackupService.category(forKey: $0) == category
+                            } || preview.payload.credentials.keys.contains {
+                                BackupService.category(forCredentialKey: $0) == category
+                            }
+                            Label(
+                                L10n.t(category.manifestKey, language)
+                                    + (hasData ? "" : L10n.t(
+                                        "backup.previewEmptyCategory", language)),
+                                systemImage: hasData
+                                    ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundStyle(hasData ? .secondary : .orange)
+                        }
+                        if !preview.envelope.includesCredentials,
+                           !Set(previewCategories).isDisjoint(
+                            with: [.servers, .providers, .mcp]) {
+                            Text(L10n.t("backup.previewPlainCredentialClear", language))
+                                .font(.footnote.bold())
+                                .foregroundStyle(.red)
+                        }
                         Button(L10n.t("backup.overwrite", language), role: .destructive) {
                             applyImport()
                         }
