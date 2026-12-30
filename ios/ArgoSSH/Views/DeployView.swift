@@ -43,6 +43,10 @@ struct DeployView: View {
     @State private var confirmResetParams = false
     @State private var showToken = false
     @State private var pendingMaintenance: PendingMaintenance?
+    @State private var confirmCertificate = false
+    @State private var showCertificateTerminal = false
+
+    static let certificateCommand = "bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/acme-yg/main/acme.sh)"
     @State private var copiedPreview = false
     @State private var commandDraft = ""
     @State private var lastGeneratedCommand = ""
@@ -155,6 +159,23 @@ struct DeployView: View {
             Button(L10n.t("deploy.cancel", language), role: .cancel) {}
         } message: {
             Text(L10n.t("deploy.resetMessage", language))
+        }
+        .confirmationDialog(
+            L10n.t("deploy.certificateConfirmTitle", language),
+            isPresented: $confirmCertificate,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.t("deploy.certificateOpenTerminal", language)) {
+                showCertificateTerminal = true
+            }
+            Button(L10n.t("deploy.cancel", language), role: .cancel) {}
+        } message: {
+            Text(L10n.tf(
+                "deploy.certificateConfirmMessage", language,
+                server.displayName, server.host, Self.certificateCommand))
+        }
+        .navigationDestination(isPresented: $showCertificateTerminal) {
+            TerminalView(fixedServer: server, initialCommand: Self.certificateCommand)
         }
         .confirmationDialog(
             pendingMaintenance.map { L10n.tf("deploy.maintenanceConfirm", language, $0.title) } ?? "",
@@ -656,6 +677,32 @@ struct DeployView: View {
                             .autocorrectionDisabled()
                     }
                     deployToggle(L10n.t("deploy.alnsToggle", language), isOn: alnsBinding)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button {
+                            confirmCertificate = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.seal")
+                                Text(L10n.t("deploy.certificateTitle", language))
+                                    .lineLimit(2)
+                                    .minimumScaleFactor(0.85)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.bold())
+                                    .foregroundStyle(GlassTheme.readableSecondary)
+                            }
+                            .foregroundStyle(GlassTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.glass)
+                        .tint(GlassTheme.accent)
+                        Text(L10n.t("deploy.certificateSubtitle", language))
+                            .font(.footnote)
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     labeledField(L10n.t("deploy.hy2PortHopping", language), enabled: hyjptEnabled) {
                         TextField(L10n.t("deploy.hy2Placeholder", language), text: $config.hyjpt)
                             .multilineTextAlignment(.trailing)

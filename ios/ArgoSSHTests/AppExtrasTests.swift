@@ -44,6 +44,30 @@ final class AppExtrasTests: XCTestCase {
                        "Vless-xhttp-enc 走 Argo（仅固定隧道）")
     }
 
+    func testCertificateTerminalEntry() {
+        XCTAssertEqual(
+            DeployView.certificateCommand,
+            "bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/acme-yg/main/acme.sh)")
+        XCTAssertFalse(DeployView.certificateCommand.contains("\n"))
+        XCTAssertFalse(DeployView.certificateCommand.contains("\r"))
+        for key in [
+            "deploy.certificateTitle",
+            "deploy.certificateSubtitle",
+            "deploy.certificateConfirmTitle",
+            "deploy.certificateConfirmMessage",
+            "deploy.certificateOpenTerminal",
+        ] {
+            for language in AppLanguage.allCases {
+                XCTAssertNotEqual(L10n.t(key, language), key)
+                XCTAssertFalse(L10n.t(key, language).isEmpty)
+            }
+        }
+        XCTAssertEqual(L10n.t("deploy.certificateTitle", .zhHans), "申请域名/IP 证书")
+        XCTAssertEqual(
+            L10n.t("deploy.certificateSubtitle", .zhHans),
+            "进终端填入命令，按回车执行；成功后打开 alns 部署。")
+    }
+
     /// 全 App 固定小字体：聊天可选文本（UIKit）固定 .small 类别，
     /// 不跟系统字号走，与 SwiftUI dynamicTypeSize(.small) 一致。
     func testAIFontFixedSmall() {

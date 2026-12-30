@@ -285,10 +285,13 @@ struct TerminalView: View {
     @State private var showingSnippets = false
     @State private var cols = 80
     @State private var rows = 24
+    @State private var didInsertInitialCommand = false
 
     @Environment(\.argosshTabBarBottomReserve) private var tabBarBottomReserve
 
     var fixedServer: ServerProfile?
+    /// 进入终端后只填入、不自动回车的一次性命令（证书申请入口）。
+    var initialCommand: String?
 
     private var server: ServerProfile? {
         if let fixedServer { return fixedServer }
@@ -365,6 +368,12 @@ struct TerminalView: View {
         }
         .onChange(of: selectedID) { _, _ in
             if let server { session.connect(server: server, cols: cols, rows: rows) }
+        }
+        .onChange(of: session.state) { _, newState in
+            guard newState == .connected, !didInsertInitialCommand,
+                  let initialCommand, !initialCommand.isEmpty else { return }
+            didInsertInitialCommand = true
+            session.send(text: initialCommand)
         }
     }
 
