@@ -880,6 +880,7 @@ struct AIChatView: View {
     @State private var editingMessageID: UUID?
     @State private var pendingEditMessage: AIMessage?
     @State private var pendingRetryMessageID: UUID?
+    @State private var expandedProcessGroups: Set<UUID> = []
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
     @State private var renameTarget: AIConversation?
@@ -1550,8 +1551,144 @@ struct AIChatView: View {
         }
     }
 
+
+    /// 一轮过程分组：用户消息之后、最终答复之前的思考/工具/网页动作，
+    /// 运行结束后收成一条小栏；最终答复本身的思考也算过程。
+    private var processGroups: [UUID: [AIMessage]] {
+        var groups: [UUID: [AIMessage]] = [:]
+        var segment: [AIMessage] = []
+        func finish(_ segment: [AIMessage]) {
+            guard let finalIndex = segment.lastIndex(where: {
+                $0.role == .assistant && $0.hasVisibleContent && !$0.isLocalOnly
+            }) else { return }
+            var process = Array(segment[..<finalIndex]).filter {
+                $0.role == .tool || ($0.role == .assistant && !$0.isLocalOnly
+                    && ($0.hasVisibleContent || $0.hasVisibleReasoning))
+            }
+            if segment[finalIndex].hasVisibleReasoning {
+                process.append(segment[finalIndex])
+            }
+            if let first = process.first { groups[first.id] = process }
+        }
+        for message in engine.conversation.messages {
+            if message.role == .user {
+                finish(segment); segment = []
+            } else {
+                segment.append(message)
+            }
+        }
+        if !engine.isStreaming && !engine.isCompacting { finish(segment) }
+        return groups
+    }
+
+    private func processGroup(for message: AIMessage) -> (key: UUID, items: [AIMessage])? {
+        for (key, items) in processGroups where items.contains(where: { $0.id == message.id }) {
+            return (key, items)
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func processSummaryBar(key: UUID, items: [AIMessage]) -> some View {
+        let expanded = expandedProcessGroups.contains(key)
+        let failed = items.contains { $0.toolSucceeded == false }
+        let count = items.reduce(0) { $0 + ($1.role == .tool ? 1 : 0)
+            + ($1.hasVisibleReasoning ? 1 : 0) }
+        Button {
+            if expanded { expandedProcessGroups.remove(key) }
+            else { expandedProcessGroups.insert(key) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: failed ? "exclamationmark.triangle.fill"
+                      : "checkmark.circle.fill")
+                    .foregroundStyle(failed ? GlassTheme.statusRed : GlassTheme.statusGreen)
+                Text(L10n.tf(failed ? "chat.processFailed" : "chat.processDone",
+                             language, String(max(count, 1))))
+                    .font(.caption)
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                Spacer()
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption2)
+                    .foregroundStyle(GlassTheme.readableSecondary)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Capsule().fill(GlassTheme.accent.opacity(0.10)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 38)
+    }
+
     @ViewBuilder
     private func messageRow(_ message: AIMessage) -> some View {
+        if let group = processGroup(for: message),
+           !expandedProcessGroups.contains(group.key) {
+            if group.key == message.id {
+                processSummaryBar(key: group.key, items: group.items)
+            }
+            if message.role == .assistant && message.hasVisibleContent {
+                assistantRow(message, showReasoning: false)
+            }
+        } else if let group = processGroup(for: message),
+                  group.key == message.id {
+            VStack(alignment: .leading, spacing: 8) {
+                processSummaryBar(key: group.key, items: group.items)
+                messageRowContent(message)
+            }
+        } else {
+            messageRowContent(message)
+        }
+    }
+
+    @ViewBuilder
+    private func assistantRow(_ message: AIMessage, showReasoning: Bool) -> some View {
+        // 渲染层防御：正文为空（纯空白也算）不画正文卡、不出复制按钮；
+        // 只有思考时只留思考卡；全空占位什么都不画（流式等待有下方
+        // 「思考中…」指示，不靠空卡占位）。
+        HStack(alignment: .top, spacing: 8) {
+            if message.hasVisibleContent || message.hasVisibleReasoning {
+                chatAvatar(data: ai.profiles.assistantAvatarData,
+                           fallback: "sparkles")
+            } else {
+                Color.clear.frame(width: 30, height: 1)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if message.hasVisibleContent || message.hasVisibleReasoning {
+                    Text(ai.assistantDisplayName)
+                        .font(.caption)
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                        .lineLimit(1)
+                }
+            if showReasoning, message.hasVisibleReasoning, let reasoning = message.reasoning {
+                AIReasoningView(
+                    text: reasoning,
+                    isStreaming: engine.isStreaming
+                        && engine.conversation.messages.last?.id == message.id)
+            }
+            if message.hasVisibleContent {
+                // 聊天卡关双层大模糊阴影：滚动时逐卡合成是拖影来源之一
+                GlassCard(shadow: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        AIMarkdownView(text: message.content).equatable()
+                        HStack {
+                            Spacer()
+                            // 整篇复制原文（保留段落/Markdown 原样）；
+                            // 流式生成中的最后一条只能复制已生成部分，标签明说
+                            AICopyButton(
+                                text: message.content,
+                                label: L10n.t(engine.isStreaming
+                                    && engine.conversation.messages.last?.id == message.id
+                                    ? "cards.copyGenerated" : "cards.copyFull", language))
+                        }
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func messageRowContent(_ message: AIMessage) -> some View {
         switch message.role {
         case .user:
             HStack(alignment: .top, spacing: 8) {
@@ -1603,49 +1740,7 @@ struct AIChatView: View {
                            fallback: "person.fill")
             }
         case .assistant:
-            // 渲染层防御：正文为空（纯空白也算）不画正文卡、不出复制按钮；
-            // 只有思考时只留思考卡；全空占位什么都不画（流式等待有下方
-            // 「思考中…」指示，不靠空卡占位）。
-            HStack(alignment: .top, spacing: 8) {
-                if message.hasVisibleContent || message.hasVisibleReasoning {
-                    chatAvatar(data: ai.profiles.assistantAvatarData,
-                               fallback: "sparkles")
-                } else {
-                    Color.clear.frame(width: 30, height: 1)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    if message.hasVisibleContent || message.hasVisibleReasoning {
-                        Text(ai.assistantDisplayName)
-                            .font(.caption)
-                            .foregroundStyle(GlassTheme.readableSecondary)
-                            .lineLimit(1)
-                    }
-                if message.hasVisibleReasoning, let reasoning = message.reasoning {
-                    AIReasoningView(
-                        text: reasoning,
-                        isStreaming: engine.isStreaming
-                            && engine.conversation.messages.last?.id == message.id)
-                }
-                if message.hasVisibleContent {
-                    // 聊天卡关双层大模糊阴影：滚动时逐卡合成是拖影来源之一
-                    GlassCard(shadow: false) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            AIMarkdownView(text: message.content).equatable()
-                            HStack {
-                                Spacer()
-                                // 整篇复制原文（保留段落/Markdown 原样）；
-                                // 流式生成中的最后一条只能复制已生成部分，标签明说
-                                AICopyButton(
-                                    text: message.content,
-                                    label: L10n.t(engine.isStreaming
-                                        && engine.conversation.messages.last?.id == message.id
-                                        ? "cards.copyGenerated" : "cards.copyFull", language))
-                            }
-                        }
-                    }
-                }
-                }
-            }
+            assistantRow(message, showReasoning: true)
         case .tool:
             AIToolCardsView(message: message)
         case .system:
