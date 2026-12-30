@@ -1252,6 +1252,42 @@ final class AIFeatureTests: XCTestCase {
             "单独聊天")
     }
 
+    func testHistoryGroupingPinnedFirstWithinCategory() {
+        let server = UUID()
+        var recent = historyConversation(title: "最近", serverID: server)
+        var pinnedOld = historyConversation(title: "先置顶", serverID: server)
+        pinnedOld.isPinned = true
+        pinnedOld.pinnedAt = Date(timeIntervalSince1970: 100)
+        var pinnedNew = historyConversation(title: "后置顶", serverID: server)
+        pinnedNew.isPinned = true
+        pinnedNew.pinnedAt = Date(timeIntervalSince1970: 200)
+        recent.updatedAt = Date(timeIntervalSince1970: 300)
+        let groups = AIHistoryGrouping.groups(
+            conversations: [recent, pinnedOld, pinnedNew],
+            currentServerNames: [server: "服务器"])
+        XCTAssertEqual(groups.first?.conversations.map(\.title),
+                       ["后置顶", "先置顶", "最近"])
+    }
+
+    @MainActor
+    func testConversationPinPersistenceAndStaleCopy() {
+        let suite = "pin-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var conversation = AIConversation()
+        conversation.messages = [AIMessage(role: .user, content: "置顶测试")]
+        store.upsertConversation(conversation)
+        XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: true))
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, true)
+        // 引擎旧副本未置顶，落盘不覆盖库里的置顶状态
+        store.upsertConversation(conversation)
+        XCTAssertEqual(store.conversations.first?.isPinned, true)
+        XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: false))
+        XCTAssertNil(store.conversations.first?.pinnedAt)
+        XCTAssertFalse(store.setConversationPinned(id: UUID(), pinned: true))
+    }
+
     func testHistoryGroupingSearchMatchesServerName() {
         let serverA = UUID()
         let deleted = UUID()

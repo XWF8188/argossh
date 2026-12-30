@@ -509,6 +509,9 @@ struct AIConversation: Identifiable, Codable, Equatable {
     var serverName: String? = nil
     /// 本对话记忆开关（/memory），默认开：关时不读取也不写入记忆库
     var memoryEnabled: Bool = true
+    /// 聊天历史置顶：置顶聊天在所属分类内排最前。旧数据无此字段，解码为 false。
+    var isPinned: Bool = false
+    var pinnedAt: Date? = nil
     var updatedAt: Date = Date()
     var contextTokens: Int = 0   // 最近一次请求的输入 token（当前上下文）
     var summary: String {
@@ -543,6 +546,8 @@ extension AIConversation {
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
         serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
         memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
+        isPinned = (try? c.decodeIfPresent(Bool.self, forKey: .isPinned)) ?? false
+        pinnedAt = try c.decodeIfPresent(Date.self, forKey: .pinnedAt)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         contextTokens = try c.decodeIfPresent(Int.self, forKey: .contextTokens) ?? 0
     }
@@ -680,14 +685,18 @@ enum AIHistoryGrouping {
         return false
     }
 
-    /// 分组：组内保持输入顺序（调用方传入已按 updatedAt 倒序的列表），
-    /// 服务器组按首次出现（即组内最近活跃）排序，「单独聊天」组放最后。
+    /// 分组：置顶聊天在所属分类内排最前（后置顶的在前），其余按
+    /// updatedAt 倒序；服务器组按首次出现排序，「单独聊天」组放最后。
     static func groups(conversations: [AIConversation],
                        currentServerNames: [UUID: String],
                        search: String = "") -> [Group] {
+        // 置顶排前（后置顶的在前）；未置顶保持调用方传入的活跃顺序
+        let sorted = conversations.filter(\.isPinned).sorted {
+            ($0.pinnedAt ?? .distantPast) > ($1.pinnedAt ?? .distantPast)
+        } + conversations.filter { !$0.isPinned }
         var order: [String] = []
         var byKey: [String: Group] = [:]
-        for conversation in conversations
+        for conversation in sorted
         where matches(conversation, search: search, currentServerNames: currentServerNames) {
             let key = conversation.serverID?.uuidString ?? "standalone"
             if byKey[key] == nil {

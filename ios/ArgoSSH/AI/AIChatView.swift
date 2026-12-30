@@ -793,6 +793,13 @@ final class AIChatSessionManager: ObservableObject {
         engine.conversation.titleIsCustom = true
     }
 
+    /// 历史里置顶/取消置顶后同步内存引擎副本，防旧副本落盘覆盖。
+    func applyPinned(conversationID: UUID, pinned: Bool, pinnedAt: Date?) {
+        guard let engine = engines[conversationID] else { return }
+        engine.conversation.isPinned = pinned
+        engine.conversation.pinnedAt = pinnedAt
+    }
+
     /// Open Chats 徽标：生成中 / 待确认（引擎还在内存里才有，关掉的没有）
     func badge(for conversationID: UUID) -> String? {
         guard let engine = engines[conversationID] else { return nil }
@@ -1357,6 +1364,9 @@ struct AIChatView: View {
                 selectedServerID = sessions.current.conversation.serverID ?? selectedServerID
             }, onRename: { conversation, title in
                 sessions.applyRenamedTitle(conversationID: conversation.id, title: title)
+            }, onPin: { conversation, pinned, pinnedAt in
+                sessions.applyPinned(conversationID: conversation.id,
+                                     pinned: pinned, pinnedAt: pinnedAt)
             })
         }
         .sheet(isPresented: $showSentMessages) {
@@ -2216,10 +2226,52 @@ struct AIHistoryView: View {
     @State private var search = ""
     @State private var renameTarget: AIConversation?
     @State private var renameDraft = ""
+    @State private var collapsedGroupIDs: Set<String> = AIHistoryView.loadCollapsedGroupIDs()
     var onPick: (AIConversation) -> Void
     var onDelete: (AIConversation) -> Void = { _ in }
     /// 重命名落库后同步内存引擎副本，参数为归一化后的标题
     var onRename: (AIConversation, String) -> Void = { _, _ in }
+    /// 置顶落库后同步内存引擎副本
+    var onPin: (AIConversation, Bool, Date?) -> Void = { _, _, _ in }
+
+    private static let collapsedGroupsKey = "aiHistoryCollapsedGroups.v1"
+
+    private static func loadCollapsedGroupIDs() -> Set<String> {
+        guard let data = UserDefaults.standard.data(forKey: collapsedGroupsKey),
+              let ids = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(ids)
+    }
+
+    private func saveCollapsedGroupIDs() {
+        if let data = try? JSONEncoder().encode(Array(collapsedGroupIDs).sorted()) {
+            UserDefaults.standard.set(data, forKey: Self.collapsedGroupsKey)
+        }
+    }
+
+    private func isCollapsed(_ group: AIHistoryGrouping.Group) -> Bool {
+        // 搜索时自动展开，避免匹配结果被折叠藏住
+        search.trimmingCharacters(in: .whitespaces).isEmpty
+            && collapsedGroupIDs.contains(group.id)
+    }
+
+    private func toggleCollapsed(_ group: AIHistoryGrouping.Group) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
+            if collapsedGroupIDs.contains(group.id) {
+                collapsedGroupIDs.remove(group.id)
+            } else {
+                collapsedGroupIDs.insert(group.id)
+            }
+        }
+        saveCollapsedGroupIDs()
+    }
+
+    private func togglePin(_ conversation: AIConversation) {
+        let pinned = !conversation.isPinned
+        guard ai.setConversationPinned(id: conversation.id, pinned: pinned) else { return }
+        let pinnedAt = ai.conversations.first { $0.id == conversation.id }?.pinnedAt
+        onPin(conversation, pinned, pinnedAt)
+    }
 
     /// 现存服务器 id → 显示名（分组时现名优先于发送时的名字快照）
     private var currentServerNames: [UUID: String] {
@@ -2245,7 +2297,9 @@ struct AIHistoryView: View {
                     }
                     ForEach(groups) { group in
                         sectionTitle(group)
-                        ForEach(group.conversations) { row($0, tag: group.tag) }
+                        if !isCollapsed(group) {
+                            ForEach(group.conversations) { row($0, tag: group.tag) }
+                        }
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
@@ -2276,18 +2330,35 @@ struct AIHistoryView: View {
     }
 
     private func sectionTitle(_ group: AIHistoryGrouping.Group) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: group.tag.isStandalone ? "bubble.left" : "server.rack")
-                .font(.subheadline)
-                .foregroundStyle(group.tag.isDeleted
-                                 ? GlassTheme.readableSecondary : GlassTheme.accent)
-            Text(group.title).font(.headline).lineLimit(1).truncationMode(.middle)
-            Text("· \(group.conversations.count)")
-                .font(.subheadline).foregroundStyle(GlassTheme.readableSecondary)
-                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-            Spacer()
+        Button { toggleCollapsed(group) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: group.tag.isStandalone ? "bubble.left" : "server.rack")
+                    .font(.subheadline)
+                    .foregroundStyle(group.tag.isDeleted
+                                     ? GlassTheme.readableSecondary : GlassTheme.accent)
+                Text(group.title).font(.headline).lineLimit(1).truncationMode(.middle)
+                Text("· \(group.conversations.count)")
+                    .font(.subheadline).foregroundStyle(GlassTheme.readableSecondary)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                if group.conversations.contains(where: \.isPinned) {
+                    Image(systemName: "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(GlassTheme.accent)
+                }
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                    .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
+        .accessibilityLabel(group.title)
+        .accessibilityValue(L10n.t(isCollapsed(group)
+                                   ? "chat.history.expand" : "chat.history.collapse",
+                                   language))
     }
 
     private func row(_ conversation: AIConversation,
@@ -2306,6 +2377,17 @@ struct AIHistoryView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
+                Button { togglePin(conversation) } label: {
+                    Image(systemName: conversation.isPinned ? "pin.fill" : "pin")
+                        .foregroundStyle(conversation.isPinned
+                                         ? GlassTheme.accent
+                                         : GlassTheme.readableSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t(conversation.isPinned
+                                           ? "chat.unpin" : "chat.pin", language))
                 Button(role: .destructive) {
                     ai.deleteConversation(conversation)
                     onDelete(conversation)
@@ -2320,6 +2402,11 @@ struct AIHistoryView: View {
         }
         // 卡片列表非 List，无左滑；长按菜单重命名/删除（删除按钮仍在行内）
         .contextMenu {
+            Button { togglePin(conversation) } label: {
+                Label(L10n.t(conversation.isPinned ? "chat.unpin" : "chat.pin",
+                             language),
+                      systemImage: conversation.isPinned ? "pin.slash" : "pin")
+            }
             Button { beginRename(conversation) } label: {
                 Label(L10n.t("chat.rename", language), systemImage: "pencil")
             }
@@ -2329,6 +2416,11 @@ struct AIHistoryView: View {
             } label: {
                 Label(L10n.t("common.delete", language), systemImage: "trash")
             }
+        }
+        .accessibilityAction(named: Text(L10n.t(conversation.isPinned
+                                                ? "chat.unpin" : "chat.pin",
+                                                language))) {
+            togglePin(conversation)
         }
         .accessibilityAction(named: Text(L10n.t("chat.rename", language))) {
             beginRename(conversation)

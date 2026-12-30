@@ -109,6 +109,11 @@ final class AIStore: ObservableObject {
         // 自定义标题也不被自动标题（首条消息截取）覆盖
         AIConversationTitleLogic.preserveStoredCustomTitle(
             stored: conversations.first { $0.id == c.id }, into: &c)
+        // 置顶状态以库里为准，引擎旧副本落盘不覆盖历史里的置顶/取消置顶
+        if let stored = conversations.first(where: { $0.id == c.id }) {
+            c.isPinned = stored.isPinned
+            c.pinnedAt = stored.pinnedAt
+        }
         AIConversationTitleLogic.applyAutoTitleIfNeeded(
             to: &c,
             defaultTitles: AppLanguage.allCases.map { L10n.t("store.newChat", $0) })
@@ -131,6 +136,16 @@ final class AIStore: ObservableObject {
               let i = conversations.firstIndex(where: { $0.id == id }) else { return false }
         conversations[i].title = title
         conversations[i].titleIsCustom = true
+        save()
+        return true
+    }
+
+    /// 置顶/取消置顶并持久化。不刷新 updatedAt，历史活跃时间不变。
+    @discardableResult
+    func setConversationPinned(id: UUID, pinned: Bool) -> Bool {
+        guard let i = conversations.firstIndex(where: { $0.id == id }) else { return false }
+        conversations[i].isPinned = pinned
+        conversations[i].pinnedAt = pinned ? Date() : nil
         save()
         return true
     }
