@@ -885,7 +885,7 @@ enum AIContextFileLogic {
 
     static func kind(forFilename filename: String) -> AIContextFileKind? {
         let name = (filename as NSString).lastPathComponent.uppercased()
-        return AIContextFileKind.allCases.first { $0.fileName == name }
+        return AIContextFileKind.allCases.first { $0.fileName.uppercased() == name }
     }
 
     static func clipped(_ content: String) -> String {

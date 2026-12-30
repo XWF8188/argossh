@@ -131,9 +131,15 @@ final class AIChatEngine: ObservableObject {
     /// 已在服务器执行过的命令不会被撤销；新一轮若再发命令仍走确认。
     func retryUserMessage(id: UUID, ai: AIStore, server: ServerProfile?) {
         guard !isStreaming, !isCompacting,
+              let provider = ai.activeProvider, !provider.selectedModel.isEmpty,
               let index = conversation.messages.firstIndex(where: {
                   $0.id == id && $0.role == .user
-              }) else { return }
+              }) else {
+            if ai.activeProvider?.selectedModel.isEmpty != false {
+                errorMessage = L10n.c("chat.noModel")
+            }
+            return
+        }
         conversation.messages.removeSubrange((index + 1)...)
         conversation.serverID = server?.id
         conversation.serverName = server?.displayName
