@@ -479,6 +479,8 @@ struct AppSettingsView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(themeManager.glassIntensity <= 0)
+                                .accessibilityLabel("-5%")
                                 Slider(value: Binding(
                                     get: { themeManager.glassIntensity },
                                     set: {
@@ -501,7 +503,14 @@ struct AppSettingsView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(themeManager.glassIntensity >= 1)
+                                .accessibilityLabel("+5%")
                             }
+                        }
+                        .onDisappear {
+                            // 拖动中切页也强制落盘，避免预览标志残留
+                            themeManager.setGlassIntensity(
+                                themeManager.glassIntensity)
                         }
                         // 液态玻璃关时卡面是实色，强度不起作用，滑杆禁用防误以为有效
                         .disabled(!themeManager.liquidGlassEnabled)
