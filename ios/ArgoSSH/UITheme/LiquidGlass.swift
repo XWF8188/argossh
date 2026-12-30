@@ -408,8 +408,8 @@ struct LiquidGlassToggle: View {
             }
         }
         .clipShape(Capsule())
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
+        // 只扩点击热区，不撑高开关行、不改布局
+        .contentShape(Rectangle().inset(by: -8))
         .onTapGesture { toggle() }
         .accessibilityElement()
         .accessibilityLabel(L10n.c("common.switch"))
