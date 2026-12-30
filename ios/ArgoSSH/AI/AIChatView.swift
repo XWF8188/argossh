@@ -2296,9 +2296,11 @@ struct AIHistoryView: View {
                         }
                     }
                     ForEach(groups) { group in
-                        sectionTitle(group)
-                        if !isCollapsed(group) {
-                            ForEach(group.conversations) { row($0, tag: group.tag) }
+                        VStack(spacing: GlassTheme.cardSpacing) {
+                            sectionTitle(group)
+                            if !isCollapsed(group) {
+                                ForEach(group.conversations) { row($0, tag: group.tag) }
+                            }
                         }
                     }
                 }
@@ -2346,9 +2348,17 @@ struct AIHistoryView: View {
                         .foregroundStyle(GlassTheme.accent)
                 }
                 Spacer()
+                Text(L10n.t(isCollapsed(group)
+                            ? "chat.history.expand" : "chat.history.collapse",
+                            language))
+                    .font(.subheadline)
+                    .foregroundStyle(GlassTheme.accent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(GlassTheme.readableSecondary)
+                    .foregroundStyle(GlassTheme.accent)
+                    .frame(width: 28, height: 44)
                     .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
