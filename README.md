@@ -74,7 +74,7 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 ## 下载与安装
 
 到 [Releases](https://github.com/XWF8188/argossh/releases) 下载
-`ArgoSSH-v1.0.11-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
+`ArgoSSH-v1.0.12-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
 最低系统 iOS 26。
 
 仓库里另有 `windows/` 目录的 Windows 版（Tauri），可自行编译使用。
