@@ -966,25 +966,7 @@ struct BackupSettingsSection: View {
                         Text(L10n.t("backup.previewCategories", language))
                             .font(.footnote.bold())
                         ForEach(previewCategories) { category in
-                            let hasData = preview.payload.defaults.keys.contains {
-                                BackupService.category(forKey: $0) == category
-                            } || preview.payload.credentials.keys.contains {
-                                BackupService.category(forCredentialKey: $0) == category
-                            }
-                            let isProtected = DeleteProtection(
-                                rawValue: category.rawValue)?.isEnabled() == true
-                            Label(
-                                L10n.t(category.manifestKey, language)
-                                    + (isProtected ? L10n.t(
-                                        "backup.previewProtected", language)
-                                       : hasData ? "" : L10n.t(
-                                        "backup.previewEmptyCategory", language)),
-                                systemImage: isProtected ? "lock.shield"
-                                    : hasData ? "checkmark.circle.fill"
-                                    : "exclamationmark.triangle")
-                                .font(.footnote)
-                                .foregroundStyle(isProtected ? .secondary
-                                                 : hasData ? .secondary : .orange)
+                            previewCategoryRow(category, preview: preview)
                         }
                         if !preview.envelope.includesCredentials,
                            previewCategories.contains(.servers)
@@ -1019,6 +1001,31 @@ struct BackupSettingsSection: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private func previewCategoryRow(
+        _ category: BackupService.Category,
+        preview: BackupService.Preview) -> some View {
+        let hasData: Bool = preview.payload.defaults.keys.contains {
+            BackupService.category(forKey: $0) == category
+        } || preview.payload.credentials.keys.contains {
+            BackupService.category(forCredentialKey: $0) == category
+        }
+        let isProtected: Bool = DeleteProtection(
+            rawValue: category.rawValue)?.isEnabled() == true
+        let suffix: String = isProtected
+            ? L10n.t("backup.previewProtected", language)
+            : (hasData ? "" : L10n.t(
+                "backup.previewEmptyCategory", language))
+        let icon: String = isProtected ? "lock.shield"
+            : (hasData ? "checkmark.circle.fill"
+               : "exclamationmark.triangle")
+        Label(L10n.t(category.manifestKey, language) + suffix,
+              systemImage: icon)
+            .font(.footnote)
+            .foregroundStyle(hasData || isProtected
+                             ? Color.secondary : Color.orange)
     }
 
     private func validateImport() {
