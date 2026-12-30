@@ -14,6 +14,8 @@ struct AIContextFilesView: View {
     @State private var showImportConfirm = false
     @State private var assistantAvatarItem: PhotosPickerItem?
     @State private var userAvatarItem: PhotosPickerItem?
+    @State private var assistantNameDraft = ""
+    @State private var userNameDraft = ""
 
     private var totalTokens: Int {
         AIContextFileLogic.enabledEstimatedTokens(ai.contextFiles)
@@ -79,6 +81,14 @@ struct AIContextFilesView: View {
             .padding(.vertical, GlassTheme.cardSpacing)
         }
         .glassPage()
+        .onAppear {
+            assistantNameDraft = ai.profiles.assistantName
+            userNameDraft = ai.profiles.userName
+        }
+        .onDisappear {
+            saveNameDraft(isAssistant: true)
+            saveNameDraft(isAssistant: false)
+        }
         .navigationTitle(L10n.t("aiset.context.title", language))
         .navigationBarTitleDisplayMode(.inline)
         .alert(L10n.t("aiset.context.overwriteTitle", language),
@@ -117,18 +127,11 @@ struct AIContextFilesView: View {
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .lineLimit(1)
                 TextField(L10n.t("aiset.profile.namePlaceholder", language),
-                          text: Binding(
-                            get: { isAssistant ? ai.profiles.assistantName
-                                               : ai.profiles.userName },
-                            set: { value in
-                                var profiles = ai.profiles
-                                if isAssistant { profiles.assistantName = value }
-                                else { profiles.userName = value }
-                                ai.updateProfiles(profiles)
-                            }))
+                          text: isAssistant ? $assistantNameDraft : $userNameDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
+                    .onSubmit { saveNameDraft(isAssistant: isAssistant) }
                 PhotosPicker(selection: isAssistant ? $assistantAvatarItem
                                                    : $userAvatarItem,
                              matching: .images) {
@@ -159,7 +162,7 @@ struct AIContextFilesView: View {
 
     @ViewBuilder
     private func avatarImage(data: Data?, fallback: String, size: CGFloat) -> some View {
-        if let data, let image = UIImage(data: data) {
+        if let data, let image = AIAvatarImageCache.image(for: data) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -174,10 +177,24 @@ struct AIContextFilesView: View {
         }
     }
 
+    private func saveNameDraft(isAssistant: Bool) {
+        let value = String((isAssistant ? assistantNameDraft : userNameDraft)
+            .trimmingCharacters(in: .whitespaces).prefix(40))
+        var profiles = ai.profiles
+        if isAssistant {
+            guard profiles.assistantName != value else { return }
+            profiles.assistantName = value
+        } else {
+            guard profiles.userName != value else { return }
+            profiles.userName = value
+        }
+        ai.updateProfiles(profiles)
+    }
+
     private func loadAvatar(_ item: PhotosPickerItem, isAssistant: Bool) async {
         guard let data = try? await item.loadTransferable(type: Data.self),
-              let image = UIImage(data: data) else { return }
-        let maxSide: CGFloat = 512
+              let image = AIAvatarImageCache.image(for: data) else { return }
+        let maxSide: CGFloat = 256
         let scale = min(1, maxSide / max(image.size.width, image.size.height))
         let target = CGSize(width: max(1, image.size.width * scale),
                             height: max(1, image.size.height * scale))

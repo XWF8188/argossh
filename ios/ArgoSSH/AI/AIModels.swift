@@ -753,7 +753,7 @@ enum AIChatProfileLogic {
     static func assistantDisplayName(profiles: AIChatProfiles,
                                      contextFiles: [AIContextFile]) -> String {
         let manual = profiles.assistantName.trimmingCharacters(in: .whitespaces)
-        if !manual.isEmpty { return manual }
+        if !manual.isEmpty { return String(manual.prefix(40)) }
         let identity = contextFiles.first { $0.kind == .identity }?.content ?? ""
         return parsedValue(in: identity, labels: ["Name", "名称", "名字"]) ?? "AI"
     }
@@ -761,7 +761,7 @@ enum AIChatProfileLogic {
     static func userDisplayName(profiles: AIChatProfiles,
                                 contextFiles: [AIContextFile]) -> String {
         let manual = profiles.userName.trimmingCharacters(in: .whitespaces)
-        if !manual.isEmpty { return manual }
+        if !manual.isEmpty { return String(manual.prefix(40)) }
         let user = contextFiles.first { $0.kind == .user }?.content ?? ""
         return parsedValue(in: user,
                            labels: ["What to call them", "称呼", "Name", "名称", "名字"])
@@ -769,7 +769,7 @@ enum AIChatProfileLogic {
     }
 
     private static func parsedValue(in content: String, labels: [String]) -> String? {
-        for rawLine in content.components(separatedBy: .newlines) {
+        for rawLine in content.components(separatedBy: .newlines).prefix(100) {
             var line = rawLine.trimmingCharacters(in: .whitespaces)
             line = line.trimmingCharacters(in: CharacterSet(charactersIn: "-* "))
             line = line.replacingOccurrences(of: "**", with: "")

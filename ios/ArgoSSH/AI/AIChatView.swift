@@ -4,6 +4,18 @@ import Combine
 import UIKit
 import UniformTypeIdentifiers
 
+
+enum AIAvatarImageCache {
+    private static let cache = NSCache<NSData, UIImage>()
+    static func image(for data: Data) -> UIImage? {
+        let key = data as NSData
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let image = UIImage(data: data) else { return nil }
+        cache.setObject(image, forKey: key, cost: data.count)
+        return image
+    }
+}
+
 // MARK: - 聊天引擎
 
 @MainActor
@@ -1366,7 +1378,7 @@ struct AIChatView: View {
             guard let item else { return }
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self),
-                   let image = UIImage(data: data),
+                   let image = AIAvatarImageCache.image(for: data),
                    let att = AIAttachmentLoader.imageAttachment(image) {
                     attachments.append(att)
                 }
@@ -1504,8 +1516,12 @@ struct AIChatView: View {
             // 只有思考时只留思考卡；全空占位什么都不画（流式等待有下方
             // 「思考中…」指示，不靠空卡占位）。
             HStack(alignment: .top, spacing: 8) {
-                chatAvatar(data: ai.profiles.assistantAvatarData,
-                           fallback: "sparkles")
+                if message.hasVisibleContent || message.hasVisibleReasoning {
+                    chatAvatar(data: ai.profiles.assistantAvatarData,
+                               fallback: "sparkles")
+                } else {
+                    Color.clear.frame(width: 30, height: 1)
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     if message.hasVisibleContent || message.hasVisibleReasoning {
                         Text(ai.assistantDisplayName)
@@ -1549,7 +1565,7 @@ struct AIChatView: View {
 
     @ViewBuilder
     private func chatAvatar(data: Data?, fallback: String) -> some View {
-        if let data, let image = UIImage(data: data) {
+        if let data, let image = AIAvatarImageCache.image(for: data) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
