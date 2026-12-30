@@ -63,6 +63,9 @@ struct WarpOption: Identifiable, Hashable {
     /// 选项文案词条 key（View 层用 L10n.t 取，切换语言即时生效）
     var titleKey: String { "deploy.warp.\(id)" }
 
+    /// 收起状态的短文案；展开菜单仍显示 titleKey 的完整说明。
+    var shortTitleKey: String { "deploy.warpShort.\(id)" }
+
     static let all: [WarpOption] = [
         .init(value: ""),
         .init(value: "s"),

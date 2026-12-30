@@ -23,6 +23,27 @@ final class AppExtrasTests: XCTestCase {
         XCTAssertEqual(L10n.t("tab.settings", .en), "Settings")
     }
 
+    /// WARP / Argo 下拉收起时显示短名称，展开菜单保留完整说明，
+    /// 避免长文案把菜单挤到左侧。
+    func testDeployMenuShortTitles() {
+        XCTAssertEqual(WarpOption.all.count, 16)
+        for option in WarpOption.all {
+            for language in AppLanguage.allCases {
+                XCTAssertNotEqual(L10n.t(option.shortTitleKey, language),
+                                  option.shortTitleKey)
+                XCTAssertFalse(L10n.t(option.shortTitleKey, language).isEmpty)
+            }
+        }
+        XCTAssertEqual(L10n.t("deploy.warpShort.s", .zhHans),
+                       "Sing-box IPv4+IPv6 · Xray 本地")
+        XCTAssertEqual(L10n.t("deploy.warpShort.sx", .zhHans),
+                       "Sing-box + Xray IPv4+IPv6")
+        XCTAssertEqual(L10n.t("deploy.argoVlessXhttpShort", .zhHans),
+                       "Vless-xhttp-enc 走 Argo")
+        XCTAssertEqual(L10n.t("deploy.argoVlessXhttp", .zhHans),
+                       "Vless-xhttp-enc 走 Argo（仅固定隧道）")
+    }
+
     /// 全 App 固定小字体：聊天可选文本（UIKit）固定 .small 类别，
     /// 不跟系统字号走，与 SwiftUI dynamicTypeSize(.small) 一致。
     func testAIFontFixedSmall() {

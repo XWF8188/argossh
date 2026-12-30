@@ -447,6 +447,19 @@ struct DeployView: View {
         )
     }
 
+    private var selectedWarpOption: WarpOption {
+        WarpOption.all.first { $0.value == config.warp } ?? WarpOption.all[0]
+    }
+
+    private var selectedArgoShortTitle: String {
+        switch config.argoMode {
+        case "vmpt": return L10n.t("deploy.argoVmess", language)
+        case "vwpt": return L10n.t("deploy.argoVlessWs", language)
+        case "vxpt": return L10n.t("deploy.argoVlessXhttpShort", language)
+        default: return L10n.t("deploy.argoOff", language)
+        }
+    }
+
     // MARK: - 全局参数
 
     private var globalSection: some View {
@@ -473,14 +486,16 @@ struct DeployView: View {
                     TextField(L10n.t("deploy.nodeNamePlaceholder", language), text: $config.name)
                         .multilineTextAlignment(.trailing)
                 }
-                pickerRow(L10n.t("deploy.warpOutbound", language)) {
+                menuRow(
+                    L10n.t("deploy.warpOutbound", language),
+                    selectedTitle: L10n.t(selectedWarpOption.shortTitleKey, language)
+                ) {
                     Picker(L10n.t("deploy.warpOutbound", language), selection: $config.warp) {
                         ForEach(WarpOption.all) { option in
                             Text(L10n.t(option.titleKey, language)).tag(option.value)
                         }
                     }
-                    .labelsHidden()
-                    .tint(GlassTheme.accent)
+                    .pickerStyle(.inline)
                 }
             }
         }
@@ -552,15 +567,17 @@ struct DeployView: View {
             footer: L10n.t("deploy.argoFooter", language)
         ) {
             VStack(spacing: 8) {
-                pickerRow(L10n.t("deploy.argoTunnel", language)) {
+                menuRow(
+                    L10n.t("deploy.argoTunnel", language),
+                    selectedTitle: selectedArgoShortTitle
+                ) {
                     Picker(L10n.t("deploy.argoTunnel", language), selection: argoModeBinding) {
                         Text(L10n.t("deploy.argoOff", language)).tag("")
                         Text(L10n.t("deploy.argoVmess", language)).tag("vmpt")
                         Text(L10n.t("deploy.argoVlessWs", language)).tag("vwpt")
                         Text(L10n.t("deploy.argoVlessXhttp", language)).tag("vxpt")
                     }
-                    .labelsHidden()
-                    .tint(GlassTheme.accent)
+                    .pickerStyle(.inline)
                 }
                 if !config.argoMode.isEmpty {
                     deployToggle(L10n.t("deploy.udpMode", language), isOn: $config.agqcUDP)
@@ -950,27 +967,34 @@ struct DeployView: View {
         .opacity(enabled ? 1 : 0.45)
     }
 
-    /// 标签 + Picker 行：长语言下改上下排，Picker 全宽左对齐看全选中项。
-    private func pickerRow<PickerContent: View>(
+    /// 标签 + 下拉菜单行：收起时只显示短名称并固定靠右，
+    /// 展开菜单仍显示完整选项；避免长文案触发上下排导致菜单跑到左侧。
+    private func menuRow<MenuContent: View>(
         _ label: String,
-        @ViewBuilder picker: () -> PickerContent
+        selectedTitle: String,
+        @ViewBuilder menu: () -> MenuContent
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                Text(label)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 8)
-                picker()
+        HStack(spacing: 12) {
+            Text(label)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 8)
+            Menu {
+                menu()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(selectedTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(GlassTheme.accent)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(label)
-                    .fixedSize(horizontal: false, vertical: true)
-                picker()
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            .accessibilityLabel(label)
+            .accessibilityValue(selectedTitle)
         }
     }
 }
