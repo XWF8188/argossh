@@ -922,7 +922,20 @@ class ThemeManager: @unchecked Sendable {
         didSet {
             let clamped = min(max(glassIntensity, 0), 1)
             if clamped != glassIntensity { glassIntensity = clamped; return }
-            UserDefaults.standard.set(clamped, forKey: "APP.glassIntensity")
+            // 拖动滑杆时只更新画面，松手再落盘，避免连续写盘拖慢手感
+            if !isPreviewingGlassIntensity {
+                UserDefaults.standard.set(clamped, forKey: "APP.glassIntensity")
+            }
+        }
+    }
+    private var isPreviewingGlassIntensity = false
+
+    func setGlassIntensity(_ value: Double, preview: Bool = false) {
+        isPreviewingGlassIntensity = preview
+        glassIntensity = min(max(value, 0), 1)
+        if !preview {
+            UserDefaults.standard.set(glassIntensity,
+                                      forKey: "APP.glassIntensity")
         }
     }
 

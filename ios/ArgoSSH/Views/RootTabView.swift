@@ -461,14 +461,47 @@ struct AppSettingsView: View {
                             get: { themeManager.liquidGlassEnabled },
                             set: { themeManager.liquidGlassEnabled = $0 }
                         ))
-                        HStack(spacing: 12) {
-                            Text(L10n.t("settings.glassIntensity", language))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Slider(value: Binding(
-                                get: { themeManager.glassIntensity },
-                                set: { themeManager.glassIntensity = $0 }
-                            ), in: 0...1)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(L10n.t("settings.glassIntensity", language))
+                                Spacer()
+                                Text("\(Int((themeManager.glassIntensity * 100).rounded()))%")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(GlassTheme.readableSecondary)
+                            }
+                            HStack(spacing: 8) {
+                                Button {
+                                    themeManager.setGlassIntensity(
+                                        themeManager.glassIntensity - 0.05)
+                                } label: {
+                                    Image(systemName: "minus")
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Slider(value: Binding(
+                                    get: { themeManager.glassIntensity },
+                                    set: {
+                                        themeManager.setGlassIntensity(
+                                            $0, preview: true)
+                                    }
+                                ), in: 0...1, step: 0.01) { editing in
+                                    if !editing {
+                                        themeManager.setGlassIntensity(
+                                            themeManager.glassIntensity)
+                                    }
+                                }
+                                .frame(minHeight: 44)
+                                Button {
+                                    themeManager.setGlassIntensity(
+                                        themeManager.glassIntensity + 0.05)
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                         // 液态玻璃关时卡面是实色，强度不起作用，滑杆禁用防误以为有效
                         .disabled(!themeManager.liquidGlassEnabled)
