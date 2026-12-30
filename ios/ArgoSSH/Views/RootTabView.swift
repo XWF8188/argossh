@@ -13,6 +13,7 @@ extension Notification.Name {
     static let argosshTerminalDisappeared = Notification.Name("argossh.terminalDisappeared")
     /// 主页面全屏左右滑切标签，object 为方向：-1 上一页，1 下一页
     static let argosshSwipeTab = Notification.Name("argossh.swipeTab")
+    static let argosshGlassSliderEditing = Notification.Name("argossh.glassSliderEditing")
 }
 
 
@@ -50,9 +51,10 @@ enum TabBarScrollLogic {
 
 enum TabSwipeLogic {
     static func direction(startX: Double, width: Double,
-                          height: Double) -> Int? {
+                          height: Double,
+                          reserveLeftEdge: Bool = false) -> Int? {
         // AI 页左边缘右划保留回首页；其余主页面全屏左右滑切标签
-        if startX < 28, width > 0 { return nil }
+        if reserveLeftEdge, startX < 28, width > 0 { return nil }
         guard abs(width) >= 70, abs(width) > abs(height) * 2 else {
             return nil
         }
@@ -61,14 +63,15 @@ enum TabSwipeLogic {
 }
 
 extension View {
-    func mainTabSwipe() -> some View {
+    func mainTabSwipe(reserveLeftEdge: Bool = false) -> some View {
         simultaneousGesture(
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
                     guard let direction = TabSwipeLogic.direction(
                         startX: Double(value.startLocation.x),
                         width: Double(value.translation.width),
-                        height: Double(value.translation.height))
+                        height: Double(value.translation.height),
+                        reserveLeftEdge: reserveLeftEdge)
                     else { return }
                     NotificationCenter.default.post(
                         name: .argosshSwipeTab, object: direction)
@@ -204,6 +207,7 @@ struct RootTabView: View {
     /// 部署页推入的聊天页是否在前（展开后同样 3.5 秒自动再缩）
     @State private var pushedAIChatVisible = false
     @State private var terminalVisible = false
+    @State private var glassSliderEditingUntil = Date.distantPast
     /// 标签栏固定小字体尺寸；单项宽度按当前语言最长标签自适应
     /// （短语言窄、德语 Einstellungen 宽），不留空缺不压截。
     private var tabItemWidth: CGFloat {
@@ -298,6 +302,7 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshSwipeTab)) { note in
             guard !terminalVisible, !pushedAIChatVisible,
+                  Date() >= glassSliderEditingUntil,
                   let direction = note.object as? Int else { return }
             let next = min(max(selectedTab + direction, 0), 2)
             if next != selectedTab {
@@ -305,6 +310,12 @@ struct RootTabView: View {
                     selectedTab = next
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .argosshGlassSliderEditing)) { note in
+            // 拖玻璃滑杆期间及松手后短暂抑制切页，避免同一次横拖双触发
+            glassSliderEditingUntil = Date().addingTimeInterval(
+                (note.object as? Bool) == true ? 3600 : 0.6)
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshOpenBackupFile)) { _ in
@@ -529,6 +540,9 @@ struct AppSettingsView: View {
                                             $0, preview: true)
                                     }
                                 ), in: 0...1, step: 0.01) { editing in
+                                    NotificationCenter.default.post(
+                                        name: .argosshGlassSliderEditing,
+                                        object: editing)
                                     if !editing {
                                         themeManager.setGlassIntensity(
                                             themeManager.glassIntensity)

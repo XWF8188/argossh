@@ -1044,7 +1044,7 @@ struct AIChatView: View {
                 // 左边缘右划回 AI 首页：simultaneous 不阻断纵向滚动与文本选择，
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
-                .mainTabSwipe()
+                .mainTabSwipe(reserveLeftEdge: true)
                 .scrollDisabled(scrollContentFits)
                 .id("\(sessions.currentID)-\(scrollResetToken)")
                 .defaultScrollAnchor(engine.conversation.messages.isEmpty ? .top : .bottom)
