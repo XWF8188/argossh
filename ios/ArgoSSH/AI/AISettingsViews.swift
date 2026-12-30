@@ -457,6 +457,36 @@ struct AIChatSettingsView: View {
                     }
                 }
 
+
+                section(L10n.t("aiset.context.title", language),
+                        L10n.t("aiset.context.note", language)) {
+                    GlassCard {
+                        NavigationLink {
+                            AIContextFilesView()
+                        } label: {
+                            HStack {
+                                Image(systemName: "person.crop.circle")
+                                    .foregroundStyle(GlassTheme.accent)
+                                Text(L10n.t("aiset.context.title", language))
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Text(L10n.tf("aiset.enabledCount", language,
+                                             ai.contextFiles.filter(\.isEnabled).count,
+                                             ai.contextFiles.count))
+                                    .foregroundStyle(GlassTheme.readableSecondary)
+                                    .lineLimit(2).minimumScaleFactor(0.85)
+                                    .multilineTextAlignment(.trailing)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+
                 section(L10n.t("aiset.temperature", language),
                         L10n.t("aiset.temperatureNote", language)) {
                     GlassCard {

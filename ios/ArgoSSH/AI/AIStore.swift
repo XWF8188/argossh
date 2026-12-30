@@ -11,6 +11,7 @@ final class AIStore: ObservableObject {
     @Published var sentMessages: [AISentMessage] = []
     @Published var openChatIDs: [UUID] = []   // Open Chats：后台打开的会话
     @Published var memories: [AIMemoryEntry] = []   // 长期记忆库（/memory）
+    @Published var contextFiles: [AIContextFile] = AIContextFileLogic.defaults   // 人格与规则文件
     @Published var mcpServers: [AIMCPServerConfig] = []   // MCP 服务器（令牌只进 Keychain）
     @Published var modelUsageStats: [ModelUsageStat] = []   // 全局按模型累计用量（v1.1.3 起，删会话不清）
 
@@ -451,6 +452,45 @@ final class AIStore: ObservableObject {
         save()
     }
 
+    var enabledContextFiles: [AIContextFile] {
+        contextFiles.filter { $0.isEnabled && !$0.isEmpty }
+    }
+
+    func updateContextFile(kind: AIContextFileKind,
+                           content: String? = nil,
+                           isEnabled: Bool? = nil) {
+        contextFiles = AIContextFileLogic.normalized(contextFiles)
+        guard let i = contextFiles.firstIndex(where: { $0.kind == kind }) else { return }
+        if let content {
+            contextFiles[i].content = AIContextFileLogic.clipped(content)
+        }
+        if let isEnabled {
+            contextFiles[i].isEnabled = isEnabled
+        }
+        contextFiles[i].updatedAt = Date()
+        save()
+    }
+
+    @discardableResult
+    func importContextFiles(_ imported: [(AIContextFileKind, String)]) -> Int {
+        guard !imported.isEmpty else { return 0 }
+        contextFiles = AIContextFileLogic.normalized(contextFiles)
+        var count = 0
+        for (kind, content) in imported {
+            guard let i = contextFiles.firstIndex(where: { $0.kind == kind }) else { continue }
+            contextFiles[i].content = AIContextFileLogic.clipped(content)
+            contextFiles[i].isEnabled = true
+            contextFiles[i].updatedAt = Date()
+            count += 1
+        }
+        if count > 0 { save() }
+        return count
+    }
+
+    func resetContextFile(kind: AIContextFileKind) {
+        updateContextFile(kind: kind, content: "", isEnabled: true)
+    }
+
     // MARK: - 持久化
 
     /// 备份恢复后热刷新：先清内存再重读，备份里没有的项不残留旧值，
@@ -515,6 +555,7 @@ final class AIStore: ObservableObject {
         skills = []
         sentMessages = []
         memories = []
+        contextFiles = AIContextFileLogic.defaults
         mcpServers = []
         openChatIDs = []
         modelUsageStats = []
@@ -555,6 +596,8 @@ final class AIStore: ObservableObject {
         }
         sentMessages = (decodeList(key: "ai.sentMessages.v1") as [AISentMessage]?) ?? []
         memories = (decodeList(key: "ai.memories.v1") as [AIMemoryEntry]?) ?? []
+        contextFiles = AIContextFileLogic.normalized(
+            (decodeList(key: "ai.contextFiles.v1") as [AIContextFile]?) ?? [])
         mcpServers = (decodeList(key: "ai.mcpServers.v1") as [AIMCPServerConfig]?) ?? []
         openChatIDs = (decodeList(key: "ai.openChatIDs.v1") as [UUID]?) ?? []
         modelUsageStats = (decodeList(key: "ai.usageStats.v1") as [ModelUsageStat]?) ?? []
@@ -579,6 +622,10 @@ final class AIStore: ObservableObject {
         }
         if let data = try? JSONEncoder().encode(memories) {
             defaults.set(data, forKey: "ai.memories.v1")
+        }
+        if let data = try? JSONEncoder().encode(
+            AIContextFileLogic.normalized(contextFiles)) {
+            defaults.set(data, forKey: "ai.contextFiles.v1")
         }
         if let data = try? JSONEncoder().encode(mcpServers) {
             defaults.set(data, forKey: "ai.mcpServers.v1")

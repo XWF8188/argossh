@@ -481,6 +481,8 @@ struct AppSettingsView: View {
                         GlassDivider()
                         settingsLink(L10n.t("settings.chat", language), icon: "bubble.left") { AIChatSettingsView() }
                         GlassDivider()
+                        settingsLink(L10n.t("settings.persona", language), icon: "person.crop.circle") { AIContextFilesView() }
+                        GlassDivider()
                         settingsLink(L10n.t("settings.skills", language), icon: "wand.and.stars") { AISkillsView() }
                         GlassDivider()
                         settingsLink(L10n.t("settings.memory", language), icon: "brain") { AIMemoryLibraryView() }

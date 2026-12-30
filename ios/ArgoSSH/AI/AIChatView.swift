@@ -539,6 +539,7 @@ final class AIChatEngine: ObservableObject {
             browserEnabled: ai.settings.browserSkillEnabled,
             serverName: server?.displayName,
             skills: ai.enabledSkills,
+            contextFiles: ai.contextFiles,
             memories: ai.memories,
             memoryEnabled: conversation.memoryEnabled,
             mcpServerNames: mcpServerNames,

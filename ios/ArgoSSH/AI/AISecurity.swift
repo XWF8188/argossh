@@ -596,6 +596,7 @@ enum AISystemPromptBuilder {
                       browserEnabled: Bool,
                       serverName: String?,
                       skills: [AISkill],
+                      contextFiles: [AIContextFile] = [],
                       memories: [AIMemoryEntry] = [],
                       memoryEnabled: Bool = false,
                       mcpServerNames: [String] = [],
@@ -607,6 +608,10 @@ enum AISystemPromptBuilder {
         var parts = [prompt,
                      securityNotice,
                      "回复语言：\(language)。"]
+        if let contextSection = AIContextFileLogic.systemPromptSection(
+            files: contextFiles) {
+            parts.append(contextSection)
+        }
         if planMode {
             parts.append("当前是计划模式：只给出分析与执行计划，不要调用工具，不要真的执行命令。")
         } else if let serverName {

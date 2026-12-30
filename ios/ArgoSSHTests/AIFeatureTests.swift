@@ -647,6 +647,35 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(on.contains("用户偏好简洁回答"))
     }
 
+
+    func testContextFilesPersonaRulesInjection() {
+        XCTAssertEqual(AIContextFileLogic.kind(forFilename: "identity.md"), .identity)
+        XCTAssertEqual(AIContextFileLogic.kind(forFilename: "SOUL.md"), .soul)
+        XCTAssertNil(AIContextFileLogic.kind(forFilename: "MEMORY.md"))
+        XCTAssertNil(AIContextFileLogic.kind(forFilename: "HEARTBEAT.md"))
+
+        let files = [
+            AIContextFile(kind: .identity, content: "名字是 Wayne，语气直接。"),
+            AIContextFile(kind: .soul, content: "先给结论，不编造参数。"),
+            AIContextFile(kind: .user, content: "称呼用户为 Wentao。", isEnabled: false),
+            AIContextFile(kind: .agents, content: "危险操作先说明影响。"),
+        ]
+        let prompt = AISystemPromptBuilder.build(
+            userPrompt: "", replyLanguage: "自动", planMode: false,
+            browserEnabled: false, serverName: nil, skills: [],
+            contextFiles: files, extra: nil)
+        XCTAssertTrue(prompt.contains("IDENTITY.md"))
+        XCTAssertTrue(prompt.contains("名字是 Wayne"))
+        XCTAssertTrue(prompt.contains("SOUL.md"))
+        XCTAssertTrue(prompt.contains("AGENTS.md"))
+        XCTAssertFalse(prompt.contains("称呼用户为 Wentao"))
+        XCTAssertTrue(prompt.contains("App 安全规则 > 用户当前明确要求"))
+        XCTAssertTrue(prompt.contains("不能取消命令确认"))
+        XCTAssertGreaterThan(AIContextFileLogic.enabledEstimatedTokens(files), 0)
+        XCTAssertEqual(AIContextFileLogic.normalized([]).map(\.kind),
+                       AIContextFileKind.allCases)
+    }
+
     func testCompactLogic() {
         let messages = [
             AIMessage(role: .user, content: "查一下磁盘"),
