@@ -676,6 +676,29 @@ final class AIFeatureTests: XCTestCase {
                        AIContextFileKind.allCases)
     }
 
+
+    @MainActor
+    func testContextFilesImportDedupAndReset() {
+        let suite = "context-files-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        let count = store.importContextFiles([
+            (.identity, "第一份"),
+            (.identity, "第二份不应覆盖"),
+            (.soul, "原则"),
+        ])
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(store.contextFiles.first { $0.kind == .identity }?.content,
+                       "第一份")
+        XCTAssertEqual(store.enabledContextFiles.count, 2)
+        store.resetContextFile(kind: .identity)
+        let identity = store.contextFiles.first { $0.kind == .identity }
+        XCTAssertEqual(identity?.content, "")
+        XCTAssertEqual(identity?.isEnabled, false)
+        XCTAssertEqual(AIStore(defaults: defaults).enabledContextFiles.count, 1)
+    }
+
     func testCompactLogic() {
         let messages = [
             AIMessage(role: .user, content: "查一下磁盘"),

@@ -7,6 +7,9 @@ struct AIContextFilesView: View {
     @EnvironmentObject private var ai: AIStore
     @State private var status: String?
     @State private var filePicker = AIFilePickerPresenter()
+    @State private var pendingImports: [(AIContextFileKind, String)] = []
+    @State private var pendingIgnored = 0
+    @State private var showImportConfirm = false
 
     private var totalTokens: Int {
         AIContextFileLogic.enabledEstimatedTokens(ai.contextFiles)
@@ -62,6 +65,19 @@ struct AIContextFilesView: View {
         .glassPage()
         .navigationTitle(L10n.t("aiset.context.title", language))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(L10n.t("aiset.context.overwriteTitle", language),
+               isPresented: $showImportConfirm) {
+            Button(L10n.t("aiset.context.import", language), role: .destructive) {
+                finishImport(pendingImports, ignored: pendingIgnored)
+                pendingImports = []
+            }
+            Button(L10n.t("common.cancel", language), role: .cancel) {
+                pendingImports = []
+            }
+        } message: {
+            Text(L10n.tf("aiset.context.overwriteBody", language,
+                         pendingImports.map(\.0.fileName).joined(separator: ", ")))
+        }
     }
 
     @ViewBuilder
@@ -128,17 +144,21 @@ struct AIContextFilesView: View {
     private func importFiles() {
         filePicker.present { urls in
             var imported: [(AIContextFileKind, String)] = []
+            var seen: Set<AIContextFileKind> = []
             var ignored = 0
             for url in urls {
                 guard let kind = AIContextFileLogic.kind(
-                    forFilename: url.lastPathComponent) else {
+                    forFilename: url.lastPathComponent),
+                      seen.insert(kind).inserted else {
                     ignored += 1
                     continue
                 }
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url),
-                      data.count <= AIContextFileLogic.maxImportBytes,
+                let size = (try? url.resourceValues(
+                    forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+                guard size <= AIContextFileLogic.maxImportBytes,
+                      let data = try? Data(contentsOf: url),
                       let text = AIAttachmentLoader.decodeText(data),
                       text.count <= AIContextFileLogic.maxCharactersPerFile,
                       !text.contains("\0") else {
@@ -147,10 +167,25 @@ struct AIContextFilesView: View {
                 }
                 imported.append((kind, text))
             }
-            let count = ai.importContextFiles(imported)
-            status = L10n.tf("aiset.context.importResult", language, count, ignored)
+            let overwrites = imported.filter { kind, _ in
+                ai.contextFiles.first { $0.kind == kind }?.isEmpty == false
+            }
+            if overwrites.isEmpty {
+                finishImport(imported, ignored: ignored)
+            } else {
+                pendingImports = imported
+                pendingIgnored = ignored
+                showImportConfirm = true
+            }
         }
     }
+
+    private func finishImport(_ imported: [(AIContextFileKind, String)],
+                              ignored: Int) {
+        let count = ai.importContextFiles(imported)
+        status = L10n.tf("aiset.context.importResult", language, count, ignored)
+    }
+
 }
 
 private struct AIContextFileEditorView: View {
@@ -182,6 +217,13 @@ private struct AIContextFileEditorView: View {
                              AIContextFileLogic.estimatedTokens(content)))
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
+                if content.count > AIContextFileLogic.maxCharactersPerFile {
+                    Label(L10n.tf("aiset.context.limitWarning", language,
+                                  AIContextFileLogic.maxCharactersPerFile),
+                          systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(GlassTheme.statusRed)
+                }
 
                 HStack(spacing: 10) {
                     Button {
@@ -217,6 +259,7 @@ private struct AIContextFileEditorView: View {
                     save()
                     dismiss()
                 }
+                .disabled(content.count > AIContextFileLogic.maxCharactersPerFile)
             }
         }
         .onAppear {
@@ -240,6 +283,7 @@ private struct AIContextFileEditorView: View {
     }
 
     private func save() {
+        guard content.count <= AIContextFileLogic.maxCharactersPerFile else { return }
         ai.updateContextFile(kind: kind, content: content)
     }
 }

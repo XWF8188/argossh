@@ -472,7 +472,7 @@ struct AIChatSettingsView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
                                 Text(L10n.tf("aiset.enabledCount", language,
-                                             ai.contextFiles.filter(\.isEnabled).count,
+                                             ai.enabledContextFiles.count,
                                              ai.contextFiles.count))
                                     .foregroundStyle(GlassTheme.readableSecondary)
                                     .lineLimit(2).minimumScaleFactor(0.85)

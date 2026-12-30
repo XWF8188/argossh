@@ -476,7 +476,9 @@ final class AIStore: ObservableObject {
         guard !imported.isEmpty else { return 0 }
         contextFiles = AIContextFileLogic.normalized(contextFiles)
         var count = 0
+        var seen: Set<AIContextFileKind> = []
         for (kind, content) in imported {
+            guard seen.insert(kind).inserted else { continue }
             guard let i = contextFiles.firstIndex(where: { $0.kind == kind }) else { continue }
             contextFiles[i].content = AIContextFileLogic.clipped(content)
             contextFiles[i].isEnabled = true
@@ -488,7 +490,7 @@ final class AIStore: ObservableObject {
     }
 
     func resetContextFile(kind: AIContextFileKind) {
-        updateContextFile(kind: kind, content: "", isEnabled: true)
+        updateContextFile(kind: kind, content: "", isEnabled: false)
     }
 
     // MARK: - 持久化
