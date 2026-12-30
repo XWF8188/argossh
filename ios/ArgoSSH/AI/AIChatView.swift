@@ -127,6 +127,25 @@ final class AIChatEngine: ObservableObject {
         retryInternal()
     }
 
+    /// 长按用户消息重试：保留该消息，删掉其后的回复/工具结果后重新生成。
+    /// 已在服务器执行过的命令不会被撤销；新一轮若再发命令仍走确认。
+    func retryUserMessage(id: UUID, ai: AIStore, server: ServerProfile?) {
+        guard !isStreaming, !isCompacting,
+              let index = conversation.messages.firstIndex(where: {
+                  $0.id == id && $0.role == .user
+              }) else { return }
+        conversation.messages.removeSubrange((index + 1)...)
+        conversation.serverID = server?.id
+        conversation.serverName = server?.displayName
+        ai.upsertConversation(conversation)
+        retryGeneration += 1
+        confirmedThisTurn = false
+        mcpConfirmedThisTurn = false
+        canRetry = false
+        errorMessage = nil
+        runTurn(ai: ai, server: server, extraSystem: nil)
+    }
+
     /// /compact：调当前模型把历史压成摘要，成功才替换；失败保留原文。
     func compact(ai: AIStore) {
         guard !isStreaming, !isCompacting else { return }
@@ -260,7 +279,8 @@ final class AIChatEngine: ObservableObject {
     }
 
     /// 发送一轮：流式回复 + 工具调用循环（上限 settings.maxToolRounds）。
-    func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil) {
+    func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil,
+              replacingFrom messageID: UUID? = nil) {
         // 与生成/压缩互斥：进行中不追加消息、不起第二轮（UI 本就禁用，
         // 这里是引擎层硬边界，斜杠技能等入口同样受约束）
         guard !isStreaming, !isCompacting else {
@@ -270,6 +290,10 @@ final class AIChatEngine: ObservableObject {
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
             errorMessage = L10n.c("chat.noModel")
             return
+        }
+        if let messageID,
+           let index = conversation.messages.firstIndex(where: { $0.id == messageID }) {
+            conversation.messages.removeSubrange(index...)
         }
         conversation.messages.append(AIMessage(role: .user, content: text, attachments: attachments))
         conversation.serverID = server?.id
@@ -847,6 +871,7 @@ struct AIChatView: View {
     @StateObject private var voice = AIVoiceInputController()
     @State private var swipeHomeOffset: CGFloat = 0
     @State private var input: String = ""
+    @State private var editingMessageID: UUID?
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
     @State private var renameTarget: AIConversation?
@@ -1508,6 +1533,31 @@ struct AIChatView: View {
                         .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .fill(GlassTheme.accent.opacity(0.85)))
                 }
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = message.content
+                    } label: {
+                        Label(L10n.t("chat.copy", language),
+                              systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        input = message.content
+                        attachments = message.attachments
+                        editingMessageID = message.id
+                    } label: {
+                        Label(L10n.t("common.edit", language),
+                              systemImage: "square.and.pencil")
+                    }
+                    .disabled(engine.isStreaming || engine.isCompacting)
+                    Button {
+                        engine.retryUserMessage(id: message.id, ai: ai,
+                                                server: selectedServer)
+                    } label: {
+                        Label(L10n.t("chat.retryShort", language),
+                              systemImage: "arrow.counterclockwise")
+                    }
+                    .disabled(engine.isStreaming || engine.isCompacting)
+                }
                 chatAvatar(data: ai.profiles.userAvatarData,
                            fallback: "person.fill")
             }
@@ -1909,8 +1959,11 @@ struct AIChatView: View {
         }
         let sending = attachments
         attachments = []
+        let replacing = editingMessageID
+        editingMessageID = nil
         engine.send(text: text.isEmpty ? L10n.t("chat.pleaseViewAttachment", language) : text,
-                    attachments: sending, ai: ai, server: selectedServer)
+                    attachments: sending, ai: ai, server: selectedServer,
+                    replacingFrom: replacing)
     }
 
     private func handleSlash(_ command: AISlashCommand, raw: String) {

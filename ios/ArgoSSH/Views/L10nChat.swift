@@ -42,6 +42,8 @@ extension L10n {
         "chat.compacting": ["正在把对话压缩成摘要…", "正在把對話壓縮成摘要…", "Compacting the conversation into a summary…", "会話を要約に圧縮しています…", "대화를 요약으로 압축하는 중…", "Unterhaltung wird zu einer Zusammenfassung komprimiert…", "Compression de la conversation en résumé…", "Compactando la conversación en un resumen…"],
         "chat.planning": ["计划中…", "計畫中…", "Planning…", "計画中…", "계획 중…", "Planung läuft…", "Planification…", "Planificando…"],
         "chat.thinking": ["思考中…", "思考中…", "Thinking…", "思考中…", "생각 중…", "Denkt nach…", "Réflexion…", "Pensando…"],
+        "chat.copy": ["复制", "複製", "Copy", "コピー", "복사", "Kopieren", "Copier", "Copiar"],
+        "chat.retryShort": ["重试", "重試", "Retry", "再試行", "재시도", "Erneut versuchen", "Réessayer", "Reintentar"],
         "chat.retry": ["重试（不重跑已执行的命令）", "重試（不重跑已執行的指令）", "Retry (won’t re-run commands already executed)", "再試行（実行済みコマンドは再実行しません）", "재시도(이미 실행된 명령은 다시 실행하지 않음)", "Erneut versuchen (ausgeführte Befehle laufen nicht erneut)", "Réessayer (sans relancer les commandes déjà exécutées)", "Reintentar (sin repetir los comandos ya ejecutados)"],
         "chat.backToBottom": ["回到底部", "回到底部", "Back to bottom", "一番下へ戻る", "맨 아래로", "Nach unten", "Retour en bas", "Ir al final"],
         "chat.backToBottomA11y": ["回到底部并恢复跟随", "回到底部並恢復跟隨", "Back to bottom and resume following", "一番下へ戻って追従を再開", "맨 아래로 이동하고 따라가기 재개", "Nach unten und Folgen fortsetzen", "Retour en bas et reprise du suivi", "Ir al final y reanudar el seguimiento"],
