@@ -239,6 +239,7 @@ struct RootTabView: View {
         HStack(spacing: 0) {
             ServerListView(scrollSensor: scrollSensor)
                 .frame(width: geo.size.width)
+                .clipped()
                 .allowsHitTesting(selectedTab == 0 || tabDragOffset != 0)
                 .accessibilityHidden(selectedTab != 0)
                 // 浮层栏不占布局：滚动内容底部留白，最后一张卡可滚到栏上方
@@ -250,19 +251,19 @@ struct RootTabView: View {
             // 若预留高度随展开变化，弹簧动画会让消息列表+输入栏逐帧重排
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
             .frame(width: geo.size.width)
+            .clipped()
             .allowsHitTesting(selectedTab == 1 || tabDragOffset != 0)
             .accessibilityHidden(selectedTab != 1)
             .padding(.bottom, collapsedBarHeight + 8)
             AppSettingsView(scrollSensor: scrollSensor)
                 .frame(width: geo.size.width)
+                .clipped()
                 .allowsHitTesting(selectedTab == 2 || tabDragOffset != 0)
                 .accessibilityHidden(selectedTab != 2)
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
         }
         .frame(width: geo.size.width * 3, alignment: .leading)
         .offset(x: -CGFloat(selectedTab) * geo.size.width + tabDragOffset)
-        .animation(.spring(response: 0.34, dampingFraction: 0.92),
-                   value: selectedTab)
         }
         .clipped()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
@@ -455,7 +456,11 @@ struct RootTabView: View {
                 collapseTabBar()
             } else {
                 // 切页状态由 onChange(selectedTab) 统一复位
-                selectedTab = tab
+                withAnimation(.spring(response: 0.34,
+                                      dampingFraction: 0.92)) {
+                    selectedTab = tab
+                    tabDragOffset = 0
+                }
             }
         } label: {
             VStack(spacing: 2) {
