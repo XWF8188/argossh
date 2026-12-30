@@ -637,6 +637,10 @@ enum BackupService {
         let snapshotDefaults = collectDefaults(defaults, categories: categories)
         let snapshotCredentials = collectCredentials(
             defaults: defaults, categories: categories)
+        // 受保护/未选类别的凭据不写入也不回滚删除，防止绕过删除保护
+        let effectiveCredentials = payload.credentials.filter {
+            category(forCredentialKey: $0.key).map(categories.contains) == true
+        }
         do {
             // 只清选中类别再写入，未选类别保留现有数据
             for key in defaults.dictionaryRepresentation().keys
@@ -657,7 +661,7 @@ enum BackupService {
                 // 选中凭据相关类别时先清目标机旧凭据再写备份内凭据；
                 // 明文备份不带凭据，恢复后不留错配的旧密码/Key/令牌。
                 guard writeCredentials(snapshotCredentials, deleting: true),
-                      writeCredentials(payload.credentials, deleting: false)
+                      writeCredentials(effectiveCredentials, deleting: false)
                 else { throw BackupError.corrupted }
             }
         } catch {
@@ -677,7 +681,7 @@ enum BackupService {
             let credentialCategories: Set<Category> = [.servers, .providers, .mcp]
             if preview.envelope.includesCredentials
                 || !categories.isDisjoint(with: credentialCategories) {
-                writeCredentials(payload.credentials, deleting: true)
+                writeCredentials(effectiveCredentials, deleting: true)
                 writeCredentials(snapshotCredentials, deleting: false)
             }
             throw error
@@ -983,8 +987,10 @@ struct BackupSettingsSection: View {
                                                  : hasData ? .secondary : .orange)
                         }
                         if !preview.envelope.includesCredentials,
-                           !Set(previewCategories).isDisjoint(
-                            with: [.servers, .providers, .mcp]) {
+                           previewCategories.contains(.servers)
+                            || previewCategories.contains(.providers)
+                            || (previewCategories.contains(.mcp)
+                                && !DeleteProtection.mcp.isEnabled()) {
                             Text(L10n.t("backup.previewPlainCredentialClear", language))
                                 .font(.footnote.bold())
                                 .foregroundStyle(.red)
