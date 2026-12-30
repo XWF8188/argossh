@@ -13,6 +13,7 @@ extension Notification.Name {
     static let argosshTerminalDisappeared = Notification.Name("argossh.terminalDisappeared")
     /// 主页面全屏左右滑切标签，object 为方向：-1 上一页，1 下一页
     static let argosshSwipeTab = Notification.Name("argossh.swipeTab")
+    static let argosshSwipeTabChanged = Notification.Name("argossh.swipeTabChanged")
     static let argosshGlassSliderEditing = Notification.Name("argossh.glassSliderEditing")
 }
 
@@ -65,14 +66,24 @@ enum TabSwipeLogic {
 extension View {
     func mainTabSwipe(reserveLeftEdge: Bool = false) -> some View {
         simultaneousGesture(
-            DragGesture(minimumDistance: 24)
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    guard abs(value.translation.width)
+                            > abs(value.translation.height) * 1.5,
+                          !(reserveLeftEdge
+                            && value.startLocation.x < 28
+                            && value.translation.width > 0)
+                    else { return }
+                    NotificationCenter.default.post(
+                        name: .argosshSwipeTabChanged,
+                        object: Double(value.translation.width))
+                }
                 .onEnded { value in
-                    guard let direction = TabSwipeLogic.direction(
+                    let direction = TabSwipeLogic.direction(
                         startX: Double(value.startLocation.x),
                         width: Double(value.translation.width),
                         height: Double(value.translation.height),
-                        reserveLeftEdge: reserveLeftEdge)
-                    else { return }
+                        reserveLeftEdge: reserveLeftEdge) ?? 0
                     NotificationCenter.default.post(
                         name: .argosshSwipeTab, object: direction)
                 })
@@ -208,6 +219,7 @@ struct RootTabView: View {
     @State private var pushedAIChatVisible = false
     @State private var terminalVisible = false
     @State private var glassSliderEditingUntil = Date.distantPast
+    @State private var tabDragOffset: CGFloat = 0
     /// 标签栏固定小字体尺寸；单项宽度按当前语言最长标签自适应
     /// （短语言窄、德语 Einstellungen 宽），不留空缺不压截。
     private var tabItemWidth: CGFloat {
@@ -221,8 +233,10 @@ struct RootTabView: View {
     private let collapsedBarHeight: CGFloat = 22
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        GeometryReader { geo in
+        HStack(spacing: 0) {
             ServerListView(scrollSensor: scrollSensor)
+                .frame(width: geo.size.width)
                 // 浮层栏不占布局：滚动内容底部留白，最后一张卡可滚到栏上方
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
                 .toolbar(.hidden, for: .tabBar)
@@ -234,16 +248,24 @@ struct RootTabView: View {
             // 只给缩起长条预留固定高度；展开栏是 overlay 浮层不占布局。
             // 若预留高度随展开变化，弹簧动画会让消息列表+输入栏逐帧重排
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
+            .frame(width: geo.size.width)
             .padding(.bottom, collapsedBarHeight + 8)
             .toolbar(.hidden, for: .tabBar)
             .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
             .tag(1)
             AppSettingsView(scrollSensor: scrollSensor)
+                .frame(width: geo.size.width)
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
                 .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
                 .tag(2)
         }
+        .frame(width: geo.size.width * 3, alignment: .leading)
+        .offset(x: -CGFloat(selectedTab) * geo.size.width + tabDragOffset)
+        .animation(.spring(response: 0.34, dampingFraction: 0.92),
+                   value: selectedTab)
+        }
+        .clipped()
         .overlay(alignment: .bottom) {
             if !terminalVisible, selectedTab == 1 || !keyboardVisible {
                 // 两栏常驻叠放，展开/缩回只动 offset+opacity（transform），
@@ -300,15 +322,33 @@ struct RootTabView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(
+            for: .argosshSwipeTabChanged)) { note in
+            guard !terminalVisible, !pushedAIChatVisible,
+                  Date() >= glassSliderEditingUntil,
+                  let width = note.object as? Double else { return }
+            var offset = CGFloat(width)
+            if (selectedTab == 0 && offset > 0)
+                || (selectedTab == 2 && offset < 0) {
+                offset *= 0.35
+            }
+            tabDragOffset = offset
+        }
+        .onReceive(NotificationCenter.default.publisher(
             for: .argosshSwipeTab)) { note in
             guard !terminalVisible, !pushedAIChatVisible,
                   Date() >= glassSliderEditingUntil,
-                  let direction = note.object as? Int else { return }
-            let next = min(max(selectedTab + direction, 0), 2)
-            if next != selectedTab {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    selectedTab = next
+                  let direction = note.object as? Int else {
+                withAnimation(.spring(response: 0.3,
+                                      dampingFraction: 0.92)) {
+                    tabDragOffset = 0
                 }
+                return
+            }
+            let next = min(max(selectedTab + direction, 0), 2)
+            withAnimation(.spring(response: 0.34,
+                                  dampingFraction: 0.92)) {
+                selectedTab = next
+                tabDragOffset = 0
             }
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -316,6 +356,7 @@ struct RootTabView: View {
             // 拖玻璃滑杆期间及松手后短暂抑制切页，避免同一次横拖双触发
             glassSliderEditingUntil = Date().addingTimeInterval(
                 (note.object as? Bool) == true ? 3600 : 0.6)
+            if (note.object as? Bool) == true { tabDragOffset = 0 }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshOpenBackupFile)) { _ in
