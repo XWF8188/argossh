@@ -1591,10 +1591,13 @@ struct AIChatView: View {
         let expanded = expandedProcessGroups.contains(key)
         let failed = items.contains { $0.toolSucceeded == false }
         let count = items.reduce(0) { partial, item in
-            partial + (item.role == .tool ? 1 : 0)
-                + (item.hasVisibleReasoning ? 1 : 0)
-                + (item.role == .assistant && item.hasVisibleContent
-                   && item.id != items.last?.id ? 1 : 0)
+            if item.role == .tool { return partial + 1 }
+            if item.id == items.last?.id {
+                return partial + (item.hasVisibleReasoning ? 1 : 0)
+            }
+            return partial + (item.role == .assistant
+                              && (item.hasVisibleContent || item.hasVisibleReasoning)
+                              ? 1 : 0)
         }
         Button {
             if expanded { expandedProcessGroups.remove(key) }

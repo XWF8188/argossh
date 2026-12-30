@@ -514,22 +514,24 @@ final class AIStore: ObservableObject {
         var nextProfiles = profiles
         if isAssistant { nextProfiles.assistantName = name }
         else { nextProfiles.userName = name }
-        guard !name.isEmpty else {
-            if nextProfiles != profiles { updateProfiles(nextProfiles) }
-            return
-        }
         let kind: AIContextFileKind = isAssistant ? .identity : .user
         contextFiles = AIContextFileLogic.normalized(contextFiles)
         guard let i = contextFiles.firstIndex(where: { $0.kind == kind }),
+              contextFiles[i].isEnabled,
               !contextFiles[i].content.trimmingCharacters(
                 in: .whitespacesAndNewlines).isEmpty else {
             if nextProfiles != profiles { updateProfiles(nextProfiles) }
             return
         }
-        contextFiles[i].content = AIChatProfileLogic.updatedContent(
+        let updated = AIChatProfileLogic.updatedContent(
             contextFiles[i].content,
             label: isAssistant ? "Name" : "What to call them",
             value: name)
+        guard updated.count <= AIContextFileLogic.maxCharactersPerFile else {
+            if nextProfiles != profiles { updateProfiles(nextProfiles) }
+            return
+        }
+        contextFiles[i].content = updated
         contextFiles[i].updatedAt = Date()
         if isAssistant { nextProfiles.assistantName = "" }
         else { nextProfiles.userName = "" }

@@ -542,7 +542,7 @@ extension AIConversation {
         usage = try c.decodeIfPresent(TokenUsage.self, forKey: .usage) ?? TokenUsage()
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
         serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
-        memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? true
+        memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         contextTokens = try c.decodeIfPresent(Int.self, forKey: .contextTokens) ?? 0
     }
@@ -772,14 +772,19 @@ enum AIChatProfileLogic {
                                value: String) -> String {
         let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix(40))
-        guard !name.isEmpty else { return content }
         var lines = content.components(separatedBy: "\n")
+        let labels = label == "Name"
+            ? ["Name", "名称", "名字"]
+            : ["What to call them", "称呼", "Name", "名称", "名字"]
         for i in lines.indices.prefix(100) {
             let raw = lines[i]
             var probe = raw.trimmingCharacters(in: .whitespaces)
             probe = probe.trimmingCharacters(in: CharacterSet(charactersIn: "-* "))
             probe = probe.replacingOccurrences(of: "**", with: "")
-            for separator in [":", "："] where probe.hasPrefix(label + separator) {
+            for matchedLabel in labels {
+            for separator in [":", "："]
+            where probe.hasPrefix(matchedLabel + separator) {
+                let label = matchedLabel
                 let oldValue = String(probe.dropFirst(label.count + separator.count))
                 let suffix: String
                 if let open = oldValue.firstIndex(where: { $0 == "（" || $0 == "(" }) {
@@ -791,10 +796,16 @@ enum AIChatProfileLogic {
                 let indent = String(raw.prefix { $0 == " " || $0 == "\t" })
                 let bullet = raw.trimmingCharacters(in: .whitespaces).hasPrefix("- ")
                     ? "- " : ""
-                lines[i] = "\(indent)\(bullet)**\(label):** \(name)\(suffix)"
+                if name.isEmpty {
+                    lines.remove(at: i)
+                } else {
+                    lines[i] = "\(indent)\(bullet)**\(label):** \(name)\(suffix)"
+                }
                 return lines.joined(separator: "\n")
             }
+            }
         }
+        guard !name.isEmpty else { return content }
         let insertion = "- **\(label):** \(name)"
         if let title = lines.firstIndex(where: {
             $0.trimmingCharacters(in: .whitespaces).hasPrefix("# ")

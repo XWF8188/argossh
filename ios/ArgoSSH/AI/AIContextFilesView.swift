@@ -16,6 +16,8 @@ struct AIContextFilesView: View {
     @State private var userAvatarItem: PhotosPickerItem?
     @State private var assistantNameDraft = ""
     @State private var userNameDraft = ""
+    @State private var assistantNameInitial = ""
+    @State private var userNameInitial = ""
 
     private var totalTokens: Int {
         AIContextFileLogic.enabledEstimatedTokens(ai.contextFiles)
@@ -82,8 +84,10 @@ struct AIContextFilesView: View {
         }
         .glassPage()
         .onAppear {
-            assistantNameDraft = ai.profiles.assistantName
-            userNameDraft = ai.profiles.userName
+            assistantNameDraft = ai.assistantDisplayName
+            userNameDraft = ai.userDisplayName
+            assistantNameInitial = assistantNameDraft
+            userNameInitial = userNameDraft
         }
         .onDisappear {
             saveNameDraft(isAssistant: true)
@@ -189,9 +193,13 @@ struct AIContextFilesView: View {
     }
 
     private func saveNameDraft(isAssistant: Bool) {
-        let value = String((isAssistant ? assistantNameDraft : userNameDraft)
-            .trimmingCharacters(in: .whitespaces).prefix(40))
+        let draft = isAssistant ? assistantNameDraft : userNameDraft
+        let initial = isAssistant ? assistantNameInitial : userNameInitial
+        guard draft != initial else { return }
+        let value = String(draft.trimmingCharacters(in: .whitespaces).prefix(40))
         ai.updateProfileName(isAssistant: isAssistant, value: value)
+        if isAssistant { assistantNameInitial = ai.assistantDisplayName }
+        else { userNameInitial = ai.userDisplayName }
     }
 
     private func loadAvatar(_ item: PhotosPickerItem, isAssistant: Bool) async {

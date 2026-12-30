@@ -704,6 +704,11 @@ final class AIFeatureTests: XCTestCase {
             "# USER.md\n- **Timezone:** Asia/Shanghai",
             label: "What to call them", value: "Wentao")
             .contains("- **What to call them:** Wentao"))
+        XCTAssertEqual(
+            AIChatProfileLogic.updatedContent(
+                "- **Name:** Wayne\n- **Vibe:** 直接",
+                label: "Name", value: ""),
+            "- **Vibe:** 直接")
     }
 
 
@@ -749,7 +754,8 @@ final class AIFeatureTests: XCTestCase {
     func testConversationMemoryFlagOldJSON() throws {
         let json = #"{"id":"11111111-1111-1111-1111-111111111111","title":"旧聊天"}"#
         let conv = try JSONDecoder().decode(AIConversation.self, from: Data(json.utf8))
-        XCTAssertTrue(conv.memoryEnabled)
+        XCTAssertFalse(conv.memoryEnabled)
+        XCTAssertTrue(AIConversation().memoryEnabled)
     }
 
     func testEmptySystemPromptFallsBackToDefault() {
