@@ -1001,8 +1001,10 @@ struct AIChatView: View {
                         if engine.conversation.messages.isEmpty {
                             emptyState.id("chat-top")
                         }
+                        let processGroups = processGroupByMessageID
                         ForEach(engine.conversation.messages) { message in
-                            messageRow(message).id(message.id)
+                            messageRow(message, processGroups: processGroups)
+                                .id(message.id)
                         }
                         if engine.isStreaming || engine.isCompacting {
                             HStack(spacing: 8) {
@@ -1554,8 +1556,9 @@ struct AIChatView: View {
 
     /// 一轮过程分组：用户消息之后、最终答复之前的思考/工具/网页动作，
     /// 运行结束后收成一条小栏；最终答复本身的思考也算过程。
-    private var processGroups: [UUID: [AIMessage]] {
-        var groups: [UUID: [AIMessage]] = [:]
+    /// 一次构建 messageID -> 过程组映射，行渲染只查字典，避免长会话 O(n²)。
+    private var processGroupByMessageID: [UUID: (key: UUID, items: [AIMessage])] {
+        var groups: [UUID: (key: UUID, items: [AIMessage])] = [:]
         var segment: [AIMessage] = []
         func finish(_ segment: [AIMessage]) {
             guard let finalIndex = segment.lastIndex(where: {
@@ -1568,7 +1571,9 @@ struct AIChatView: View {
             if segment[finalIndex].hasVisibleReasoning {
                 process.append(segment[finalIndex])
             }
-            if let first = process.first { groups[first.id] = process }
+            if let first = process.first {
+                for item in process { groups[item.id] = (first.id, process) }
+            }
         }
         for message in engine.conversation.messages {
             if message.role == .user {
@@ -1579,13 +1584,6 @@ struct AIChatView: View {
         }
         if !engine.isStreaming && !engine.isCompacting { finish(segment) }
         return groups
-    }
-
-    private func processGroup(for message: AIMessage) -> (key: UUID, items: [AIMessage])? {
-        for (key, items) in processGroups where items.contains(where: { $0.id == message.id }) {
-            return (key, items)
-        }
-        return nil
     }
 
     @ViewBuilder
@@ -1620,8 +1618,9 @@ struct AIChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ message: AIMessage) -> some View {
-        if let group = processGroup(for: message),
+    private func messageRow(_ message: AIMessage,
+                            processGroups: [UUID: (key: UUID, items: [AIMessage])]) -> some View {
+        if let group = processGroups[message.id],
            !expandedProcessGroups.contains(group.key) {
             if group.key == message.id {
                 processSummaryBar(key: group.key, items: group.items)
@@ -1629,7 +1628,7 @@ struct AIChatView: View {
             if message.role == .assistant && message.hasVisibleContent {
                 assistantRow(message, showReasoning: false)
             }
-        } else if let group = processGroup(for: message),
+        } else if let group = processGroups[message.id],
                   group.key == message.id {
             VStack(alignment: .leading, spacing: 8) {
                 processSummaryBar(key: group.key, items: group.items)
