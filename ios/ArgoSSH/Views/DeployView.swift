@@ -802,7 +802,7 @@ struct DeployView: View {
         } label: {
             bubbleLabel(L10n.t("deploy.parseApply", language), icon: "wand.and.stars")
         }
-        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
+        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployBlue,
                                              foreground: .white))
     }
 
@@ -835,8 +835,8 @@ struct DeployView: View {
             bubbleLabel(L10n.t("deploy.deploy", language), icon: "bolt.fill")
                 .font(.headline)
         }
-        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployPurple,
-                                             foreground: GlassTheme.deployGreenText))
+        .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.deployBlue,
+                                             foreground: .white))
         .disabled(!problems.isEmpty || draftMismatch)
     }
 

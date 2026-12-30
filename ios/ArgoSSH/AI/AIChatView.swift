@@ -2235,7 +2235,7 @@ struct AIConfirmSheetView: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, minHeight: 36)
                     }
-                    // 实色底保证白字对比：橙 5.02:1、红 6.47:1、深紫 8.10:1
+                    // 实色底保证白字对比：橙 5.02:1、红 6.47:1、深蓝 6.87:1
                     .buttonStyle(SolidCapsuleButtonStyle(fill: GlassTheme.solidOrange,
                                                          foreground: .white))
                 } else {
@@ -2250,7 +2250,7 @@ struct AIConfirmSheetView: View {
                             .frame(maxWidth: .infinity, minHeight: 36)
                     }
                     .buttonStyle(SolidCapsuleButtonStyle(
-                        fill: isDestructive ? GlassTheme.solidRed : GlassTheme.deployPurple,
+                        fill: isDestructive ? GlassTheme.solidRed : GlassTheme.deployBlue,
                         foreground: .white))
                 }
             }

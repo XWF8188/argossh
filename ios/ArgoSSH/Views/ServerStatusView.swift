@@ -252,7 +252,7 @@ struct ServerStatusSection: View {
                    fixedColor: isOffline ? .gray : GlassTheme.statusBlue,
                    level: isOffline ? nil : level(percent: status.cpuPercent, yellow: cpuYellow, red: cpuRed))
         StatusRing(label: L10n.t("status.memory", language), percent: status.memPercent,
-                   fixedColor: isOffline ? .gray : GlassTheme.statusPurple,
+                   fixedColor: isOffline ? .gray : GlassTheme.statusIndigo,
                    level: isOffline ? nil : level(percent: status.memPercent, yellow: memoryYellow, red: memoryRed))
         StatusRing(label: L10n.t("status.disk", language), percent: status.diskPercent,
                    fixedColor: isOffline ? .gray : GlassTheme.statusPink,
@@ -462,7 +462,7 @@ extension StatusLevel {
 
 /// 百分比圆环：线条与百分比数字永远同色。阈值开启时是等级色（绿/黄/红），
 /// 等级变化时颜色渐变过渡；阈值关闭（level 为 nil）恢复固定色
-/// （CPU 蓝 / 内存紫 / 硬盘粉红）。纯色线条而非渐变，颜色动画才能真插值。
+/// （CPU 蓝 / 内存靛蓝 / 硬盘粉红）。纯色线条而非渐变，颜色动画才能真插值。
 struct StatusRing: View {
     let label: String
     let percent: Double

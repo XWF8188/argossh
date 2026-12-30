@@ -1028,7 +1028,7 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
-    var accentColor: Color = Color(hex: "#7359F2") {
+    var accentColor: Color = Color(hex: Self.defaultAccentHex) {
         didSet {
             accentForeground = readableAccent()
             updateWindowTintColor()
@@ -1038,7 +1038,7 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
-    private(set) var accentForeground: Color = Color(hex: "#7359F2")
+    private(set) var accentForeground: Color = Color(hex: Self.defaultAccentHex)
 
     var useCustomBackground: Bool = UserDefaults.standard.bool(forKey: "APP.customBackgroundOn") {
         didSet {
@@ -1105,7 +1105,7 @@ class ThemeManager: @unchecked Sendable {
     var activePresetID: String? = {
         let raw = UserDefaults.standard.string(forKey: "APP.activePreset")
         if raw == ThemeManager.clearedPresetSentinel { return nil }
-        return raw ?? "catppuccin-macchiato"
+        return raw ?? ThemeManager.defaultPresetID
     }() {
         didSet {
             if let activePresetID {
@@ -1397,7 +1397,7 @@ class ThemeManager: @unchecked Sendable {
         customFillColor = Color(hex: defaults.string(forKey: "APP.customFill") ?? "#3A3A3E")
         let presetRaw = defaults.string(forKey: "APP.activePreset")
         activePresetID = presetRaw == Self.clearedPresetSentinel
-            ? nil : (presetRaw ?? "catppuccin-macchiato")
+            ? nil : (presetRaw ?? Self.defaultPresetID)
         switch defaults.string(forKey: "appearance") {
         case "light": selectedTheme = .light
         case "dark": selectedTheme = .dark
@@ -1443,11 +1443,21 @@ class ThemeManager: @unchecked Sendable {
             selectedTheme = Self.currentInterfaceStyle() == .dark ? .dark : .light
         }
 
+        if !defaults.bool(forKey: Self.bluePresetMigrationKey) {
+            let migrated = Self.migratedPresetID(
+                saved: defaults.string(forKey: "APP.activePreset"),
+                migrationDone: false)
+            if migrated != activePresetID {
+                activePresetID = migrated
+            }
+            defaults.set(true, forKey: Self.bluePresetMigrationKey)
+        }
+
         updateAccentColor()
         accentForeground = readableAccent()
 
         if let id = activePresetID, Self.legacyGlassPresetIDs.contains(id) {
-            activePresetID = "catppuccin-macchiato"
+            activePresetID = Self.defaultPresetID
         }
 
         notificationObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1468,12 +1478,52 @@ class ThemeManager: @unchecked Sendable {
         }
     }
 
+    static let defaultAccentHex = "#007AFF"
+    static let defaultPresetID = "ocean"
+    private static let legacyDefaultAccentHex = "#7359F2"
+    private static let legacyDefaultPresetID = "catppuccin-macchiato"
+    private static let blueAccentMigrationKey = "APP.blueAccentMigrationV1"
+    private static let bluePresetMigrationKey = "APP.bluePresetMigrationV1"
+
+    /// 旧默认预设只迁移一次到蓝色 Ocean；其他已保存预设保持不变。
+    static func migratedPresetID(saved: String?, migrationDone: Bool) -> String? {
+        guard let saved else { return defaultPresetID }
+        if saved == clearedPresetSentinel { return nil }
+        if !migrationDone, saved == legacyDefaultPresetID {
+            return defaultPresetID
+        }
+        return saved
+    }
+
+    /// 旧默认紫只迁移一次；迁移后用户再手动选回该紫色时尊重其选择。
+    static func migratedAccentHex(saved: String?, migrationDone: Bool) -> String {
+        guard let saved else { return defaultAccentHex }
+        if !migrationDone, saved.uppercased() == legacyDefaultAccentHex {
+            return defaultAccentHex
+        }
+        return saved
+    }
+
     private func updateAccentColor() {
-        let savedColorHex = UserDefaults.standard.string(forKey: "APP.userTintColor") ?? "#7359F2"
+        let defaults = UserDefaults.standard
+        let migrationDone = defaults.bool(forKey: Self.blueAccentMigrationKey)
+        let savedColorHex = Self.migratedAccentHex(
+            saved: defaults.string(forKey: "APP.userTintColor"),
+            migrationDone: migrationDone)
+        if !migrationDone {
+            defaults.set(true, forKey: Self.blueAccentMigrationKey)
+            if defaults.string(forKey: "APP.userTintColor")?.uppercased()
+                == Self.legacyDefaultAccentHex {
+                defaults.set(savedColorHex, forKey: "APP.userTintColor")
+            }
+        }
         guard savedColorHex != lastAppliedAccentHex else { return }
         let newColor = Color(hex: savedColorHex)
 
-        guard newColor.toHex() != accentColor.toHex() else { return }
+        guard newColor.toHex() != accentColor.toHex() else {
+            lastAppliedAccentHex = savedColorHex
+            return
+        }
         lastAppliedAccentHex = savedColorHex
         accentColor = newColor
     }
@@ -1934,7 +1984,7 @@ struct FloatingThemeOption: View {
                             }
                             HStack(spacing: 4) {
                                 RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.purple)
+                                    .fill(Color.cyan)
                                     .frame(width: fontSize + 3, height: fontSize + 3)
 
                                 RoundedRectangle(cornerRadius: 8)

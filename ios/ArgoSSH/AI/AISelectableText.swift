@@ -24,7 +24,7 @@ struct AISelectableText: UIViewRepresentable {
         self.maxLines = maxLines
     }
 
-    /// Markdown 行内样式（粗体/斜体/行内代码紫高亮/链接）转富文本
+    /// Markdown 行内样式（粗体/斜体/行内代码蓝高亮/链接）转富文本
     init(markdownInline text: String, baseFont: UIFont, baseColor: UIColor, maxLines: Int = 0) {
         self.attributed = AIInlineMarkdown.nsAttributed(text, baseFont: baseFont, baseColor: baseColor)
         self.maxLines = maxLines
@@ -149,8 +149,8 @@ extension AIInlineMarkdown {
             if let intent, intent.contains(.code) {
                 attributes[.font] = UIFont.monospacedSystemFont(
                     ofSize: max(baseFont.pointSize - 1.5, 11), weight: .regular)
-                attributes[.foregroundColor] = GlassTheme.statusPurpleUIColor
-                attributes[.backgroundColor] = GlassTheme.statusPurpleBackgroundUIColor
+                attributes[.foregroundColor] = GlassTheme.statusIndigoUIColor
+                attributes[.backgroundColor] = GlassTheme.statusIndigoBackgroundUIColor
             } else if let intent {
                 var traits: UIFontDescriptor.SymbolicTraits = []
                 if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }

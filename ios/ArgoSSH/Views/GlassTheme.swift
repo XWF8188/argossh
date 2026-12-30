@@ -47,19 +47,19 @@ enum GlassTheme {
     static func adaptive(light: String, dark: String) -> Color {
         Color(uiColor: uiColor(light: light, dark: dark))
     }
-    static let accent = adaptive(light: "#5B3DF0", dark: "#9D8CFF")
-    static let accentUIColor = uiColor(light: "#5B3DF0", dark: "#9D8CFF")
+    static let accent = adaptive(light: "#0066D6", dark: "#409CFF")
+    static let accentUIColor = uiColor(light: "#0066D6", dark: "#409CFF")
     /// 压在 accent 实色/0.85 底上的文字：日间白字、夜间深字，
-    /// 两边对底色都 ≥4.7:1（夜间白字压浅紫只有约 3.5:1，不达标）。
-    static let onAccent = adaptive(light: "#FFFFFF", dark: "#1C1E24")
+    /// 对蓝底分别约 5.42:1 / 6.69:1。
+    static let onAccent = adaptive(light: "#FFFFFF", dark: "#07111F")
     static let readablePrimary = adaptive(light: "#1C1E24", dark: "#E8EAEE")
     static let readableSecondary = adaptive(light: "#55565C", dark: "#C7CBD1")
     static let statusBlue = adaptive(light: "#0B63CE", dark: "#5EA8FF")
     static let statusCyan = adaptive(light: "#0B6E8C", dark: "#6FD3E7")
-    static let statusPurple = adaptive(light: "#8E44AD", dark: "#C792EA")
-    static let statusPurpleUIColor = uiColor(light: "#8E44AD", dark: "#C792EA")
-    /// 行内代码底：statusPurple 文字压 0.14 同色底，日夜都 ≥4.5:1。
-    static let statusPurpleBackgroundUIColor = uiColor(light: "#8E44AD", dark: "#C792EA", alpha: 0.14)
+    static let statusIndigo = adaptive(light: "#2456C8", dark: "#7CA8FF")
+    static let statusIndigoUIColor = uiColor(light: "#2456C8", dark: "#7CA8FF")
+    /// 行内代码底：statusIndigo 文字压 0.14 同色底，日夜都 ≥4.5:1。
+    static let statusIndigoBackgroundUIColor = uiColor(light: "#2456C8", dark: "#7CA8FF", alpha: 0.14)
     static let statusPink = adaptive(light: "#C2185B", dark: "#FF7A9C")
     // 橙/红日间再加深一档：压同色 0.12–0.18 浅底（警告框/状态条）时仍 ≥4.5:1
     static let statusOrange = adaptive(light: "#8A4B00", dark: "#FFB25E")
@@ -69,9 +69,8 @@ enum GlassTheme {
     /// 夜间亮黄对卡面 #0F1C2B 为 11.93:1；绿/红同口径日间 6.19/6.23、夜间 9.71/6.77。
     static let statusYellow = adaptive(light: "#8A5A00", dark: "#FFD166")
     /// 实色按钮底（日夜同色，保证文字对比不随玻璃材质漂移）：
-    /// 一键部署深紫底 + 浅绿字 6.21:1；橙底/红底/绿底 + 白字 5.02/6.47/5.95:1。
-    static let deployPurple = Color(hex: "#4A2ED0")
-    static let deployGreenText = Color(hex: "#A7F3B0")
+    /// 一键部署深蓝底 + 白字 6.87:1；橙底/红底/绿底 + 白字 5.02/6.47/5.95:1。
+    static let deployBlue = Color(hex: "#0057B8")
     static let solidOrange = Color(hex: "#B45309")
     static let solidRed = Color(hex: "#B91C1C")
     static let solidGreen = Color(hex: "#177245")
@@ -85,8 +84,8 @@ enum GlassTheme {
     static let barSurface = adaptive(light: "#F7F9FB", dark: "#16222E")
 }
 
-/// 全局固定背景：蓝/紫/粉光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
-/// 深色/浅色各一套（colorScheme 适配），浅色是淡彩光晕，深色是深蓝紫光晕。
+/// 全局固定背景：蓝/青光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
+/// 深色/浅色各一套（colorScheme 适配），浅色是淡蓝光晕，深色是深蓝青光晕。
 struct GlassBackground: View {
     var body: some View {
         LiquidGlassBackdrop()
@@ -262,7 +261,7 @@ struct GlassDivider: View {
 }
 
 /// 实色胶囊按钮：自定义背景保证底色/字色真生效（玻璃 prominent 的
-/// tint 会被材质冲淡、夜间浅紫底白字不达标）。禁用态换灰底灰字，
+/// tint 会被材质冲淡、夜间浅色底白字不达标）。禁用态换灰底灰字，
 /// 不用整体 opacity 把文字一起冲淡。标签自己负责 frame(maxWidth:)。
 struct SolidCapsuleButtonStyle: ButtonStyle {
     var fill: Color

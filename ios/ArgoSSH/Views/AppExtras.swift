@@ -748,7 +748,7 @@ struct AppLockView: View {
                     }
                 }
                 .buttonStyle(.glassProminent)
-                .tint(GlassTheme.deployPurple)
+                .tint(GlassTheme.deployBlue)
                 .disabled(lockManager.isAuthenticating)
                 .padding(.top, 8)
             }

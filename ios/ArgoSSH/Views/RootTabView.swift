@@ -283,7 +283,7 @@ struct RootTabView: View {
             for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardVisible = false
         }
-        // 选中气泡跟随强调紫（日间 #5B3DF0 / 夜间 #9D8CFF），气泡呈浅紫半透，
+        // 选中气泡跟随强调蓝（日间 #0066D6 / 夜间 #409CFF），气泡呈浅蓝半透，
         // 与标签栏玻璃协调；不设 tint 时系统默认灰气泡，与栏体色差突兀。
         .tint(GlassTheme.accent)
         // 主题系统的日夜必须跟随 App 实际外观（日间/夜间/跟随系统），

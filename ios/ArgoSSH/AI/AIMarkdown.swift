@@ -183,7 +183,7 @@ enum AIMarkdownParser {
     }
 }
 
-// MARK: - 行内样式（行内代码紫色高亮底）
+// MARK: - 行内样式（行内代码蓝色高亮底）
 
 enum AIInlineMarkdown {
     // 只在主线程 UI 调用；存 AttributedString 本体避免转 NS 丢 SwiftUI 样式
@@ -203,8 +203,8 @@ enum AIInlineMarkdown {
             ?? AttributedString(text)
         for run in attr.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                attr[run.range].foregroundColor = GlassTheme.statusPurple
-                attr[run.range].backgroundColor = GlassTheme.statusPurple.opacity(0.14)
+                attr[run.range].foregroundColor = GlassTheme.statusIndigo
+                attr[run.range].backgroundColor = GlassTheme.statusIndigo.opacity(0.14)
                 attr[run.range].font = .system(.callout, design: .monospaced)
             }
         }

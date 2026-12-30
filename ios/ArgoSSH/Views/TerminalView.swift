@@ -127,8 +127,8 @@ struct TerminalTextView: UIViewRepresentable {
             red: 0x0B / 255, green: 0x0E / 255, blue: 0x14 / 255, alpha: 1)
         textView.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         textView.textColor = .white
-        // 深色终端上选区高亮与手柄用亮紫，系统默认色太暗看不清阴影
-        textView.tintColor = UIColor(red: 0x9D / 255, green: 0x8C / 255, blue: 1, alpha: 1)
+        // 深色终端上选区高亮与手柄用亮蓝，系统默认色太暗看不清阴影
+        textView.tintColor = UIColor(red: 0x40 / 255, green: 0x9C / 255, blue: 1, alpha: 1)
         textView.autocorrectionType = .no
         textView.autocapitalizationType = .none
         textView.smartQuotesType = .no
