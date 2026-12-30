@@ -137,11 +137,11 @@ enum L10n {
             "导入只覆盖备份中选中的数据，未选类别保留现有数据（先校验、失败自动回滚）。导入完成后立即生效，无需重启。",
             "匯入只覆蓋備份中選取的資料，未選類別保留現有資料（先校驗、失敗自動回滾）。匯入完成後立即生效，無需重啟。",
             "Importing overwrites only the selected categories in the backup; unselected categories keep current data (validated first, auto-rollback on failure). It takes effect immediately, no restart needed.",
-            "インポートは現在の全データを上書きします（事前検証、失敗時は自動ロールバック）。完了後すぐに反映され、再起動は不要です。",
-            "가져오기는 현재 모든 데이터를 덮어씁니다(먼저 검증, 실패 시 자동 롤백). 완료 후 바로 적용되며 재시작이 필요 없습니다.",
-            "Der Import überschreibt alle aktuellen Daten (vorher geprüft, bei Fehler automatisches Zurücksetzen). Er wirkt sofort, kein Neustart nötig.",
-            "L’import écrase toutes les données actuelles (validation préalable, retour automatique en cas d’échec). Il s’applique immédiatement, sans redémarrage.",
-            "La importación sobrescribe todos los datos actuales (validación previa, reversión automática si falla). Surte efecto de inmediato, sin reiniciar."
+            "インポートは選択されたカテゴリだけを上書きし、未選択は保持します（事前検証、失敗時は自動ロールバック）。完了後すぐに反映されます。",
+            "가져오기는 선택한 범주만 덮어쓰고 선택하지 않은 범주는 유지합니다(먼저 검증, 실패 시 자동 롤백). 완료 후 바로 적용됩니다.",
+            "Der Import überschreibt nur ausgewählte Kategorien; nicht ausgewählte bleiben erhalten (vorher geprüft, bei Fehler automatisches Zurücksetzen). Er wirkt sofort.",
+            "L’import écrase uniquement les catégories sélectionnées ; les autres sont conservées (validation préalable, retour automatique en cas d’échec). Il s’applique immédiatement.",
+            "La importación sobrescribe solo las categorías seleccionadas; las no seleccionadas se conservan (validación previa, reversión automática si falla). Surte efecto de inmediato."
         ],
         "backup.exportFailed": ["导出失败：%@", "匯出失敗：%@", "Export failed: %@", "書き出しに失敗しました：%@", "내보내기 실패: %@", "Export fehlgeschlagen: %@", "Échec de l’export : %@", "Error al exportar: %@"],
         "backup.exportDone": ["备份已导出。妥善保管备份文件与密码。", "備份已匯出。妥善保管備份檔案與密碼。", "Backup exported. Keep the file and password safe.", "バックアップを書き出しました。ファイルとパスワードを大切に保管してください。", "백업을 내보냈습니다. 파일과 비밀번호를 안전하게 보관하세요.", "Sicherung exportiert. Datei und Passwort sicher aufbewahren.", "Sauvegarde exportée. Conservez le fichier et le mot de passe en sécurité.", "Copia exportada. Guarda el archivo y la contraseña en un lugar seguro."],

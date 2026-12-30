@@ -13,7 +13,7 @@ import UIKit
 /// 明文备份不含任何凭据，导入后需重填。面容解锁开关是本机安全设置，不随备份迁移。
 enum BackupService {
     static let format = "argossh-backup"
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     struct Envelope: Codable {
         var format: String
@@ -323,7 +323,10 @@ enum BackupService {
         let payloadData = try JSONEncoder().encode(payload)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         var envelope = Envelope(
-            format: format, version: currentVersion,
+            format: format,
+            // 部分备份升 v2：旧版不认识 selectedCategories，
+            // 必须拒绝而不是误当全量覆盖；全选仍写 v1 兼容旧版。
+            version: categories.count == Category.allCases.count ? 1 : 2,
             createdAt: ISO8601DateFormatter().string(from: Date()),
             appVersion: version, encrypted: password != nil,
             includesCredentials: password != nil,
@@ -354,6 +357,13 @@ enum BackupService {
         guard envelope.version >= 1 else { throw BackupError.corrupted }
         guard envelope.version <= currentVersion else {
             throw BackupError.unsupportedVersion(envelope.version)
+        }
+        if envelope.version >= 2 {
+            // v2 只用于部分备份，必须带类别清单
+            let raw = envelope.payload?.selectedCategories
+            if !envelope.encrypted, raw == nil || raw?.isEmpty == true {
+                throw BackupError.corrupted
+            }
         }
         guard envelope.encrypted == envelope.includesCredentials else {
             throw BackupError.corrupted
@@ -632,9 +642,11 @@ enum BackupService {
                 else { throw BackupError.corrupted }
                 defaults.set(value, forKey: key)
             }
-            if preview.envelope.includesCredentials {
-                // 先清旧凭据再写新凭据（按旧 ID 清，防残留）；
-                // 任一写失败抛错走回滚，不留半套凭据
+            let credentialCategories: Set<Category> = [.servers, .providers, .mcp]
+            if preview.envelope.includesCredentials
+                || !categories.isDisjoint(with: credentialCategories) {
+                // 选中凭据相关类别时先清目标机旧凭据再写备份内凭据；
+                // 明文备份不带凭据，恢复后不留错配的旧密码/Key/令牌。
                 guard writeCredentials(snapshotCredentials, deleting: true),
                       writeCredentials(payload.credentials, deleting: false)
                 else { throw BackupError.corrupted }
@@ -653,7 +665,9 @@ enum BackupService {
                     defaults.set(value, forKey: key)
                 }
             }
-            if preview.envelope.includesCredentials {
+            let credentialCategories: Set<Category> = [.servers, .providers, .mcp]
+            if preview.envelope.includesCredentials
+                || !categories.isDisjoint(with: credentialCategories) {
                 writeCredentials(payload.credentials, deleting: true)
                 writeCredentials(snapshotCredentials, deleting: false)
             }

@@ -682,6 +682,7 @@ struct AIMemoryLibraryView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityValue(expanded ? "expanded" : "collapsed")
                                     if expanded {
                                         HStack {
                                             Spacer()
