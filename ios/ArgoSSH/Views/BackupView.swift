@@ -59,7 +59,7 @@ enum BackupService {
         "servers.v1",
         "ai.providers.v1", "ai.activeProviderID", "ai.settings.v1",
         "ai.conversations.v1", "ai.skills.v1", "ai.sentMessages.v1",
-        "ai.memories.v1", "ai.contextFiles.v1", "ai.mcpServers.v1", "ai.openChatIDs.v1",
+        "ai.memories.v1", "ai.contextFiles.v1", "ai.profiles.v1", "ai.mcpServers.v1", "ai.openChatIDs.v1",
         "ai.usageStats.v1", "appLog.entries.v1",
         "appearance", "appLanguage", "terminal.snippets.v1",
         "Feather.userInterfaceStyle",

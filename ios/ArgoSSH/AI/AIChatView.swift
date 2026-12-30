@@ -1473,9 +1473,13 @@ struct AIChatView: View {
     private func messageRow(_ message: AIMessage) -> some View {
         switch message.role {
         case .user:
-            HStack {
+            HStack(alignment: .top, spacing: 8) {
                 Spacer(minLength: 40)
                 VStack(alignment: .trailing, spacing: 6) {
+                    Text(ai.userDisplayName)
+                        .font(.caption)
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                        .lineLimit(1)
                     ForEach(message.attachments) { att in
                         Label(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name,
                               systemImage: att.kind == .image
@@ -1492,12 +1496,23 @@ struct AIChatView: View {
                         .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .fill(GlassTheme.accent.opacity(0.85)))
                 }
+                chatAvatar(data: ai.profiles.userAvatarData,
+                           fallback: "person.fill")
             }
         case .assistant:
             // 渲染层防御：正文为空（纯空白也算）不画正文卡、不出复制按钮；
             // 只有思考时只留思考卡；全空占位什么都不画（流式等待有下方
             // 「思考中…」指示，不靠空卡占位）。
-            VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                chatAvatar(data: ai.profiles.assistantAvatarData,
+                           fallback: "sparkles")
+                VStack(alignment: .leading, spacing: 8) {
+                    if message.hasVisibleContent || message.hasVisibleReasoning {
+                        Text(ai.assistantDisplayName)
+                            .font(.caption)
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .lineLimit(1)
+                    }
                 if message.hasVisibleReasoning, let reasoning = message.reasoning {
                     AIReasoningView(
                         text: reasoning,
@@ -1522,11 +1537,30 @@ struct AIChatView: View {
                         }
                     }
                 }
+                }
             }
         case .tool:
             AIToolCardsView(message: message)
         case .system:
             EmptyView()
+        }
+    }
+
+
+    @ViewBuilder
+    private func chatAvatar(data: Data?, fallback: String) -> some View {
+        if let data, let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 30, height: 30)
+                .clipShape(Circle())
+        } else {
+            Image(systemName: fallback)
+                .font(.footnote)
+                .foregroundStyle(GlassTheme.accent)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(GlassTheme.accent.opacity(0.14)))
         }
     }
 

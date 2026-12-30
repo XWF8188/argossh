@@ -12,6 +12,7 @@ final class AIStore: ObservableObject {
     @Published var openChatIDs: [UUID] = []   // Open Chats：后台打开的会话
     @Published var memories: [AIMemoryEntry] = []   // 长期记忆库（/memory）
     @Published var contextFiles: [AIContextFile] = AIContextFileLogic.defaults   // 人格与规则文件
+    @Published var profiles = AIChatProfiles()   // AI / 用户名称与头像
     @Published var mcpServers: [AIMCPServerConfig] = []   // MCP 服务器（令牌只进 Keychain）
     @Published var modelUsageStats: [ModelUsageStat] = []   // 全局按模型累计用量（v1.1.3 起，删会话不清）
 
@@ -493,6 +494,19 @@ final class AIStore: ObservableObject {
         updateContextFile(kind: kind, content: "", isEnabled: false)
     }
 
+    var assistantDisplayName: String {
+        AIChatProfileLogic.assistantDisplayName(profiles: profiles,
+                                                contextFiles: contextFiles)
+    }
+    var userDisplayName: String {
+        AIChatProfileLogic.userDisplayName(profiles: profiles,
+                                           contextFiles: contextFiles)
+    }
+    func updateProfiles(_ profiles: AIChatProfiles) {
+        self.profiles = profiles
+        save()
+    }
+
     // MARK: - 持久化
 
     /// 备份恢复后热刷新：先清内存再重读，备份里没有的项不残留旧值，
@@ -558,6 +572,7 @@ final class AIStore: ObservableObject {
         sentMessages = []
         memories = []
         contextFiles = AIContextFileLogic.defaults
+        profiles = AIChatProfiles()
         mcpServers = []
         openChatIDs = []
         modelUsageStats = []
@@ -600,6 +615,8 @@ final class AIStore: ObservableObject {
         memories = (decodeList(key: "ai.memories.v1") as [AIMemoryEntry]?) ?? []
         contextFiles = AIContextFileLogic.normalized(
             (decodeList(key: "ai.contextFiles.v1") as [AIContextFile]?) ?? [])
+        profiles = (decodeObject(key: "ai.profiles.v1") as AIChatProfiles?)
+            ?? AIChatProfiles()
         mcpServers = (decodeList(key: "ai.mcpServers.v1") as [AIMCPServerConfig]?) ?? []
         openChatIDs = (decodeList(key: "ai.openChatIDs.v1") as [UUID]?) ?? []
         modelUsageStats = (decodeList(key: "ai.usageStats.v1") as [ModelUsageStat]?) ?? []
@@ -628,6 +645,9 @@ final class AIStore: ObservableObject {
         if let data = try? JSONEncoder().encode(
             AIContextFileLogic.normalized(contextFiles)) {
             defaults.set(data, forKey: "ai.contextFiles.v1")
+        }
+        if let data = try? JSONEncoder().encode(profiles) {
+            defaults.set(data, forKey: "ai.profiles.v1")
         }
         if let data = try? JSONEncoder().encode(mcpServers) {
             defaults.set(data, forKey: "ai.mcpServers.v1")

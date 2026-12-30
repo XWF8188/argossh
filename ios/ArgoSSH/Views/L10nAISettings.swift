@@ -100,6 +100,11 @@ extension L10n {
             "Define el rol y las reglas del asistente; se envía al inicio de cada chat. Déjalo vacío para el prompt predeterminado."
         ],
 
+        "aiset.profile.assistant": ["AI 名称与头像", "AI 名稱與頭像", "AI name & avatar", "AIの名前とアイコン", "AI 이름과 아바타", "KI-Name & Avatar", "Nom et avatar de l’IA", "Nombre y avatar de la IA"],
+        "aiset.profile.user": ["我的名称与头像", "我的名稱與頭像", "My name & avatar", "自分の名前とアイコン", "내 이름과 아바타", "Mein Name & Avatar", "Mon nom et avatar", "Mi nombre y avatar"],
+        "aiset.profile.choose": ["选头像", "選頭像", "Choose avatar", "アイコンを選ぶ", "아바타 선택", "Avatar wählen", "Choisir l’avatar", "Elegir avatar"],
+        "aiset.profile.remove": ["移除", "移除", "Remove", "削除", "제거", "Entfernen", "Retirer", "Quitar"],
+        "aiset.profile.namePlaceholder": ["名称（留空自动读取 MD）", "名稱（留空自動讀取 MD）", "Name (blank reads MD)", "名前（空欄でMDから取得）", "이름(비우면 MD에서 읽기)", "Name (leer liest MD)", "Nom (vide = lire le MD)", "Nombre (vacío lee el MD)"],
         "aiset.context.title": ["人格与规则", "人格與規則", "Persona & rules", "人格とルール", "인격과 규칙", "Persona & Regeln", "Persona et règles", "Persona y reglas"],
         "aiset.context.note": [
             "导入 IDENTITY.md、SOUL.md、USER.md、AGENTS.md 后，启用的文件会在每次请求时注入系统提示词。文件只保存在本机；发送时会发给当前 AI 服务商并消耗 Token，注入前尽力脱敏，仍不要把凭据写进文件。App 安全规则和命令确认不能被文件取消。",

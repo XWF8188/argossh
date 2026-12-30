@@ -675,6 +675,19 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertEqual(
             AIContextFileLogic.summary("# IDENTITY.md\n\n- **Name:** Wayne\n- 语气：直接"),
             "Name: Wayne · 语气：直接")
+        let profileFiles = [
+            AIContextFile(kind: .identity, content: "- **Name:** Wayne", isEnabled: true),
+            AIContextFile(kind: .user,
+                          content: "- **What to call them:** Wentao（说明）",
+                          isEnabled: true),
+        ]
+        XCTAssertEqual(AIChatProfileLogic.assistantDisplayName(
+            profiles: AIChatProfiles(), contextFiles: profileFiles), "Wayne")
+        XCTAssertEqual(AIChatProfileLogic.userDisplayName(
+            profiles: AIChatProfiles(), contextFiles: profileFiles), "Wentao")
+        XCTAssertEqual(AIChatProfileLogic.assistantDisplayName(
+            profiles: AIChatProfiles(assistantName: "自定义"),
+            contextFiles: profileFiles), "自定义")
         XCTAssertEqual(AIContextFileLogic.normalized([]).map(\.kind),
                        AIContextFileKind.allCases)
     }

@@ -739,6 +739,56 @@ enum AIMemoryLogic {
 }
 
 
+
+// MARK: - AI / 用户名称与头像
+
+struct AIChatProfiles: Codable, Equatable {
+    var assistantName: String = ""
+    var userName: String = ""
+    var assistantAvatarData: Data?
+    var userAvatarData: Data?
+}
+
+enum AIChatProfileLogic {
+    static func assistantDisplayName(profiles: AIChatProfiles,
+                                     contextFiles: [AIContextFile]) -> String {
+        let manual = profiles.assistantName.trimmingCharacters(in: .whitespaces)
+        if !manual.isEmpty { return manual }
+        let identity = contextFiles.first { $0.kind == .identity }?.content ?? ""
+        return parsedValue(in: identity, labels: ["Name", "名称", "名字"]) ?? "AI"
+    }
+
+    static func userDisplayName(profiles: AIChatProfiles,
+                                contextFiles: [AIContextFile]) -> String {
+        let manual = profiles.userName.trimmingCharacters(in: .whitespaces)
+        if !manual.isEmpty { return manual }
+        let user = contextFiles.first { $0.kind == .user }?.content ?? ""
+        return parsedValue(in: user,
+                           labels: ["What to call them", "称呼", "Name", "名称", "名字"])
+            ?? "You"
+    }
+
+    private static func parsedValue(in content: String, labels: [String]) -> String? {
+        for rawLine in content.components(separatedBy: .newlines) {
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            line = line.trimmingCharacters(in: CharacterSet(charactersIn: "-* "))
+            line = line.replacingOccurrences(of: "**", with: "")
+            for label in labels {
+                for separator in [":", "："] where line.hasPrefix(label + separator) {
+                    let value = String(line.dropFirst(label.count + separator.count))
+                        .trimmingCharacters(in: .whitespaces)
+                    // USER.md 的称呼后常带说明括号，界面只取名称本身。
+                    let name = value.components(separatedBy: "（").first?
+                        .components(separatedBy: "(").first?
+                        .trimmingCharacters(in: .whitespaces) ?? ""
+                    if !name.isEmpty { return String(name.prefix(40)) }
+                }
+            }
+        }
+        return nil
+    }
+}
+
 // MARK: - 人格与规则文件（IDENTITY / SOUL / USER / AGENTS）
 
 enum AIContextFileKind: String, CaseIterable, Identifiable, Codable {

@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 
 /// 人格与规则文件：IDENTITY / SOUL / USER / AGENTS。
 /// 文件内容只保存在 App 本地；启用后每次请求注入系统提示词。
@@ -10,6 +12,8 @@ struct AIContextFilesView: View {
     @State private var pendingImports: [(AIContextFileKind, String)] = []
     @State private var pendingIgnored = 0
     @State private var showImportConfirm = false
+    @State private var assistantAvatarItem: PhotosPickerItem?
+    @State private var userAvatarItem: PhotosPickerItem?
 
     private var totalTokens: Int {
         AIContextFileLogic.enabledEstimatedTokens(ai.contextFiles)
@@ -22,6 +26,11 @@ struct AIContextFilesView: View {
                     .font(.footnote)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(alignment: .top, spacing: GlassTheme.cardSpacing) {
+                    profileCard(isAssistant: true)
+                    profileCard(isAssistant: false)
+                }
 
                 GlassCard {
                     VStack(alignment: .leading, spacing: 8) {
@@ -85,6 +94,101 @@ struct AIContextFilesView: View {
             Text(L10n.tf("aiset.context.overwriteBody", language,
                          pendingImports.map(\.0.fileName).joined(separator: ", ")))
         }
+    }
+
+
+    @ViewBuilder
+    private func profileCard(isAssistant: Bool) -> some View {
+        let avatarData = isAssistant ? ai.profiles.assistantAvatarData
+                                     : ai.profiles.userAvatarData
+        let displayName = isAssistant ? ai.assistantDisplayName : ai.userDisplayName
+        GlassCard {
+            VStack(spacing: 8) {
+                avatarImage(data: avatarData,
+                            fallback: isAssistant ? "sparkles" : "person.fill",
+                            size: 56)
+                Text(displayName)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(L10n.t(isAssistant ? "aiset.profile.assistant"
+                                        : "aiset.profile.user", language))
+                    .font(.caption)
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                    .lineLimit(1)
+                TextField(L10n.t("aiset.profile.namePlaceholder", language),
+                          text: Binding(
+                            get: { isAssistant ? ai.profiles.assistantName
+                                               : ai.profiles.userName },
+                            set: { value in
+                                var profiles = ai.profiles
+                                if isAssistant { profiles.assistantName = value }
+                                else { profiles.userName = value }
+                                ai.updateProfiles(profiles)
+                            }))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                PhotosPicker(selection: isAssistant ? $assistantAvatarItem
+                                                   : $userAvatarItem,
+                             matching: .images) {
+                    Label(L10n.t("aiset.profile.choose", language),
+                          systemImage: "photo")
+                        .font(.footnote)
+                }
+                .buttonStyle(.glass)
+                if avatarData != nil {
+                    Button(role: .destructive) {
+                        var profiles = ai.profiles
+                        if isAssistant { profiles.assistantAvatarData = nil }
+                        else { profiles.userAvatarData = nil }
+                        ai.updateProfiles(profiles)
+                    } label: {
+                        Text(L10n.t("aiset.profile.remove", language))
+                            .font(.footnote)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .onChange(of: isAssistant ? assistantAvatarItem : userAvatarItem) { _, item in
+            guard let item else { return }
+            Task { await loadAvatar(item, isAssistant: isAssistant) }
+        }
+    }
+
+    @ViewBuilder
+    private func avatarImage(data: Data?, fallback: String, size: CGFloat) -> some View {
+        if let data, let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+        } else {
+            Image(systemName: fallback)
+                .font(.title2)
+                .foregroundStyle(GlassTheme.accent)
+                .frame(width: size, height: size)
+                .background(Circle().fill(GlassTheme.accent.opacity(0.14)))
+        }
+    }
+
+    private func loadAvatar(_ item: PhotosPickerItem, isAssistant: Bool) async {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data) else { return }
+        let maxSide: CGFloat = 512
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let target = CGSize(width: max(1, image.size.width * scale),
+                            height: max(1, image.size.height * scale))
+        let resized = UIGraphicsImageRenderer(size: target).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        guard let jpeg = resized.jpegData(compressionQuality: 0.82) else { return }
+        var profiles = ai.profiles
+        if isAssistant { profiles.assistantAvatarData = jpeg }
+        else { profiles.userAvatarData = jpeg }
+        ai.updateProfiles(profiles)
     }
 
     @ViewBuilder
