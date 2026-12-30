@@ -27,7 +27,6 @@ struct GlassButton: View {
     var body: some View {
         let m = metrics
         Button {
-            Haptics.soft()
             action()
         } label: {
             HStack(spacing: 7) {

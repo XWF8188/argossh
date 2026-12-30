@@ -78,7 +78,9 @@ struct AIModelSettingsView: View {
         providerExpanded[provider.id.uuidString] ?? true
     }
     private func toggleExpanded(_ provider: AIProviderConfig) {
-        providerExpanded[provider.id.uuidString] = !isExpanded(provider)
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
+            providerExpanded[provider.id.uuidString] = !isExpanded(provider)
+        }
         UserDefaults.standard.set(providerExpanded, forKey: "aiProviderExpanded")
     }
 
