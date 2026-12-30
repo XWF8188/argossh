@@ -690,6 +690,20 @@ final class AIFeatureTests: XCTestCase {
             contextFiles: profileFiles), "自定义")
         XCTAssertEqual(AIContextFileLogic.normalized([]).map(\.kind),
                        AIContextFileKind.allCases)
+        XCTAssertEqual(
+            AIChatProfileLogic.updatedContent(
+                "# IDENTITY.md\n- **Name:** Wayne\n- **Vibe:** 直接",
+                label: "Name", value: "Wayne™🇭🇰"),
+            "# IDENTITY.md\n- **Name:** Wayne™🇭🇰\n- **Vibe:** 直接")
+        XCTAssertEqual(
+            AIChatProfileLogic.updatedContent(
+                "- **What to call them:** Wentao（全局称呼）",
+                label: "What to call them", value: "Wentao"),
+            "- **What to call them:** Wentao （全局称呼）")
+        XCTAssertTrue(AIChatProfileLogic.updatedContent(
+            "# USER.md\n- **Timezone:** Asia/Shanghai",
+            label: "What to call them", value: "Wentao")
+            .contains("- **What to call them:** Wentao"))
     }
 
 
@@ -735,7 +749,7 @@ final class AIFeatureTests: XCTestCase {
     func testConversationMemoryFlagOldJSON() throws {
         let json = #"{"id":"11111111-1111-1111-1111-111111111111","title":"旧聊天"}"#
         let conv = try JSONDecoder().decode(AIConversation.self, from: Data(json.utf8))
-        XCTAssertFalse(conv.memoryEnabled)
+        XCTAssertTrue(conv.memoryEnabled)
     }
 
     func testEmptySystemPromptFallsBackToDefault() {

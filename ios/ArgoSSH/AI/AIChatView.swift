@@ -1590,8 +1590,12 @@ struct AIChatView: View {
     private func processSummaryBar(key: UUID, items: [AIMessage]) -> some View {
         let expanded = expandedProcessGroups.contains(key)
         let failed = items.contains { $0.toolSucceeded == false }
-        let count = items.reduce(0) { $0 + ($1.role == .tool ? 1 : 0)
-            + ($1.hasVisibleReasoning ? 1 : 0) }
+        let count = items.reduce(0) { partial, item in
+            partial + (item.role == .tool ? 1 : 0)
+                + (item.hasVisibleReasoning ? 1 : 0)
+                + (item.role == .assistant && item.hasVisibleContent
+                   && item.id != items.last?.id ? 1 : 0)
+        }
         Button {
             if expanded { expandedProcessGroups.remove(key) }
             else { expandedProcessGroups.insert(key) }
@@ -1614,7 +1618,6 @@ struct AIChatView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .padding(.leading, 38)
     }
 
     @ViewBuilder
@@ -1625,7 +1628,9 @@ struct AIChatView: View {
             if group.key == message.id {
                 processSummaryBar(key: group.key, items: group.items)
             }
-            if message.role == .assistant && message.hasVisibleContent {
+            if message.id == group.items.last?.id,
+               message.role == .assistant, message.hasVisibleContent,
+               message.hasVisibleReasoning {
                 assistantRow(message, showReasoning: false)
             }
         } else if let group = processGroups[message.id],
@@ -1644,25 +1649,24 @@ struct AIChatView: View {
         // 渲染层防御：正文为空（纯空白也算）不画正文卡、不出复制按钮；
         // 只有思考时只留思考卡；全空占位什么都不画（流式等待有下方
         // 「思考中…」指示，不靠空卡占位）。
-        HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             if message.hasVisibleContent || message.hasVisibleReasoning {
-                chatAvatar(data: ai.profiles.assistantAvatarData,
-                           fallback: "sparkles")
-            } else {
-                Color.clear.frame(width: 30, height: 1)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                if message.hasVisibleContent || message.hasVisibleReasoning {
+                HStack(spacing: 8) {
+                    chatAvatar(data: ai.profiles.assistantAvatarData,
+                               fallback: "sparkles")
                     Text(ai.assistantDisplayName)
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
                         .lineLimit(1)
+                    Spacer(minLength: 0)
                 }
+            }
             if showReasoning, message.hasVisibleReasoning, let reasoning = message.reasoning {
                 AIReasoningView(
                     text: reasoning,
                     isStreaming: engine.isStreaming
                         && engine.conversation.messages.last?.id == message.id)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if message.hasVisibleContent {
                 // 聊天卡关双层大模糊阴影：滚动时逐卡合成是拖影来源之一
@@ -1681,9 +1685,10 @@ struct AIChatView: View {
                         }
                     }
                 }
-            }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -2228,7 +2233,7 @@ struct AIHistoryView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     if groups.isEmpty {
                         GlassCard {
                             Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
@@ -2346,7 +2351,7 @@ struct AIServerPickerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard {
                         Label(L10n.t(selectedServerID == nil
                               ? "chat.picker.none" : "chat.picker.selected", language),

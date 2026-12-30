@@ -91,7 +91,7 @@ struct AIOpenChatsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     if ai.openConversations.isEmpty {
                         GlassCard { Text(L10n.t("extras.openChats.empty", language)).foregroundStyle(GlassTheme.readableSecondary) }
                     }
@@ -256,7 +256,7 @@ struct AISentMessagesView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     if filtered.isEmpty {
                         GlassCard {
                             Text(L10n.t(ai.sentMessages.isEmpty ? "extras.sent.empty" : "extras.sent.noMatch", language))
@@ -318,7 +318,7 @@ struct AIUsageDetailView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     GlassCard(title: L10n.t("extras.usage.session", language), collapseKey: "usageSession") {
                         VStack(spacing: 10) {
                             usageRows(conversation.usage)
@@ -520,7 +520,7 @@ struct AISkillPanelView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: GlassTheme.cardSpacing) {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
                     Text(L10n.t("settings.skills", language)).font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(ai.skills, id: \.id) { (skill: AISkill) in
@@ -791,7 +791,8 @@ struct AIBrowserView: View {
                                     .accessibilityLabel(L10n.tf("extras.browser.closeTabA11y", language, tab.title))
                                 }
                                 .font(.subheadline)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 44)
                                 .background(Capsule().fill(
                                     browserTabs.selectedID == tab.id
                                         ? GlassTheme.accent.opacity(0.35)

@@ -507,6 +507,36 @@ final class AIStore: ObservableObject {
         save()
     }
 
+    /// 改显示名时同步回写 MD；MD 为空时才单独存手动名称。
+    func updateProfileName(isAssistant: Bool, value: String) {
+        let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(40))
+        var nextProfiles = profiles
+        if isAssistant { nextProfiles.assistantName = name }
+        else { nextProfiles.userName = name }
+        guard !name.isEmpty else {
+            if nextProfiles != profiles { updateProfiles(nextProfiles) }
+            return
+        }
+        let kind: AIContextFileKind = isAssistant ? .identity : .user
+        contextFiles = AIContextFileLogic.normalized(contextFiles)
+        guard let i = contextFiles.firstIndex(where: { $0.kind == kind }),
+              !contextFiles[i].content.trimmingCharacters(
+                in: .whitespacesAndNewlines).isEmpty else {
+            if nextProfiles != profiles { updateProfiles(nextProfiles) }
+            return
+        }
+        contextFiles[i].content = AIChatProfileLogic.updatedContent(
+            contextFiles[i].content,
+            label: isAssistant ? "Name" : "What to call them",
+            value: name)
+        contextFiles[i].updatedAt = Date()
+        if isAssistant { nextProfiles.assistantName = "" }
+        else { nextProfiles.userName = "" }
+        profiles = nextProfiles
+        save()
+    }
+
     // MARK: - 持久化
 
     /// 备份恢复后热刷新：先清内存再重读，备份里没有的项不残留旧值，

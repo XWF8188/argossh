@@ -507,8 +507,8 @@ struct AIConversation: Identifiable, Codable, Equatable {
     /// 历史分组以现名为准；服务器被删后靠快照认出是哪台（标「已删除」）。
     /// 旧数据没有此字段，解码为 nil。
     var serverName: String? = nil
-    /// 本对话记忆开关（/memory），默认关：关时不读取也不写入记忆库
-    var memoryEnabled: Bool = false
+    /// 本对话记忆开关（/memory），默认开：关时不读取也不写入记忆库
+    var memoryEnabled: Bool = true
     var updatedAt: Date = Date()
     var contextTokens: Int = 0   // 最近一次请求的输入 token（当前上下文）
     var summary: String {
@@ -542,7 +542,7 @@ extension AIConversation {
         usage = try c.decodeIfPresent(TokenUsage.self, forKey: .usage) ?? TokenUsage()
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
         serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
-        memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
+        memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? true
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         contextTokens = try c.decodeIfPresent(Int.self, forKey: .contextTokens) ?? 0
     }
@@ -766,6 +766,44 @@ enum AIChatProfileLogic {
         return parsedValue(in: user,
                            labels: ["What to call them", "称呼", "Name", "名称", "名字"])
             ?? "You"
+    }
+
+    static func updatedContent(_ content: String, label: String,
+                               value: String) -> String {
+        let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(40))
+        guard !name.isEmpty else { return content }
+        var lines = content.components(separatedBy: "\n")
+        for i in lines.indices.prefix(100) {
+            let raw = lines[i]
+            var probe = raw.trimmingCharacters(in: .whitespaces)
+            probe = probe.trimmingCharacters(in: CharacterSet(charactersIn: "-* "))
+            probe = probe.replacingOccurrences(of: "**", with: "")
+            for separator in [":", "："] where probe.hasPrefix(label + separator) {
+                let oldValue = String(probe.dropFirst(label.count + separator.count))
+                let suffix: String
+                if let open = oldValue.firstIndex(where: { $0 == "（" || $0 == "(" }) {
+                    suffix = " " + String(oldValue[open...])
+                        .trimmingCharacters(in: .whitespaces)
+                } else {
+                    suffix = ""
+                }
+                let indent = String(raw.prefix { $0 == " " || $0 == "\t" })
+                let bullet = raw.trimmingCharacters(in: .whitespaces).hasPrefix("- ")
+                    ? "- " : ""
+                lines[i] = "\(indent)\(bullet)**\(label):** \(name)\(suffix)"
+                return lines.joined(separator: "\n")
+            }
+        }
+        let insertion = "- **\(label):** \(name)"
+        if let title = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces).hasPrefix("# ")
+        }) {
+            lines.insert(insertion, at: title + 1)
+        } else {
+            lines.insert(insertion, at: 0)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func parsedValue(in content: String, labels: [String]) -> String? {

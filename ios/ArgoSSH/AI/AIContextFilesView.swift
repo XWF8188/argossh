@@ -114,9 +114,16 @@ struct AIContextFilesView: View {
         let displayName = isAssistant ? ai.assistantDisplayName : ai.userDisplayName
         GlassCard {
             VStack(spacing: 8) {
-                avatarImage(data: avatarData,
-                            fallback: isAssistant ? "sparkles" : "person.fill",
-                            size: 56)
+                PhotosPicker(selection: isAssistant ? $assistantAvatarItem
+                                                   : $userAvatarItem,
+                             matching: .images) {
+                    avatarImage(data: avatarData,
+                                fallback: isAssistant ? "sparkles" : "person.fill",
+                                size: 56)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
                 Text(displayName)
                     .font(.headline)
                     .lineLimit(1)
@@ -138,6 +145,8 @@ struct AIContextFilesView: View {
                     Label(L10n.t("aiset.profile.choose", language),
                           systemImage: "photo")
                         .font(.footnote)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.glass)
                 if avatarData != nil {
@@ -149,6 +158,8 @@ struct AIContextFilesView: View {
                     } label: {
                         Text(L10n.t("aiset.profile.remove", language))
                             .font(.footnote)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
             }
@@ -180,15 +191,7 @@ struct AIContextFilesView: View {
     private func saveNameDraft(isAssistant: Bool) {
         let value = String((isAssistant ? assistantNameDraft : userNameDraft)
             .trimmingCharacters(in: .whitespaces).prefix(40))
-        var profiles = ai.profiles
-        if isAssistant {
-            guard profiles.assistantName != value else { return }
-            profiles.assistantName = value
-        } else {
-            guard profiles.userName != value else { return }
-            profiles.userName = value
-        }
-        ai.updateProfiles(profiles)
+        ai.updateProfileName(isAssistant: isAssistant, value: value)
     }
 
     private func loadAvatar(_ item: PhotosPickerItem, isAssistant: Bool) async {

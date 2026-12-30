@@ -408,7 +408,8 @@ struct LiquidGlassToggle: View {
             }
         }
         .clipShape(Capsule())
-        .contentShape(Capsule())
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
         .onTapGesture { toggle() }
         .accessibilityElement()
         .accessibilityLabel(L10n.c("common.switch"))

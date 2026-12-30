@@ -287,21 +287,34 @@ struct AIProviderEditView: View {
                         VStack(spacing: 8) {
                             ForEach(provider.models, id: \.self) { model in
                                 HStack {
-                                    Image(systemName: provider.selectedModel == model
-                                          ? "checkmark.circle.fill" : "cpu")
-                                        .foregroundStyle(GlassTheme.accent)
-                                    Text(model).lineLimit(1).truncationMode(.middle)
-                                        .onTapGesture { provider.selectedModel = model }
-                                    Spacer()
-                                    if provider.selectedModel == model {
-                                        Text(L10n.t("aiset.inUse", language)).font(.caption).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).foregroundStyle(GlassTheme.accent)
+                                    Button {
+                                        provider.selectedModel = model
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: provider.selectedModel == model
+                                                  ? "checkmark.circle.fill" : "cpu")
+                                                .foregroundStyle(GlassTheme.accent)
+                                            Text(model).lineLimit(1).truncationMode(.middle)
+                                            Spacer(minLength: 0)
+                                            if provider.selectedModel == model {
+                                                Text(L10n.t("aiset.inUse", language)).font(.caption).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).foregroundStyle(GlassTheme.accent)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(.plain)
                                     AIModelTestButton(providerID: provider.id, model: model) {
                                         try await client().testModel(model)
                                     }
                                     Button(role: .destructive) {
                                         provider.models.removeAll { $0 == model }
-                                    } label: { Image(systemName: "minus.circle") }
+                                    } label: {
+                                        Image(systemName: "minus.circle")
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                                 .padding(.vertical, 3)
                             }
@@ -838,6 +851,7 @@ struct AISkillsView: View {
                             .labelsHidden()
                             .tint(GlassTheme.accent)
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                         .onTapGesture { if !skill.isBuiltIn { editing = skill } }
                     }
