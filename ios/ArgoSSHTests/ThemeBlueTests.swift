@@ -29,14 +29,14 @@ final class ThemeBlueTests: XCTestCase {
             "#34C759")
     }
 
-    func testDefaultPresetIsOceanBlue() {
-        XCTAssertEqual(ThemeManager.defaultPresetID, "ocean")
+    func testDefaultPresetRestoresOriginalBackground() {
+        XCTAssertEqual(ThemeManager.defaultPresetID, "catppuccin-macchiato")
         XCTAssertEqual(ThemeManager.migratedPresetID(saved: nil, migrationDone: false),
-                       "ocean")
+                       "catppuccin-macchiato")
         XCTAssertEqual(
-            ThemeManager.migratedPresetID(saved: "catppuccin-macchiato",
+            ThemeManager.migratedPresetID(saved: "ocean",
                                           migrationDone: false),
-            "ocean")
+            "catppuccin-macchiato")
     }
 
     func testOtherPresetAndClearedPresetArePreserved() {
@@ -45,9 +45,10 @@ final class ThemeBlueTests: XCTestCase {
             "dracula")
         XCTAssertNil(
             ThemeManager.migratedPresetID(saved: "none", migrationDone: false))
+        // 背景恢复完成后用户手动再选 Ocean，应尊重其选择。
         XCTAssertEqual(
-            ThemeManager.migratedPresetID(saved: "catppuccin-macchiato",
+            ThemeManager.migratedPresetID(saved: "ocean",
                                           migrationDone: true),
-            "catppuccin-macchiato")
+            "ocean")
     }
 }

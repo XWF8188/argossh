@@ -56,10 +56,11 @@ enum GlassTheme {
     static let readableSecondary = adaptive(light: "#55565C", dark: "#C7CBD1")
     static let statusBlue = adaptive(light: "#0B63CE", dark: "#5EA8FF")
     static let statusCyan = adaptive(light: "#0B6E8C", dark: "#6FD3E7")
-    static let statusIndigo = adaptive(light: "#2456C8", dark: "#7CA8FF")
-    static let statusIndigoUIColor = uiColor(light: "#2456C8", dark: "#7CA8FF")
-    /// 行内代码底：statusIndigo 文字压 0.14 同色底，日夜都 ≥4.5:1。
-    static let statusIndigoBackgroundUIColor = uiColor(light: "#2456C8", dark: "#7CA8FF", alpha: 0.14)
+    static let statusPurple = adaptive(light: "#8E44AD", dark: "#C792EA")
+    static let codeBlue = adaptive(light: "#2456C8", dark: "#7CA8FF")
+    static let codeBlueUIColor = uiColor(light: "#2456C8", dark: "#7CA8FF")
+    /// 行内代码底：codeBlue 文字压 0.14 同色底，日夜都 ≥4.5:1。
+    static let codeBlueBackgroundUIColor = uiColor(light: "#2456C8", dark: "#7CA8FF", alpha: 0.14)
     static let statusPink = adaptive(light: "#C2185B", dark: "#FF7A9C")
     // 橙/红日间再加深一档：压同色 0.12–0.18 浅底（警告框/状态条）时仍 ≥4.5:1
     static let statusOrange = adaptive(light: "#8A4B00", dark: "#FFB25E")
@@ -84,8 +85,8 @@ enum GlassTheme {
     static let barSurface = adaptive(light: "#F7F9FB", dark: "#16222E")
 }
 
-/// 全局固定背景：蓝/青光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
-/// 深色/浅色各一套（colorScheme 适配），浅色是淡蓝光晕，深色是深蓝青光晕。
+/// 全局固定背景：蓝/紫/粉光晕渐变，滚动时不跟滚，给玻璃提供折射内容。
+/// 深色/浅色各一套（colorScheme 适配），浅色是淡彩光晕，深色是深蓝紫光晕。
 struct GlassBackground: View {
     var body: some View {
         LiquidGlassBackdrop()

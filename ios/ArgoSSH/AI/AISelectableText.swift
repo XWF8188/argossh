@@ -149,8 +149,8 @@ extension AIInlineMarkdown {
             if let intent, intent.contains(.code) {
                 attributes[.font] = UIFont.monospacedSystemFont(
                     ofSize: max(baseFont.pointSize - 1.5, 11), weight: .regular)
-                attributes[.foregroundColor] = GlassTheme.statusIndigoUIColor
-                attributes[.backgroundColor] = GlassTheme.statusIndigoBackgroundUIColor
+                attributes[.foregroundColor] = GlassTheme.codeBlueUIColor
+                attributes[.backgroundColor] = GlassTheme.codeBlueBackgroundUIColor
             } else if let intent {
                 var traits: UIFontDescriptor.SymbolicTraits = []
                 if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }

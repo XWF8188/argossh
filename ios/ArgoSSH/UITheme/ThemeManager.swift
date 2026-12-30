@@ -1230,7 +1230,7 @@ class ThemeManager: @unchecked Sendable {
         useCustomBorder = false
     }
 
-    func applyActivePresetColors() {
+    func applyActivePresetColors(updateAccent: Bool = true) {
         guard let preset = activePreset else { return }
         let palette = preset.palette(isDark: isDarkMode)
         let background = Color(hex: palette.background)
@@ -1250,9 +1250,11 @@ class ThemeManager: @unchecked Sendable {
         if !useCustomText { useCustomText = true }
         if !useCustomBorder { useCustomBorder = true }
 
-        let accent = Color(hex: palette.accent)
-        if accent.toHex() != accentColor.toHex() {
-            accentColor = accent
+        if updateAccent {
+            let accent = Color(hex: palette.accent)
+            if accent.toHex() != accentColor.toHex() {
+                accentColor = accent
+            }
         }
     }
 
@@ -1443,14 +1445,16 @@ class ThemeManager: @unchecked Sendable {
             selectedTheme = Self.currentInterfaceStyle() == .dark ? .dark : .light
         }
 
-        if !defaults.bool(forKey: Self.bluePresetMigrationKey) {
+        if !defaults.bool(forKey: Self.backgroundRestoreMigrationKey) {
+            let bluePresetMigrationDone = defaults.bool(forKey: Self.bluePresetMigrationKey)
             let migrated = Self.migratedPresetID(
                 saved: defaults.string(forKey: "APP.activePreset"),
-                migrationDone: false)
+                migrationDone: !bluePresetMigrationDone)
             if migrated != activePresetID {
                 activePresetID = migrated
+                defaults.set(Self.defaultAccentHex, forKey: "APP.userTintColor")
             }
-            defaults.set(true, forKey: Self.bluePresetMigrationKey)
+            defaults.set(true, forKey: Self.backgroundRestoreMigrationKey)
         }
 
         updateAccentColor()
@@ -1479,17 +1483,19 @@ class ThemeManager: @unchecked Sendable {
     }
 
     static let defaultAccentHex = "#007AFF"
-    static let defaultPresetID = "ocean"
+    static let defaultPresetID = "catppuccin-macchiato"
     private static let legacyDefaultAccentHex = "#7359F2"
-    private static let legacyDefaultPresetID = "catppuccin-macchiato"
+    private static let blueBackgroundPresetID = "ocean"
     private static let blueAccentMigrationKey = "APP.blueAccentMigrationV1"
     private static let bluePresetMigrationKey = "APP.bluePresetMigrationV1"
+    private static let backgroundRestoreMigrationKey = "APP.backgroundRestoreMigrationV1"
 
-    /// 旧默认预设只迁移一次到蓝色 Ocean；其他已保存预设保持不变。
+    /// v1.0.9 自动切到的 Ocean 背景只恢复一次到原默认预设；
+    /// 其他已保存预设保持不变，恢复后手动再选 Ocean 时尊重其选择。
     static func migratedPresetID(saved: String?, migrationDone: Bool) -> String? {
         guard let saved else { return defaultPresetID }
         if saved == clearedPresetSentinel { return nil }
-        if !migrationDone, saved == legacyDefaultPresetID {
+        if !migrationDone, saved == blueBackgroundPresetID {
             return defaultPresetID
         }
         return saved
@@ -1796,7 +1802,7 @@ class ThemeManager: @unchecked Sendable {
         UserDefaults.standard.set(selectedTheme.rawValue, forKey: "Feather.userInterfaceStyle")
 
         DispatchQueue.main.async { [weak self] in
-            self?.applyActivePresetColors()
+            self?.applyActivePresetColors(updateAccent: false)
         }
     }
 
@@ -1984,7 +1990,7 @@ struct FloatingThemeOption: View {
                             }
                             HStack(spacing: 4) {
                                 RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.cyan)
+                                    .fill(Color.purple)
                                     .frame(width: fontSize + 3, height: fontSize + 3)
 
                                 RoundedRectangle(cornerRadius: 8)

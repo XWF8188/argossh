@@ -203,8 +203,8 @@ enum AIInlineMarkdown {
             ?? AttributedString(text)
         for run in attr.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                attr[run.range].foregroundColor = GlassTheme.statusIndigo
-                attr[run.range].backgroundColor = GlassTheme.statusIndigo.opacity(0.14)
+                attr[run.range].foregroundColor = GlassTheme.codeBlue
+                attr[run.range].backgroundColor = GlassTheme.codeBlue.opacity(0.14)
                 attr[run.range].font = .system(.callout, design: .monospaced)
             }
         }

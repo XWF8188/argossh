@@ -17,7 +17,7 @@ struct LiquidGlassBackdrop: View {
     private var backdropImage: UIImage {
         BackdropImageCache.shared.image(
             base: UIColor(baseColor).resolvedColor(with: UITraitCollection.current),
-            accent: UIColor(themeManager.accentColor).resolvedColor(with: UITraitCollection.current),
+            accent: UIColor(Color(hex: "#7359F2")).resolvedColor(with: UITraitCollection.current),
             dark: colorScheme == .dark,
             style: themeManager.glassStyle,
             backdrop: themeManager.activePreset?.backdrop(isDark: colorScheme == .dark)
@@ -851,11 +851,11 @@ final class BackdropImageCache {
                     options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
                 )
             }
-            // APP 式彩色光晕：蓝/青四团柔光，日间淡彩、夜间深邃。
+            // APP 式彩色光晕：蓝/紫/粉/青四团柔光，日间淡彩、夜间深邃。
             let glowColors: [UIColor] = [
                 UIColor(red: 0.35, green: 0.58, blue: 0.92, alpha: 1),
-                UIColor(red: 0.00, green: 0.48, blue: 1.00, alpha: 1),
-                UIColor(red: 0.10, green: 0.65, blue: 0.95, alpha: 1),
+                UIColor(red: 0.58, green: 0.45, blue: 0.92, alpha: 1),
+                UIColor(red: 0.92, green: 0.52, blue: 0.70, alpha: 1),
                 UIColor(red: 0.35, green: 0.78, blue: 0.86, alpha: 1)
             ]
             let glowCenters: [CGPoint] = [
