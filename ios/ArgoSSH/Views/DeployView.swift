@@ -967,6 +967,29 @@ struct DeployView: View {
         .opacity(enabled ? 1 : 0.45)
     }
 
+    private func pickerRow<PickerContent: View>(
+        _ label: String,
+        @ViewBuilder picker: () -> PickerContent
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(label)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                picker()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label)
+                    .fixedSize(horizontal: false, vertical: true)
+                picker()
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     /// 标签 + 下拉菜单行：收起时只显示短名称并固定靠右，
     /// 展开菜单仍显示完整选项；避免长文案触发上下排导致菜单跑到左侧。
     private func menuRow<MenuContent: View>(
