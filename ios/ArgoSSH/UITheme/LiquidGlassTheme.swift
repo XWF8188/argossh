@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct LiquidGlassBackdrop: View {
+    private static let backdropAccent = UIColor(Color(hex: "#7359F2"))
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
 
@@ -17,7 +18,7 @@ struct LiquidGlassBackdrop: View {
     private var backdropImage: UIImage {
         BackdropImageCache.shared.image(
             base: UIColor(baseColor).resolvedColor(with: UITraitCollection.current),
-            accent: UIColor(Color(hex: "#7359F2")).resolvedColor(with: UITraitCollection.current),
+            accent: Self.backdropAccent.resolvedColor(with: UITraitCollection.current),
             dark: colorScheme == .dark,
             style: themeManager.glassStyle,
             backdrop: themeManager.activePreset?.backdrop(isDark: colorScheme == .dark)
