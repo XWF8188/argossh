@@ -41,7 +41,10 @@ final class BackupTests: XCTestCase {
             XCTAssertFalse(BackupService.isBackupKey(key), key)
         }
         XCTAssertFalse(BackupService.isBackupKey("faceIDLockEnabled"))
-        XCTAssertFalse(BackupService.isBackupKey("deleteProtection.memory"))
+        for key in ["deleteProtection.memory", "deleteProtection.skills",
+                    "deleteProtection.context", "deleteProtection.mcp"] {
+            XCTAssertFalse(BackupService.isBackupKey(key))
+        }
         XCTAssertFalse(BackupService.isBackupKey("com.apple.something"))
     }
 
