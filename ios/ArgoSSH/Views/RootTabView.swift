@@ -11,10 +11,6 @@ extension Notification.Name {
     /// 终端页出现/消失：终端内取消标签栏，返回恢复
     static let argosshTerminalAppeared = Notification.Name("argossh.terminalAppeared")
     static let argosshTerminalDisappeared = Notification.Name("argossh.terminalDisappeared")
-    /// 主页面全屏左右滑切标签，object 为方向：-1 上一页，1 下一页
-    static let argosshSwipeTab = Notification.Name("argossh.swipeTab")
-    static let argosshSwipeTabChanged = Notification.Name("argossh.swipeTabChanged")
-    static let argosshGlassSliderEditing = Notification.Name("argossh.glassSliderEditing")
 }
 
 
@@ -47,46 +43,6 @@ enum TabBarScrollLogic {
             return Decision(expanded: false, anchorMin: offset, anchorMax: offset)
         }
         return Decision(expanded: true, anchorMin: low, anchorMax: high)
-    }
-}
-
-enum TabSwipeLogic {
-    static func direction(startX: Double, width: Double,
-                          height: Double,
-                          reserveLeftEdge: Bool = false) -> Int? {
-        // AI 页左边缘右划保留回首页；其余主页面全屏左右滑切标签
-        if reserveLeftEdge, startX < 28, width > 0 { return nil }
-        guard abs(width) >= 70, abs(width) > abs(height) * 2 else {
-            return nil
-        }
-        return width < 0 ? 1 : -1
-    }
-}
-
-extension View {
-    func mainTabSwipe(reserveLeftEdge: Bool = false) -> some View {
-        simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    guard abs(value.translation.width)
-                            > abs(value.translation.height) * 1.5,
-                          !(reserveLeftEdge
-                            && value.startLocation.x < 28
-                            && value.translation.width > 0)
-                    else { return }
-                    NotificationCenter.default.post(
-                        name: .argosshSwipeTabChanged,
-                        object: Double(value.translation.width))
-                }
-                .onEnded { value in
-                    let direction = TabSwipeLogic.direction(
-                        startX: Double(value.startLocation.x),
-                        width: Double(value.translation.width),
-                        height: Double(value.translation.height),
-                        reserveLeftEdge: reserveLeftEdge) ?? 0
-                    NotificationCenter.default.post(
-                        name: .argosshSwipeTab, object: direction)
-                })
     }
 }
 
@@ -218,10 +174,6 @@ struct RootTabView: View {
     /// 部署页推入的聊天页是否在前（展开后同样 3.5 秒自动再缩）
     @State private var pushedAIChatVisible = false
     @State private var terminalVisible = false
-    @State private var glassSliderEditingUntil = Date.distantPast
-    @State private var tabDragOffset: CGFloat = 0
-    @State private var tabPageWidth: CGFloat = 400
-    @State private var tabDragResetTask: Task<Void, Never>?
     /// 标签栏固定小字体尺寸；单项宽度按当前语言最长标签自适应
     /// （短语言窄、德语 Einstellungen 宽），不留空缺不压截。
     private var tabItemWidth: CGFloat {
@@ -235,39 +187,28 @@ struct RootTabView: View {
     private let collapsedBarHeight: CGFloat = 22
 
     var body: some View {
-        GeometryReader { geo in
-        HStack(spacing: 0) {
+        TabView(selection: $selectedTab) {
             ServerListView(scrollSensor: scrollSensor)
-                .frame(width: geo.size.width)
-                .clipped()
-                .allowsHitTesting(selectedTab == 0 || tabDragOffset != 0)
-                .accessibilityHidden(selectedTab != 0)
                 // 浮层栏不占布局：滚动内容底部留白，最后一张卡可滚到栏上方
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
+                .toolbar(.hidden, for: .tabBar)
+                .tabItem { Label(L10n.t("tab.servers", language), systemImage: "server.rack") }
+                .tag(0)
             NavigationStack {
                 AIChatView()
             }
             // 只给缩起长条预留固定高度；展开栏是 overlay 浮层不占布局。
             // 若预留高度随展开变化，弹簧动画会让消息列表+输入栏逐帧重排
             // （LazyVStack 重测、UITextView 改高），正是缩回卡顿主因。
-            .frame(width: geo.size.width)
-            .clipped()
-            .allowsHitTesting(selectedTab == 1 || tabDragOffset != 0)
-            .accessibilityHidden(selectedTab != 1)
             .padding(.bottom, collapsedBarHeight + 8)
+            .toolbar(.hidden, for: .tabBar)
+            .tabItem { Label(L10n.t("tab.ai", language), systemImage: "bubble.left.and.bubble.right") }
+            .tag(1)
             AppSettingsView(scrollSensor: scrollSensor)
-                .frame(width: geo.size.width)
-                .clipped()
-                .allowsHitTesting(selectedTab == 2 || tabDragOffset != 0)
-                .accessibilityHidden(selectedTab != 2)
                 .contentMargins(.bottom, tabItemHeight + 20, for: .scrollContent)
-        }
-        .frame(width: geo.size.width * 3, alignment: .leading)
-        .offset(x: -CGFloat(selectedTab) * geo.size.width + tabDragOffset)
-        }
-        .clipped()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-            tabPageWidth = $0
+                .toolbar(.hidden, for: .tabBar)
+                .tabItem { Label(L10n.t("tab.settings", language), systemImage: "gearshape") }
+                .tag(2)
         }
         .overlay(alignment: .bottom) {
             if !terminalVisible, selectedTab == 1 || !keyboardVisible {
@@ -323,53 +264,6 @@ struct RootTabView: View {
                 tabExpanded = true
                 scrollSensor.reset(expanded: true)
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: .argosshSwipeTabChanged)) { note in
-            guard !terminalVisible, !pushedAIChatVisible,
-                  Date() >= glassSliderEditingUntil,
-                  let width = note.object as? Double else { return }
-            var offset = CGFloat(width)
-            if (selectedTab == 0 && offset > 0)
-                || (selectedTab == 2 && offset < 0) {
-                offset *= 0.35
-            }
-            tabDragOffset = min(max(offset, -tabPageWidth), tabPageWidth)
-            tabDragResetTask?.cancel()
-            tabDragResetTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, tabDragOffset != 0 else { return }
-                withAnimation(.spring(response: 0.3,
-                                      dampingFraction: 0.92)) {
-                    tabDragOffset = 0
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: .argosshSwipeTab)) { note in
-            guard !terminalVisible, !pushedAIChatVisible,
-                  Date() >= glassSliderEditingUntil,
-                  let direction = note.object as? Int else {
-                withAnimation(.spring(response: 0.3,
-                                      dampingFraction: 0.92)) {
-                    tabDragOffset = 0
-                }
-                return
-            }
-            tabDragResetTask?.cancel()
-            let next = min(max(selectedTab + direction, 0), 2)
-            withAnimation(.spring(response: 0.34,
-                                  dampingFraction: 0.92)) {
-                selectedTab = next
-                tabDragOffset = 0
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: .argosshGlassSliderEditing)) { note in
-            // 拖玻璃滑杆期间及松手后短暂抑制切页，避免同一次横拖双触发
-            glassSliderEditingUntil = Date().addingTimeInterval(
-                (note.object as? Bool) == true ? 3600 : 0.6)
-            if (note.object as? Bool) == true { tabDragOffset = 0 }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshOpenBackupFile)) { _ in
@@ -456,11 +350,7 @@ struct RootTabView: View {
                 collapseTabBar()
             } else {
                 // 切页状态由 onChange(selectedTab) 统一复位
-                withAnimation(.spring(response: 0.34,
-                                      dampingFraction: 0.92)) {
-                    selectedTab = tab
-                    tabDragOffset = 0
-                }
+                selectedTab = tab
             }
         } label: {
             VStack(spacing: 2) {
@@ -598,9 +488,6 @@ struct AppSettingsView: View {
                                             $0, preview: true)
                                     }
                                 ), in: 0...1, step: 0.01) { editing in
-                                    NotificationCenter.default.post(
-                                        name: .argosshGlassSliderEditing,
-                                        object: editing)
                                     if !editing {
                                         themeManager.setGlassIntensity(
                                             themeManager.glassIntensity)
@@ -676,7 +563,6 @@ struct AppSettingsView: View {
                 .padding(GlassTheme.pagePadding)
             }
             .tabBarScrollSensor(scrollSensor)
-            .mainTabSwipe()
             .glassPage()
             .navigationTitle(L10n.t("tab.settings", language))
         }

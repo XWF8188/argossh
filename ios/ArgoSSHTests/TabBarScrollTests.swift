@@ -135,21 +135,3 @@ final class TabBarScrollTests: XCTestCase {
         XCTAssertFalse(sensor.expanded)
     }
 }
-
-final class TabSwipeTests: XCTestCase {
-    func testMainTabSwipeDirections() {
-        XCTAssertEqual(TabSwipeLogic.direction(
-            startX: 200, width: -90, height: 10), 1)
-        XCTAssertEqual(TabSwipeLogic.direction(
-            startX: 100, width: 90, height: 10), -1)
-        XCTAssertNil(TabSwipeLogic.direction(
-            startX: 10, width: 90, height: 10,
-            reserveLeftEdge: true))
-        XCTAssertEqual(TabSwipeLogic.direction(
-            startX: 10, width: 90, height: 10), -1)
-        XCTAssertNil(TabSwipeLogic.direction(
-            startX: 200, width: -90, height: 60))
-        XCTAssertNil(TabSwipeLogic.direction(
-            startX: 200, width: -50, height: 0))
-    }
-}
