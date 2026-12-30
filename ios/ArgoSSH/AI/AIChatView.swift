@@ -872,6 +872,8 @@ struct AIChatView: View {
     @State private var swipeHomeOffset: CGFloat = 0
     @State private var input: String = ""
     @State private var editingMessageID: UUID?
+    @State private var pendingEditMessage: AIMessage?
+    @State private var pendingRetryMessageID: UUID?
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
     @State private var renameTarget: AIConversation?
@@ -1174,7 +1176,43 @@ struct AIChatView: View {
                 }
             }
             .onChange(of: sessions.currentID) { _, _ in
+                editingMessageID = nil
                 resetScrollState()
+            }
+            .alert(L10n.t("chat.truncateConfirmTitle", language),
+                   isPresented: Binding(
+                    get: { pendingEditMessage != nil },
+                    set: { if !$0 { pendingEditMessage = nil } })) {
+                Button(L10n.t("common.edit", language)) {
+                    if let pending = pendingEditMessage {
+                        input = pending.content
+                        attachments = pending.attachments
+                        editingMessageID = pending.id
+                    }
+                    pendingEditMessage = nil
+                }
+                Button(L10n.t("common.cancel", language), role: .cancel) {
+                    pendingEditMessage = nil
+                }
+            } message: {
+                Text(L10n.t("chat.truncateConfirmBody", language))
+            }
+            .alert(L10n.t("chat.retryShort", language),
+                   isPresented: Binding(
+                    get: { pendingRetryMessageID != nil },
+                    set: { if !$0 { pendingRetryMessageID = nil } })) {
+                Button(L10n.t("chat.retryShort", language)) {
+                    if let id = pendingRetryMessageID {
+                        engine.retryUserMessage(id: id, ai: ai,
+                                                server: selectedServer)
+                    }
+                    pendingRetryMessageID = nil
+                }
+                Button(L10n.t("common.cancel", language), role: .cancel) {
+                    pendingRetryMessageID = nil
+                }
+            } message: {
+                Text(L10n.t("chat.retryConfirmBody", language))
             }
             if engine.planMode {
                 Label(L10n.t("chat.planBanner", language), systemImage: "list.bullet.clipboard")
@@ -1541,17 +1579,14 @@ struct AIChatView: View {
                               systemImage: "doc.on.doc")
                     }
                     Button {
-                        input = message.content
-                        attachments = message.attachments
-                        editingMessageID = message.id
+                        pendingEditMessage = message
                     } label: {
                         Label(L10n.t("common.edit", language),
                               systemImage: "square.and.pencil")
                     }
                     .disabled(engine.isStreaming || engine.isCompacting)
                     Button {
-                        engine.retryUserMessage(id: message.id, ai: ai,
-                                                server: selectedServer)
+                        pendingRetryMessageID = message.id
                     } label: {
                         Label(L10n.t("chat.retryShort", language),
                               systemImage: "arrow.counterclockwise")
@@ -1909,6 +1944,7 @@ struct AIChatView: View {
         _ = sessions.newChat()
         attachments = []
         input = ""
+        editingMessageID = nil
     }
 
     /// 回到 AI 首页：新建空聊天空状态，并清输入/附件、取消选服务器
@@ -1929,6 +1965,7 @@ struct AIChatView: View {
             // 不再新建一个空会话
             input = ""
             attachments = []
+            editingMessageID = nil
             selectedServerID = nil
             engine.planMode = false
             resetScrollState()
@@ -1942,6 +1979,7 @@ struct AIChatView: View {
         _ = sessions.newChat()
         input = ""
         attachments = []
+        editingMessageID = nil
         selectedServerID = nil
         scrollFollow.followBottom = true
         isNearBottom = true
@@ -1954,12 +1992,15 @@ struct AIChatView: View {
         scrollFollow.followBottom = true
         input = ""
         if attachments.isEmpty, let command = AISlashCommand.parse(text) {
+            editingMessageID = nil
             handleSlash(command, raw: text)
             return
         }
         let sending = attachments
         attachments = []
-        let replacing = editingMessageID
+        let replacing = editingMessageID.flatMap { id in
+            engine.conversation.messages.contains { $0.id == id } ? id : nil
+        }
         editingMessageID = nil
         engine.send(text: text.isEmpty ? L10n.t("chat.pleaseViewAttachment", language) : text,
                     attachments: sending, ai: ai, server: selectedServer,
