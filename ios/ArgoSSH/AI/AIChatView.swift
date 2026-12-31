@@ -64,6 +64,12 @@ final class AIChatEngine: ObservableObject {
     /// 弹确认前都比对代次，删除/恢复/clear 后旧任务不复活会话、
     /// 不清掉新一轮的 isStreaming/isCompacting。
     private var generation = 0
+    /// 本轮已知凭据缓存：runTurn 开始时后台收集一次，
+    /// 历史脱敏/工具结果/工具命令/MCP 参数共用。收集要
+    /// 读全部服务器钥匙串 + 扫全部部署预设（dictionary
+    /// Representation 复制全部 defaults），此前每轮每
+    /// 工具调用都在主线程重跑，是发送空白的阻塞点之一。
+    private var turnSecrets: [String]?
 
     private func isCurrentGeneration(_ gen: Int) -> Bool {
         gen == generation && !Task.isCancelled
@@ -201,13 +207,22 @@ final class AIChatEngine: ObservableObject {
             }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
+            // 压缩转录是全历史脱敏扫描，密钥收集+转录放后台，
+            // 不阻塞主线程整屏冻结。
+            await prepareTurnSecrets(ai: ai, server: lastContext?.server)
+            guard isCurrentGeneration(gen) else { return }
+            let secrets = knownSecrets(ai: ai, server: lastContext?.server)
+            let transcript = await Task.detached(
+                priority: .userInitiated) {
+                AICompactLogic.transcript(messages: original,
+                                          knownSecrets: secrets)
+            }.value
+            guard isCurrentGeneration(gen) else { return }
             var summary = ""
             do {
                 for try await event in client.streamChat(
                     system: AICompactLogic.summaryInstruction,
-                    history: [AIMessage(role: .user,
-                                        content: AICompactLogic.transcript(messages: original,
-                                                           knownSecrets: knownSecrets(ai: ai, server: lastContext?.server)))],
+                    history: [AIMessage(role: .user, content: transcript)],
                     toolsEnabled: false) {
                     switch event {
                     case .textDelta(let delta): summary += delta
@@ -243,26 +258,61 @@ final class AIChatEngine: ObservableObject {
     /// 本机已知真实凭据（脱敏器精确打码用）：各服务商 API Key、SOCKS5 密码、
     /// 全部服务器 SSH 密码/私钥/私钥口令、全部部署预设的节点密钥（uuid/subid/agk）、MCP 令牌。
     /// 只在本机内存里传给脱敏器，绝不进系统提示词/模型上下文/MCP 参数。
+    /// 本轮已收集则直接用缓存；未收集（压缩等单点路径）才同步收集。
     private func knownSecrets(ai: AIStore, server: ServerProfile?) -> [String] {
-        var secrets = ai.providers.map { ai.apiKey(for: $0) }
-        secrets.append(ai.socks5Password)
-        secrets += ai.mcpServers.map { ai.mcpToken(for: $0) }
+        if let turnSecrets { return turnSecrets }
+        return Self.collectKnownSecrets(
+            providerIDs: ai.providers.map(\.id),
+            mcpServerIDs: ai.mcpServers.map(\.id),
+            serverID: server?.id)
+    }
+
+    /// 凭据收集本体（只读钥匙串/UserDefaults，可后台执行）：
+    /// 全部已存服务器的 SSH 密码/私钥/私钥口令（不只目标机），
+    /// 参数/输出里出现哪台的都不许外发。
+    private nonisolated static func collectKnownSecrets(
+        providerIDs: [UUID], mcpServerIDs: [UUID],
+        serverID: UUID?) -> [String] {
+        var secrets = providerIDs.map {
+            KeychainStore.aiCredential(
+                account: "apikey.\($0.uuidString)") ?? ""
+        }
+        secrets.append(KeychainStore.aiCredential(
+            account: "socks5.password") ?? "")
+        secrets += mcpServerIDs.map {
+            KeychainStore.mcpToken(for: $0) ?? ""
+        }
         secrets += PresetStore.allKnownSecrets()
-        // 全部已存服务器的 SSH 密码/私钥/私钥口令（不只目标机）：参数/输出里出现哪台的都不许外发
         if let data = UserDefaults.standard.data(forKey: "servers.v1"),
-           let servers = try? JSONDecoder().decode([ServerProfile].self, from: data) {
+           let servers = try? JSONDecoder().decode(
+               [ServerProfile].self, from: data) {
             for item in servers {
                 if let value = KeychainStore.password(for: item.id) { secrets.append(value) }
                 if let value = KeychainStore.privateKey(for: item.id) { secrets.append(value) }
                 if let value = KeychainStore.privateKeyPassphrase(for: item.id) { secrets.append(value) }
             }
         }
-        if let server {
-            if let value = KeychainStore.password(for: server.id) { secrets.append(value) }
-            if let value = KeychainStore.privateKey(for: server.id) { secrets.append(value) }
-            if let value = KeychainStore.privateKeyPassphrase(for: server.id) { secrets.append(value) }
+        if let serverID {
+            if let value = KeychainStore.password(for: serverID) { secrets.append(value) }
+            if let value = KeychainStore.privateKey(for: serverID) { secrets.append(value) }
+            if let value = KeychainStore.privateKeyPassphrase(for: serverID) { secrets.append(value) }
         }
         return secrets.filter { !$0.isEmpty }
+    }
+
+    /// 本轮开始后台收集凭据并缓存：发送首屏不被钥匙串/
+    /// 预设扫描阻塞，后续脱敏全部复用同一份。
+    private func prepareTurnSecrets(ai: AIStore,
+                                    server: ServerProfile?) async {
+        turnSecrets = nil
+        let providerIDs = ai.providers.map(\.id)
+        let mcpServerIDs = ai.mcpServers.map(\.id)
+        let serverID = server?.id
+        turnSecrets = await Task.detached(priority: .userInitiated) {
+            Self.collectKnownSecrets(
+                providerIDs: providerIDs,
+                mcpServerIDs: mcpServerIDs, serverID: serverID)
+        }.value
     }
 
     private func retryInternal() {
@@ -487,6 +537,8 @@ final class AIChatEngine: ObservableObject {
             // 发出并把失败说明带给模型，不假装内容已发送。
             await resolveAttachmentParses(attachmentParseTasks, ai: ai)
             guard isCurrentGeneration(gen) else { return }
+            await prepareTurnSecrets(ai: ai, server: server)
+            guard isCurrentGeneration(gen) else { return }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
             // 正常聊天模式不拉 MCP：只有显式调用需 MCP 的技能、或
@@ -557,27 +609,35 @@ final class AIChatEngine: ObservableObject {
                     let toolsEnabled = AIPlanGuard.toolsEnabled(planMode: planMode, hasServer: server != nil)
                     let secrets = knownSecrets(ai: ai, server: server)
                     // 本地命令消息不进模型历史；其余全角色（含用户消息与附件文本）
-                    // 发出前脱敏，已知凭据精确打码
-                    let historyForModel = conversation.messages.dropLast()
-                        // 本地提示不进历史；正文为空的助手消息（只有思考/占位）
-                        // 也不发回模型，免得空 content 被接口拒或占上下文
-                        .filter { !$0.isLocalOnly && !($0.role == .assistant && !$0.hasVisibleContent) }
-                        .map { message -> AIMessage in
-                            var copy = message
-                            copy.content = AISecretRedactor.redacted(message.content,
-                                                                     knownSecrets: secrets)
-                            copy.attachments = message.attachments.map { att in
-                                var a = att
-                                if let text = a.textContent {
-                                    a.textContent = AISecretRedactor.redacted(text, knownSecrets: secrets)
+                    // 发出前脱敏，已知凭据精确打码。脱敏是多正则
+                    // 全历史扫描（附件全文可达 6 万字），放后台
+                    // 执行，发送首屏与流式渲染不被主线程阻塞。
+                    let historySnapshot = Array(
+                        conversation.messages.dropLast())
+                    let historyForModel = await Task.detached(
+                        priority: .userInitiated) {
+                        historySnapshot
+                            // 本地提示不进历史；正文为空的助手消息（只有思考/占位）
+                            // 也不发回模型，免得空 content 被接口拒或占上下文
+                            .filter { !$0.isLocalOnly && !($0.role == .assistant && !$0.hasVisibleContent) }
+                            .map { message -> AIMessage in
+                                var copy = message
+                                copy.content = AISecretRedactor.redacted(message.content,
+                                                                         knownSecrets: secrets)
+                                copy.attachments = message.attachments.map { att in
+                                    var a = att
+                                    if let text = a.textContent {
+                                        a.textContent = AISecretRedactor.redacted(text, knownSecrets: secrets)
+                                    }
+                                    if let note = a.note {
+                                        a.note = AISecretRedactor.redacted(note, knownSecrets: secrets)
+                                    }
+                                    return a
                                 }
-                                if let note = a.note {
-                                    a.note = AISecretRedactor.redacted(note, knownSecrets: secrets)
-                                }
-                                return a
+                                return copy
                             }
-                            return copy
-                        }
+                    }.value
+                    guard isCurrentGeneration(gen) else { return }
                     for try await event in client.streamChat(system: system,
                                                              history: historyForModel,
                                                              toolsEnabled: toolsEnabled,
@@ -743,7 +803,10 @@ final class AIChatEngine: ObservableObject {
                          mcpTools: [AIMCPResolvedTool] = []) async -> String {
         let raw = await runToolRaw(call, ai: ai, server: server, mcpTools: mcpTools)
         let secrets = knownSecrets(ai: ai, server: server)
-        let result = AISecretRedactor.redact(raw, knownSecrets: secrets)
+        // 工具输出脱敏是多正则全文扫描，放后台不冻主线程
+        let result = await Task.detached(priority: .userInitiated) {
+            AISecretRedactor.redact(raw, knownSecrets: secrets)
+        }.value
         // 先脱敏后截断并标注，免得凭据被切一半漏残片、也免得模型以为输出就这么多
         var text = AISecretRedactor.redactedTruncated(result.text, limit: 12_000)
         if result.count > 0 {
@@ -1273,11 +1336,19 @@ struct AIChatView: View {
                         if engine.conversation.messages.isEmpty {
                             emptyState.id("chat-top")
                         }
-                        let processGroups = processGroupByMessageID
                         let allMessages = engine.conversation.messages
                         let windowStart = AIHistoryWindowLogic.startIndex(
                             total: allMessages.count,
                             limit: visibleMessageLimit)
+                        // 过程分组只算窗口所在段起的消息，
+                        // 不每帧全量扫描全部历史
+                        let segmentStart = AIProcessGroupLogic
+                            .segmentStartIndex(messages: allMessages,
+                                               windowStart: windowStart)
+                        let processGroups = AIProcessGroupLogic.groups(
+                            messages: allMessages[segmentStart...],
+                            isGenerating: engine.isStreaming
+                                || engine.isCompacting)
                         if windowStart > 0 {
                             Button {
                                 // 展开前记录首条可见消息，展开后
@@ -2093,38 +2164,6 @@ struct AIChatView: View {
     }
 
 
-    /// 一轮过程分组：用户消息之后、最终答复之前的思考/工具/网页动作，
-    /// 运行结束后收成一条小栏；最终答复本身的思考也算过程。
-    /// 一次构建 messageID -> 过程组映射，行渲染只查字典，避免长会话 O(n²)。
-    private var processGroupByMessageID: [UUID: (key: UUID, items: [AIMessage])] {
-        var groups: [UUID: (key: UUID, items: [AIMessage])] = [:]
-        var segment: [AIMessage] = []
-        func finish(_ segment: [AIMessage]) {
-            guard let finalIndex = segment.lastIndex(where: {
-                $0.role == .assistant && $0.hasVisibleContent && !$0.isLocalOnly
-            }) else { return }
-            var process = Array(segment[..<finalIndex]).filter {
-                $0.role == .tool || ($0.role == .assistant && !$0.isLocalOnly
-                    && ($0.hasVisibleContent || $0.hasVisibleReasoning))
-            }
-            if segment[finalIndex].hasVisibleReasoning {
-                process.append(segment[finalIndex])
-            }
-            if let first = process.first {
-                for item in process { groups[item.id] = (first.id, process) }
-            }
-        }
-        for message in engine.conversation.messages {
-            if message.role == .user {
-                finish(segment); segment = []
-            } else {
-                segment.append(message)
-            }
-        }
-        if !engine.isStreaming && !engine.isCompacting { finish(segment) }
-        return groups
-    }
-
     @ViewBuilder
     private func processSummaryBar(key: UUID, items: [AIMessage]) -> some View {
         let expanded = expandedProcessGroups.contains(key)
@@ -2908,14 +2947,18 @@ struct AIHistoryView: View {
             // 普通 VStack（不用 Lazy/DisclosureGroup）：懒加载容器里
             // 展开高度变化会让点击区域与画面错位，点上组误触下组。
             ScrollView {
+                // 分组只算一次：此前 body 内多次读计算属性，
+                // 每次都全量重分组+搜索匹配，sheet 转场首帧
+                // 就重复跑数遍，长历史打开空屏/发黑。
+                let historyGroups = groups
                 VStack(spacing: GlassTheme.cardSpacing) {
-                    if groups.isEmpty {
+                    if historyGroups.isEmpty {
                         GlassCard {
                             Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
                                 .foregroundStyle(GlassTheme.readableSecondary)
                         }
                     }
-                    ForEach(groups) { group in
+                    ForEach(historyGroups) { group in
                         categoryCard(group)
                     }
                 }

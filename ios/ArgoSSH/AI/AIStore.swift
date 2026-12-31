@@ -49,6 +49,9 @@ final class AIStore: ObservableObject {
     /// 直接覆盖旧的，节流到期只写最新。
     private var pendingSaveSnapshot: SaveSnapshot?
     private var pendingSaveTask: Task<Void, Never>?
+    /// 后台写进行中：期间新快照只留最新一份等写完再写，
+    /// 不逐份排队全量编码，也不阻塞主线程等待。
+    private var saveWriteInFlight = false
     /// 是否有待写快照（进后台 flush / 测试判定）。
     var hasPendingSave: Bool {
         pendingSaveSnapshot != nil || deferredSaveDirty
@@ -81,6 +84,14 @@ final class AIStore: ObservableObject {
     func flushPendingSave() {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
+        startPendingSaveWrite()
+    }
+
+    /// 后台写最新待写快照：主线程只交快照不等编码完成。
+    /// 写进行中又来新快照时只留最新，写完自动续写，
+    /// 顺序由串行队列 + 单飞保证，旧快照不覆盖新数据。
+    private func startPendingSaveWrite() {
+        guard !saveWriteInFlight else { return }
         let snapshot: SaveSnapshot
         if let pending = pendingSaveSnapshot {
             snapshot = pending
@@ -91,6 +102,7 @@ final class AIStore: ObservableObject {
         }
         pendingSaveSnapshot = nil
         deferredSaveDirty = false
+        saveWriteInFlight = true
         let defaults = self.defaults
         // 每份写各自保活：并发 flush 不共用 keeper，
         // 先写完的一份 end 不误杀后一份的后台时间。
@@ -99,6 +111,15 @@ final class AIStore: ObservableObject {
         saveQueue.async {
             Self.writeSaveSnapshot(snapshot, to: defaults)
             keeper.end()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.saveWriteInFlight = false
+                // 写期间又有新快照/脏标记：续写最新一份
+                if self.pendingSaveSnapshot != nil
+                    || self.deferredSaveDirty {
+                    self.startPendingSaveWrite()
+                }
+            }
         }
     }
 
@@ -667,6 +688,16 @@ final class AIStore: ObservableObject {
     /// 备份恢复后热刷新：先清内存再重读，备份里没有的项不残留旧值，
     /// 免得恢复后还要重启 App、或旧内存下一次 save 把恢复数据盖回去。
     func reloadFromDefaults() {
+        // 恢复数据为准：待写旧快照作废，不在恢复后覆盖回去；
+        // 后台写进行中则等它落完再读，避免读到写一半的旧值
+        // 后又被在途写覆盖（恢复是显式操作，只此一处等待）。
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        pendingSaveSnapshot = nil
+        deferredSaveDirty = false
+        if saveWriteInFlight {
+            saveQueue.sync {}
+        }
         let candidates = AIAttachmentFileStore.storedPaths(
             in: conversations)
         load()
@@ -855,15 +886,15 @@ final class AIStore: ObservableObject {
             deferredSaveDirty = true
             return
         }
-        // 同步写取代待写快照：取消节流任务、清 pending，
-        // 防旧快照随后覆盖本次新数据。
+        // 普通路径（改名/置顶/历史点开 markOpen/用量记录/
+        // 设置变更）同样只交最新快照后台写，绝不在主线程
+        // 同步等全量 JSON 编码（含全部会话附件全文/base64）：
+        // 此前 saveQueue.sync 等待正是发送后空白、历史点开
+        // 空屏、sheet 转场冻结发黑的残余阻塞点。进后台由
+        // flushPendingSave 保活写完，崩溃窗口只剩在途一份。
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
-        pendingSaveSnapshot = nil
-        // 普通路径保持同步落盘语义（改名/置顶等立即持久），
-        // 编码在串行队列执行且等待完成，与后台合并写有序。
-        let snapshot = makeSaveSnapshot()
-        let defaults = self.defaults
-        saveQueue.sync { Self.writeSaveSnapshot(snapshot, to: defaults) }
+        pendingSaveSnapshot = makeSaveSnapshot()
+        startPendingSaveWrite()
     }
 }

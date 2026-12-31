@@ -228,6 +228,61 @@ enum AIHistoryWindowLogic {
     }
 }
 
+/// 一轮过程分组纯逻辑：用户消息之后、最终答复之前的
+/// 思考/工具/网页动作，运行结束后收成一条小栏；最终
+/// 答复本身的思考也算过程。只算渲染窗口所在段起的
+/// 消息——此前每帧全量扫描全部历史（长会话流式 30fps
+/// 重算整表分组），是发送/流式卡顿与空屏的阻塞点之一。
+/// 窗口外更早段的分组行不在渲染范围，不需要计算；
+/// 窗口首行所在段从其段首（上一条用户消息之后）算起，
+/// 分组结果与全量计算对窗口行完全一致。
+enum AIProcessGroupLogic {
+    /// 窗口首行所在段的段首下标：向前只扫角色找上一条
+    /// 用户消息，不读正文。窗口从头开始时为 0。
+    static func segmentStartIndex(messages: [AIMessage],
+                                  windowStart: Int) -> Int {
+        var index = min(max(windowStart, 0), messages.count)
+        while index > 0 {
+            if messages[index - 1].role == .user { break }
+            index -= 1
+        }
+        return index
+    }
+
+    /// 对段首起的消息切片做过程分组，返回 messageID ->
+    /// 过程组映射，行渲染只查字典。
+    static func groups(
+        messages: ArraySlice<AIMessage>,
+        isGenerating: Bool) -> [UUID: (key: UUID, items: [AIMessage])] {
+        var groups: [UUID: (key: UUID, items: [AIMessage])] = [:]
+        var segment: [AIMessage] = []
+        func finish(_ segment: [AIMessage]) {
+            guard let finalIndex = segment.lastIndex(where: {
+                $0.role == .assistant && $0.hasVisibleContent && !$0.isLocalOnly
+            }) else { return }
+            var process = Array(segment[..<finalIndex]).filter {
+                $0.role == .tool || ($0.role == .assistant && !$0.isLocalOnly
+                    && ($0.hasVisibleContent || $0.hasVisibleReasoning))
+            }
+            if segment[finalIndex].hasVisibleReasoning {
+                process.append(segment[finalIndex])
+            }
+            if let first = process.first {
+                for item in process { groups[item.id] = (first.id, process) }
+            }
+        }
+        for message in messages {
+            if message.role == .user {
+                finish(segment); segment = []
+            } else {
+                segment.append(message)
+            }
+        }
+        if !isGenerating { finish(segment) }
+        return groups
+    }
+}
+
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
@@ -829,8 +884,13 @@ struct AIConversation: Identifiable, Codable, Equatable {
     var updatedAt: Date = Date()
     var contextTokens: Int = 0   // 最近一次请求的输入 token（当前上下文）
     var summary: String {
-        messages.last { $0.role == .assistant && !$0.content.isEmpty }?.content
-            .replacingOccurrences(of: "\n", with: " ") ?? ""
+        // 历史行预览/搜索用：只取开头一段再换行替换，
+        // 不对整篇长回复全文扫描拷贝（历史列表每行每帧调用）。
+        guard let content = messages.last(
+            where: { $0.role == .assistant && !$0.content.isEmpty }
+        )?.content else { return "" }
+        return String(content.prefix(500))
+            .replacingOccurrences(of: "\n", with: " ")
     }
 }
 

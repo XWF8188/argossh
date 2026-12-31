@@ -1549,6 +1549,83 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertNil(legacyDecoded.parseState)
     }
 
+    func testProcessGroupLogicWindowSegment() {
+        func msg(_ role: AIMessageRole, _ content: String,
+                 reasoning: String? = nil) -> AIMessage {
+            AIMessage(role: role, content: content, reasoning: reasoning)
+        }
+        let messages = [
+            msg(.user, "第一问"),
+            msg(.assistant, "", reasoning: "想一想"),
+            msg(.tool, "工具输出"),
+            msg(.assistant, "第一答", reasoning: "答前思考"),
+            msg(.user, "第二问"),
+            msg(.assistant, "", reasoning: "再想"),
+            msg(.assistant, "第二答"),
+        ]
+        // 窗口首行在第二段中部：段首回退到第二问之后，
+        // 不回退到全表开头（只扫角色不读正文）
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 6), 5)
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 4), 4)
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 0), 0)
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 99), 5)
+        // 窗口段分组与全量分组对窗口行一致
+        let windowGroups = AIProcessGroupLogic.groups(
+            messages: messages[5...], isGenerating: false)
+        XCTAssertEqual(windowGroups[messages[5].id]?.key, messages[5].id)
+        XCTAssertEqual(windowGroups[messages[5].id]?.items.count, 1)
+        // 生成中最后一段不分组（过程不收起）
+        XCTAssertTrue(AIProcessGroupLogic.groups(
+            messages: messages[5...], isGenerating: true).isEmpty)
+        // 全量：第一段思考+工具+最终答复思考收成一组
+        let all = AIProcessGroupLogic.groups(
+            messages: messages[...], isGenerating: false)
+        XCTAssertEqual(all[messages[1].id]?.key, messages[1].id)
+        XCTAssertEqual(all[messages[1].id]?.items.count, 3)
+        XCTAssertEqual(all[messages[3].id]?.key, messages[1].id)
+        XCTAssertNil(all[messages[0].id])
+        XCTAssertNil(all[messages[4].id])
+    }
+
+    func testConversationSummaryCapped() {
+        var conversation = AIConversation()
+        conversation.messages = [
+            AIMessage(role: .assistant,
+                      content: String(repeating: "长\n", count: 2000)),
+        ]
+        // 摘要只取开头一段，历史行每帧调用不全文扫描拷贝
+        XCTAssertLessThanOrEqual(conversation.summary.count, 500)
+        XCTAssertFalse(conversation.summary.contains("\n"))
+    }
+
+    @MainActor
+    func testOrdinarySaveIsAsyncAndEventuallyPersists() {
+        let suite = "async-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var conversation = AIConversation()
+        conversation.messages = [AIMessage(role: .user, content: "点开历史")]
+        store.beginDeferredSave()
+        store.upsertConversation(conversation)
+        store.endDeferredSave()
+        store.flushPendingSave()
+        // 普通路径（markOpen 等）不再主线程同步等全量编码，
+        // 后台写最终落达
+        store.markOpen(conversation.id)
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              AIStore(defaults: defaults).openChatIDs.isEmpty {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(AIStore(defaults: defaults).openChatIDs,
+                       [conversation.id])
+    }
+
     func testHistoryGroupingByServer() {
         let serverA = UUID()
         let serverB = UUID()
