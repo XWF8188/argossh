@@ -1160,6 +1160,12 @@ final class AIChatScrollFollowState {
     /// 或回 idle 时补纠正，不停半空无通道（互审 P1）。
     /// 用户明确上滑停稳闩锁时清除，不强拉停看。
     var pendingForceScroll = false
+    /// 上次贴底执行时刻（单调时钟秒）：签名通道节流与
+    /// 高度通道去重共用，150ms 内已贴过底不重复 scrollTo。
+    var lastFollowScrollAt: Double = 0
+    /// 签名通道尾随是否已排队：节流窗口内多次变化只排一次，
+    /// 到期按最新签名补滚，思考暂停在小增量也不停半空。
+    var signatureTrailingScheduled = false
     /// 内容是否一屏放得下（状态盒镜像）：几何回调读实时值，
     /// 不读捕获的 View 副本 @State。
     var contentFits = true
@@ -1208,8 +1214,14 @@ struct AIChatView: View {
     /// 新会话懒加载首帧叠加正是转场重影与整屏空白的来源。
     @State private var pendingHistoryPick: AIConversation?
     /// 切入有消息的会话后首帧布局未稳期间显示加载指示，
-    /// 不让用户对着空白等懒加载测量完成。
+    /// 不让用户对着空白等懒加载测量完成。指示只由内容
+    /// 已显示信号（底部哨兵 onAppear）清除，不按固定
+    /// 时长猜——旧版 1.2 秒兜底清掉后剩余空白仍裸露，
+    /// 正常首帧又被迫多转满 1.2 秒。
     @State private var isOpeningConversation = false
+    /// 正在打开的会话 id：哨兵出现时核对，旧会话残留
+    /// onAppear 不误清新会话指示、不误扩窗口。
+    @State private var openingConversationID: UUID?
     @State private var renameTarget: AIConversation?
     @State private var renameDraft = ""
     @State private var showSentMessages = false
@@ -1247,6 +1259,9 @@ struct AIChatView: View {
     /// 生成中跟随走内容高度增量单一通道，不依赖哨兵绑定。
     private static let bottomSentinelID =
         UUID(uuidString: "B0770B07-7B07-7B07-7B07-B0770B0770B0")!
+    /// 生成中思考指示行 id：生成贴底落点（见执行器）。
+    private static let streamingIndicatorID =
+        UUID(uuidString: "B0770B07-7B07-7B07-7B07-B0770B0770B1")!
     /// 是否在底部（只由滚动位置决定，带滞回防闪烁）
     @State private var isNearBottom = true
     /// 内容一屏放得下（空会话欢迎区/少量提示）：禁滚顶锚定，
@@ -1275,14 +1290,107 @@ struct AIChatView: View {
         withTransaction(transaction, action)
     }
 
-    /// 生成中末条消息思考+正文长度签名（约一行一桶）：
-    /// 折叠思考卡高度不变、内容总高不增时，高度增量通道
-    /// 不触发，靠签名变化补贴底，思考指示行始终可见。
-    private var streamingContentSignature: Int {
-        guard engine.isStreaming || engine.isCompacting,
-              let last = engine.conversation.messages.last
-        else { return 0 }
-        return ((last.reasoning?.count ?? 0) + last.content.count) / 40
+    /// 生成中内容签名：消息条数 + 最近一条助手消息思考/正文
+    /// 的 utf8 字节数（utf8.count 为 O(1)，不逐帧扫长文本；
+    /// 旧 String.count 逐 grapheme 扫描，长思考每帧全扫）。
+    /// 折叠思考卡高度不变、总高不增时高度通道不触发，靠
+    /// 签名变化补贴底；末条变工具结果时仍盯最近助手消息，
+    /// 口径不跳变。触发侧 150ms 节流+尾随（见 onChange），
+    /// 不再按 40 字分桶——思考暂停在小增量也补滚到底。
+    private struct StreamingSignature: Equatable {
+        var messageCount = 0
+        var utf8Length = 0
+    }
+
+    private var streamingContentSignature: StreamingSignature {
+        guard engine.isStreaming || engine.isCompacting
+        else { return StreamingSignature() }
+        let messages = engine.conversation.messages
+        // 只回扫最近几条找助手消息（工具轮次末条是 tool），
+        // 不全表扫描
+        let assistant = messages.suffix(8).last { $0.role == .assistant }
+        return StreamingSignature(
+            messageCount: messages.count,
+            utf8Length: (assistant?.reasoning?.utf8.count ?? 0)
+                + (assistant?.content.utf8.count ?? 0))
+    }
+
+    /// 签名通道贴底：高度通道优先——内容总高已增长超阈值时
+    /// 高度通道会贴底，签名不重复 scrollTo 抖动；150ms 内
+    /// 已贴过底只排尾随，到期复查仍生成中再补一次。
+    private func followStreamingSignature(_ proxy: ScrollViewProxy) {
+        let pendingGrowth = scrollFollow.lastContentHeight
+            - (scrollFollow.heightTracker.baselineHeight
+               ?? scrollFollow.lastContentHeight)
+        guard pendingGrowth
+                <= AIScrollBottomLogic.followHeightThreshold
+        else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - scrollFollow.lastFollowScrollAt >= 0.15 {
+            scrollToBottomImmediate(proxy)
+            return
+        }
+        guard !scrollFollow.signatureTrailingScheduled else { return }
+        scrollFollow.signatureTrailingScheduled = true
+        let generation = scrollFollow.generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [self] in
+            scrollFollow.signatureTrailingScheduled = false
+            guard generation == scrollFollow.generation,
+                  engine.isStreaming || engine.isCompacting
+            else { return }
+            followStreamingSignature(proxy)
+        }
+    }
+
+    /// 打开历史会话首帧已显示（底部哨兵 onAppear）：清加载
+    /// 指示，后台预解析待扩窗口几条的 Markdown（解析缓存
+    /// 线程安全），预解析完再无动画扩到 initialLimit 并
+    /// 重新贴底，用户不在首帧同步等全部解析排版。
+    private func openingContentDisplayed(_ proxy: ScrollViewProxy) {
+        guard isOpeningConversation,
+              openingConversationID == sessions.currentID
+        else { return }
+        isOpeningConversation = false
+        openingConversationID = nil
+        guard visibleMessageLimit
+                < AIHistoryWindowLogic.initialLimit
+        else { return }
+        let openingID = sessions.currentID
+        let messages = engine.conversation.messages
+        let expandStart = AIHistoryWindowLogic.startIndex(
+            total: messages.count,
+            limit: AIHistoryWindowLogic.initialLimit)
+        let firstFrameStart = AIHistoryWindowLogic.startIndex(
+            total: messages.count,
+            limit: AIHistoryWindowLogic.openingFirstFrameLimit)
+        let toPrewarm = messages[expandStart..<firstFrameStart]
+            .filter { $0.role == .assistant }
+            .map(\.content)
+        Task.detached(priority: .userInitiated) {
+            for text in toPrewarm {
+                _ = AIMarkdownParser.parse(text)
+            }
+            await MainActor.run { [self] in
+                guard sessions.currentID == openingID,
+                      visibleMessageLimit
+                        < AIHistoryWindowLogic.initialLimit
+                else { return }
+                withoutAnimation {
+                    visibleMessageLimit =
+                        AIHistoryWindowLogic.initialLimit
+                }
+                // 扩窗前置插入行后重新贴底，阅读位不跳
+                if scrollFollow.followBottom,
+                   !scrollFollow.userScrolling {
+                    DispatchQueue.main.async { [self] in
+                        guard sessions.currentID == openingID
+                        else { return }
+                        proxy.scrollTo(Self.bottomSentinelID,
+                                       anchor: .bottom)
+                    }
+                }
+            }
+        }
     }
 
     /// 部署页「问 AI」推入时为 true：仍在服务器标签内，须通知
@@ -1391,9 +1499,10 @@ struct AIChatView: View {
               !scrollFollow.userDisplacedSinceSettle,
               !scrollFollow.userHeldAway,
               !scrollFollow.settledAway else {
-            // force 被按住/停稳守卫挡下：记待执行，
-            // 松手回 idle 补纠正；已闩锁停看不记。
-            if force, scrollFollow.followBottom,
+            // 被按住/停稳守卫挡下（force 与签名/高度跟随
+            // 一律）：记待执行，松手回 idle 补纠正，不停
+            // 半空；已闩锁停看（用户明确上滑停稳）不记。
+            if scrollFollow.followBottom,
                !scrollFollow.settledAway {
                 scrollFollow.pendingForceScroll = true
             }
@@ -1413,9 +1522,12 @@ struct AIChatView: View {
                !scrollFollow.settledAway,
                !scrollFollow.contentFits {
                 if engine.isStreaming || engine.isCompacting {
-                    // 生成中贴到哨兵：思考指示行在末条消息下方，
-                    // 只贴末条底边会把指示行留在可视区外
-                    proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
+                    // 生成中贴到思考指示行本身（真实行、已实测
+                    // 高度）：只贴末条底边会把指示行留在可视区
+                    // 外；贴 1pt 哨兵则落点靠懒加载估算高度，
+                    // 估算修正时跳位。指示行底边即生成落点。
+                    proxy.scrollTo(Self.streamingIndicatorID,
+                                   anchor: .bottom)
                 } else if let lastID = engine.conversation.messages.last?.id {
                     proxy.scrollTo(lastID, anchor: .bottom)
                 } else {
@@ -1426,6 +1538,8 @@ struct AIChatView: View {
                 scrollFollow.heightTracker.rebase(
                     to: scrollFollow.lastContentHeight)
                 scrollFollow.pendingForceScroll = false
+                scrollFollow.lastFollowScrollAt =
+                    ProcessInfo.processInfo.systemUptime
             } else if force || trailing.force,
                       scrollFollow.followBottom,
                       !scrollFollow.settledAway {
@@ -1498,6 +1612,7 @@ struct AIChatView: View {
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 Spacer()
                             }
+                            .id(Self.streamingIndicatorID)
                         }
                         if let error = engine.errorMessage {
                             GlassCard {
@@ -1522,6 +1637,11 @@ struct AIChatView: View {
                         }
                         Color.clear.frame(height: 1)
                             .id(Self.bottomSentinelID)
+                            .onAppear {
+                                // 内容已显示信号：底部哨兵进入
+                                // 可视区 = 首帧已布局呈现
+                                openingContentDisplayed(proxy)
+                            }
                     }
                     .scrollTargetLayout()
                     .padding(.horizontal, GlassTheme.pagePadding)
@@ -1687,6 +1807,16 @@ struct AIChatView: View {
                         scrollIdleTask?.cancel()
                         if !isScrollActive { isScrollActive = true }
                     case .interacting, .decelerating:
+                        // 用户已能滚动 = 内容已呈现，清打开指示
+                        if isOpeningConversation {
+                            isOpeningConversation = false
+                            openingConversationID = nil
+                            if visibleMessageLimit
+                                < AIHistoryWindowLogic.initialLimit {
+                                visibleMessageLimit =
+                                    AIHistoryWindowLogic.initialLimit
+                            }
+                        }
                         // 用户重新滚动：作废待执行的停稳判定
                         if scrollFollow.settlePending {
                             scrollFollow.settlePending = false
@@ -1835,27 +1965,46 @@ struct AIChatView: View {
                     scrollToBottomImmediate(proxy, force: true)
                 }
                 .onChange(of: streamingContentSignature) { _, _ in
-                    // 思考行数增长（折叠卡高度不变）也贴底；
-                    // 执行器内守卫保证手动上滑停看不被强拉，
-                    // 合并器同帧合并防高频滚动
-                    scrollToBottomImmediate(proxy)
+                    // 思考增长（折叠卡高度不变）也贴底；高度
+                    // 通道优先+150ms 节流尾随，不与高度通道
+                    // 双触发重复滚动；执行器守卫保手动停看
+                    followStreamingSignature(proxy)
                 }
                 .onChange(of: engine.errorMessage) { _, _ in
                     scrollToBottomImmediate(proxy, force: true)
                 }
                 .onChange(of: sessions.currentID) { _, _ in
                     editingMessageID = nil
+                    // 首帧只渲染最近几条降首帧同步成本
+                    // （Markdown 解析+富文本+排版测量），
+                    // 内容已显示后扩到 initialLimit
+                    // （见哨兵 onAppear 的 openingContentDisplayed）
+                    // 空会话（新聊天）直接给完整窗口，不压到
+                    // 首帧条数，否则聊几条就冒「加载更早」
                     visibleMessageLimit =
-                        AIHistoryWindowLogic.initialLimit
+                        engine.conversation.messages.isEmpty
+                        ? AIHistoryWindowLogic.initialLimit
+                        : AIHistoryWindowLogic.openingFirstFrameLimit
                     isOpeningConversation =
                         !engine.conversation.messages.isEmpty
+                    openingConversationID =
+                        isOpeningConversation ? sessions.currentID : nil
                     resetScrollState()
-                    // 兜底清指示：onAppear 未重触发时也不永久转圈
+                    // 防永久转圈的最后兜底：8 秒仍无已显示
+                    // 信号才清指示（正常路径哨兵出现即清，
+                    // 不按固定时长猜首帧）
                     let openingID = sessions.currentID
                     Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        if sessions.currentID == openingID {
+                        try? await Task.sleep(nanoseconds: 8_000_000_000)
+                        if sessions.currentID == openingID,
+                           openingConversationID == openingID {
                             isOpeningConversation = false
+                            openingConversationID = nil
+                            if visibleMessageLimit
+                                < AIHistoryWindowLogic.initialLimit {
+                                visibleMessageLimit =
+                                    AIHistoryWindowLogic.initialLimit
+                            }
                         }
                     }
                 }
@@ -1871,19 +2020,21 @@ struct AIChatView: View {
                 .onAppear {
                     if engine.conversation.messages.isEmpty {
                         isOpeningConversation = false
+                        openingConversationID = nil
                         proxy.scrollTo("chat-top", anchor: .top)
                     } else {
                         proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
                         // 懒加载高度测准后再补一次落底，用户已上滑
                         // （跟随已关或正在滚动）则放弃，不强拉；
-                        // 切会话 reset 后旧任务凭代次作废
+                        // 切会话 reset 后旧任务凭代次作废。加载
+                        // 指示不在此按时长清——哨兵 onAppear 的
+                        // 已显示信号负责（常驻视图 onAppear
+                        // 未必重触发，旧版靠它清指示不可靠）。
                         let generation = scrollFollow.generation
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 350_000_000)
-                            guard generation == scrollFollow.generation
-                            else { return }
-                            isOpeningConversation = false
-                            guard !scrollFollow.userScrolling,
+                            guard generation == scrollFollow.generation,
+                                  !scrollFollow.userScrolling,
                                   scrollFollow.followBottom
                             else { return }
                             proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)

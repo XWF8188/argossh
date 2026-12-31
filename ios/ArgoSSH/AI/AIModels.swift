@@ -204,6 +204,12 @@ enum AIConfirmPolicy {
 /// 避免全量 Markdown/附件同步渲染整屏空白数秒。
 enum AIHistoryWindowLogic {
     static let initialLimit = 8
+    /// 打开历史会话首帧只渲染最近几条：8 条里每条助手
+    /// 消息都要同步做 Markdown 解析+行内富文本+UITextView
+    /// 排版测量，首帧全做完才出画面是整屏空白数秒的
+    /// 成本来源。首帧先出最近 3 条（够满一屏底部），
+    /// 内容已显示后再后台预解析其余几条并扩到 initialLimit。
+    static let openingFirstFrameLimit = 3
     static let pageSize = 16
     /// 当前窗口起始下标（suffix 窗口）
     static func startIndex(total: Int, limit: Int) -> Int {
@@ -1972,9 +1978,12 @@ enum AIToolCardLogic {
 
     static func lineCount(_ text: String) -> Int {
         if text.isEmpty { return 0 }
-        var lines = text.components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }   // 末尾换行不算一行
-        return lines.count
+        // 无分配计数：components 会把全文切成行数组，
+        // 流式思考卡每帧调用是 O(n) 分配；数换行字节即可
+        var count = 1
+        for byte in text.utf8 where byte == 0x0A { count += 1 }
+        if text.hasSuffix("\n") { count -= 1 }   // 末尾换行不算一行
+        return count
     }
 
     static func preview(_ text: String, maxLines: Int = previewLineLimit) -> String {

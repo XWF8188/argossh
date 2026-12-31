@@ -327,7 +327,7 @@ final class AIFeatureTests: XCTestCase {
         // 连续文本块合并为单个富文本：跨段落选择/全选的前提
         let md = "# 标题\n第一段 **粗体**\n- 甲\n- 乙\n> 引用\n最后一段"
         let blocks = AIMarkdownParser.parse(md)
-        let attr = AIMarkdownTextRun.attributed(blocks: blocks)
+        let attr = AIMarkdownTextRun.attributed(text: md, segmentIndex: 0, blocks: blocks)
         let plain = attr.string
         XCTAssertTrue(plain.contains("标题"))
         XCTAssertTrue(plain.contains("第一段 粗体"))
@@ -337,7 +337,7 @@ final class AIFeatureTests: XCTestCase {
         // 段落间有换行分隔，复制出来不粘连
         XCTAssertTrue(plain.contains("标题\n第一段"))
         // 缓存同一对象：滚动重绘不重建、不打断选择
-        XCTAssertTrue(AIMarkdownTextRun.attributed(blocks: blocks) === attr)
+        XCTAssertTrue(AIMarkdownTextRun.attributed(text: md, segmentIndex: 0, blocks: blocks) === attr)
     }
 
     func testToolMessageFieldsRoundTripAndOldJSON() throws {
@@ -806,6 +806,8 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: 60, phase: .interacting,
             userDisplaced: false))
         // 历史分页窗口：只渲染最近 N 条，逐页展开
+        XCTAssertLessThan(AIHistoryWindowLogic.openingFirstFrameLimit,
+                          AIHistoryWindowLogic.initialLimit)
         XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 26, limit: 12), 14)
         XCTAssertEqual(AIHistoryWindowLogic.hiddenCount(total: 26, limit: 12), 14)
         XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 5, limit: 12), 0)
