@@ -338,11 +338,52 @@ enum AIScrollBottomLogic {
         }
     }
 
-    /// 用户滚动停稳后是否补滚到底：只在距底小阈值以内才补，
-    /// 微滑停在 9-30 是手动停看，不强拉回底部（互审 P1：
-    /// 微滑未触发按住停看仍被拉回）。
-    static func shouldScrollAfterSettle(distanceFromBottom: Double) -> Bool {
-        distanceFromBottom <= manualScrollSkipDistance
+    /// 用户滚动停稳后是否补滚到底：只在生成中且距底小阈值
+    /// 以内才补（生成跟随落点纠正）。非生成一律不自动贴底
+    /// ——短内容滑到顶部距底可能只有几 pt，停稳补滚会把
+    /// 用户刚滑上去的内容拉回底部（真机时上时下）。微滑停
+    /// 在 9-30 是手动停看，生成中也不强拉。
+    static func shouldScrollAfterSettle(distanceFromBottom: Double,
+                                        isGenerating: Bool) -> Bool {
+        isGenerating
+            && distanceFromBottom <= manualScrollSkipDistance
+    }
+
+    /// 打开历史会话后的延迟定位/扩窗重新贴底是否放行：
+    /// 用户打开后已手动位移（短内容滑到顶部距底小、跟随
+    /// 开关可能仍为 true、停稳闩锁可能尚未判定）一律不
+    /// 放行——延迟贴底绕过执行器守卫正是约 0.5 秒后跳回
+    /// 底部的来源。正在滚动/停稳判定待执行/已闩锁/按住
+    /// 停看/跟随已关同样不放行。
+    static func shouldRepositionAfterOpening(
+        userDisplacedSinceOpen: Bool, userScrolling: Bool,
+        settlePending: Bool, settledAway: Bool,
+        userHeldAway: Bool, followBottom: Bool) -> Bool {
+        followBottom && !userDisplacedSinceOpen && !userScrolling
+            && !settlePending && !settledAway && !userHeldAway
+    }
+
+    /// 手动位移标记是否清除（恢复自动跟随）：只认用户真实
+    /// 滚动滑回底部——长内容距底小阈值内即算；短内容总
+    /// 溢出不超过 hideThreshold 时滑到顶部距底也小，须
+    /// 距底正在减小且已贴到 2pt 内（手动滑回底部方向）
+    /// 才清，不能把滑到顶部误判回到底部清标记，否则
+    /// 延迟贴底又把顶部内容拉回。发新消息/点浮钮清标记
+    /// 由调用方显式执行，不走这里。
+    static func shouldClearManualDisplacement(
+        distanceFromBottom: Double, previousDistance: Double,
+        contentOverflow: Double, phase: UserPhase) -> Bool {
+        switch phase {
+        case .interacting, .decelerating:
+            if distanceFromBottom <= manualScrollSkipDistance,
+               contentOverflow > hideThreshold {
+                return true
+            }
+            return distanceFromBottom <= heldAwayDistance
+                && previousDistance > distanceFromBottom
+        case .tracking, .idle, .settled:
+            return false
+        }
     }
 
     /// 停稳落点闩锁 settledAway：用户主动滚动停稳距底超
@@ -393,10 +434,12 @@ enum AIScrollBottomLogic {
         userScrolling: Bool, settlePending: Bool,
         settleAwaiting: Bool = false, settledAway: Bool = false,
         userHeldAway: Bool = false,
-        contentFits: Bool = false) -> Bool {
+        contentFits: Bool = false,
+        userDisplacedSinceOpen: Bool = false) -> Bool {
         isGenerating && followBottom && !userScrolling
             && !settlePending && !settleAwaiting
             && !settledAway && !userHeldAway && !contentFits
+            && !userDisplacedSinceOpen
     }
 
     /// 按住停看判定：用户真实位移过且距底超 2pt（微滑数 pt
@@ -496,25 +539,33 @@ struct AIScrollCoalescer {
     private(set) var queued = false
     private var trailing = false
     private var trailingForce = false
+    private var trailingAllowPending = false
 
     /// 请求一次滚底：返回 true 表示调用方应排队执行；
-    /// 已有排队时返回 false 并记住尾随需求（含 force）。
-    mutating func request(force: Bool = false) -> Bool {
+    /// 已有排队时返回 false 并记住尾随需求（含 force 与
+    /// 被守卫挡下时是否允许记待执行补滚）。
+    mutating func request(force: Bool = false,
+                          allowPending: Bool = false) -> Bool {
         if queued {
             trailing = true
             trailingForce = trailingForce || force
+            trailingAllowPending = trailingAllowPending || allowPending
             return false
         }
         queued = true
         return true
     }
 
-    /// 排队的滚底已执行：返回尾随需求与尾随是否强制。
-    mutating func consume() -> (needsTrailing: Bool, force: Bool) {
+    /// 排队的滚底已执行：返回尾随需求、尾随是否强制、
+    /// 尾随被挡下时是否允许记待执行。
+    mutating func consume()
+        -> (needsTrailing: Bool, force: Bool, allowPending: Bool) {
         queued = false
-        let result = (needsTrailing: trailing, force: trailingForce)
+        let result = (needsTrailing: trailing, force: trailingForce,
+                      allowPending: trailingAllowPending)
         trailing = false
         trailingForce = false
+        trailingAllowPending = false
         return result
     }
 
@@ -522,6 +573,7 @@ struct AIScrollCoalescer {
         queued = false
         trailing = false
         trailingForce = false
+        trailingAllowPending = false
     }
 }
 
