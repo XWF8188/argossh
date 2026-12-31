@@ -381,6 +381,13 @@ struct AIClient {
     private func userText(_ m: AIMessage, fullAttachments: Bool) -> String {
         var text = m.content
         for att in m.attachments {
+            // 解析未完成附件绝不冒充已发送：正常流程请求
+            // 组装前已等解析完成写回，这里是历史/中断残留
+            // 的兜底，只明说内容未发送，不发占位说明。
+            if let parsingNote = AIAttachmentParseLogic.modelNote(for: att) {
+                text += "\n\n\(parsingNote)"
+                continue
+            }
             let sensitive = AIAttachmentLoader.isSensitiveAttachment(att)
             if sensitive {
                 text += "\n\n[附件 \(att.name)：已按已知敏感标记拦截，内容未发送]"
@@ -424,7 +431,8 @@ struct AIClient {
         guard fullAttachments else { return [] }
         var images: [(mime: String, base64: String)] = []
         for att in m.attachments
-        where !AIAttachmentLoader.isSensitiveAttachment(att) {
+        where att.parseState == nil
+            && !AIAttachmentLoader.isSensitiveAttachment(att) {
             if let base64 = att.base64 {
                 let mime = att.mimeType.hasPrefix("image/")
                     ? att.mimeType : "image/jpeg"

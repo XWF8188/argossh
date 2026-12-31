@@ -539,6 +539,13 @@ enum AIMessageRole: String, Codable { case user, assistant, tool, system }
 
 struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
     enum Kind: String, Codable { case image, file, video }
+    /// 附件内容解析状态：nil=解析完成（旧附件同此口径，
+    /// 内容已真实抽取或已明说无法识别）；parsing=占位附件
+    /// 解析中，内容尚未发送，发送请求须等解析完成更新
+    /// 本附件后才组装；failed=解析失败，note 明说原因，
+    /// 内容未发送。解析中附件落盘后 App 退出，解码时
+    /// 转 failed 明说中断，不冒充仍在解析或已发送。
+    enum ParseState: String, Codable { case parsing, failed }
     var id: UUID = UUID()
     var kind: Kind
     var name: String
@@ -557,6 +564,7 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
     var storedRelativePath: String? = nil
     /// 原文件字节数（文件卡显示用）；旧附件无此字段。
     var byteCount: Int? = nil
+    var parseState: ParseState? = nil
 
     /// 全部要发给视觉模型的图片 base64（单图 + 帧图/页图）
     var visualBase64s: [String] {
@@ -574,7 +582,8 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
          note: String? = nil, previewPath: String? = nil,
          frameBase64s: [String] = [], transcript: String? = nil,
          durationSeconds: Double? = nil,
-         storedRelativePath: String? = nil, byteCount: Int? = nil) {
+         storedRelativePath: String? = nil, byteCount: Int? = nil,
+         parseState: ParseState? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -588,6 +597,7 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
         self.durationSeconds = durationSeconds
         self.storedRelativePath = storedRelativePath
         self.byteCount = byteCount
+        self.parseState = parseState
     }
 
     // 旧 JSON 无 frameBase64s/transcript/durationSeconds 字段，解码给默认值
@@ -608,6 +618,19 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
         storedRelativePath = try c.decodeIfPresent(String.self,
                                                    forKey: .storedRelativePath)
         byteCount = try c.decodeIfPresent(Int.self, forKey: .byteCount)
+        parseState = try c.decodeIfPresent(ParseState.self,
+                                           forKey: .parseState)
+        // 解析中落盘后被读回 = 解析已被 App 退出/终止打断，
+        // 没有任务会再完成它：转失败明说中断，内容未发送，
+        // 不让附件卡永远显示解析中、也不冒充已发送。
+        if parseState == .parsing {
+            parseState = .failed
+            textContent = nil
+            transcript = nil
+            base64 = nil
+            frameBase64s = []
+            note = AIAttachmentParseLogic.interruptedNote
+        }
     }
 }
 

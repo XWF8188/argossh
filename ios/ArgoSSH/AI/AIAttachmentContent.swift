@@ -50,6 +50,73 @@ enum AIAttachmentLimits {
     }
 }
 
+/// 附件异步解析状态纯逻辑（可单测）：选文件先占位上屏，
+/// 解析在后台进行，发送不被解析阻塞；发送请求组装前
+/// 必须等解析完成并把结果写回同一附件（id 不变），
+/// 解析失败明说原因，绝不把未解析占位当已发送内容。
+enum AIAttachmentParseLogic {
+    static let parsingNote =
+        "附件解析中：内容尚未发送，解析完成后随本条消息发送。"
+    static let interruptedNote =
+        "附件解析中断（App 退出或被终止）：内容未发送给 AI；请重新添加附件发送。"
+
+    /// 选文件即生成的占位附件：只有文件名/大小与解析中
+    /// 说明，无任何内容字段，卡片 note 显示解析中。
+    static func placeholder(name: String,
+                            byteCount: Int?) -> AIAttachment {
+        AIAttachment(kind: .file, name: name, note: parsingNote,
+                     byteCount: byteCount, parseState: .parsing)
+    }
+
+    /// 解析完成写回：保留占位 id（消息/待发区原地更新），
+    /// 清解析状态。视觉图总量超上限时去掉图片并在 note
+    /// 明说图片未发送，文本/转写/说明照常发送——占位时
+    /// 视觉量未知，追加检查拦不住，完成时必须兜底。
+    static func completed(_ parsed: AIAttachment,
+                          placeholderID: UUID,
+                          otherVisualBase64Chars: Int)
+        -> AIAttachment {
+        var result = parsed
+        result.id = placeholderID
+        result.parseState = nil
+        if otherVisualBase64Chars + result.visualBase64Chars
+            > AIAttachmentLimits.maxVisualBase64Chars {
+            result.base64 = nil
+            result.frameBase64s = []
+            let limitNote = "图片总量超过上限，图片未发送给 AI（文本与说明照常发送）。"
+            result.note = result.note.map { $0 + limitNote }
+                ?? limitNote
+        }
+        return result
+    }
+
+    /// 解析失败写回：保留占位身份与大小，清全部内容字段，
+    /// note 明说失败原因与内容未发送，不假装已识别。
+    static func failed(placeholder: AIAttachment,
+                       reason: String) -> AIAttachment {
+        AIAttachment(
+            id: placeholder.id, kind: placeholder.kind,
+            name: placeholder.name,
+            mimeType: placeholder.mimeType,
+            note: "附件解析失败：\(reason)。内容未发送给 AI；可换个文件或转成 PDF、文本、图片后重发。",
+            byteCount: placeholder.byteCount,
+            parseState: .failed)
+    }
+
+    /// 请求组装时解析中附件的明示行：正常流程请求会等
+    /// 解析完成走不到这里；历史/中断残留解析中附件组装
+    /// 时只发这一行明说未发送，不发占位 note 冒充内容。
+    static func modelNote(for attachment: AIAttachment) -> String? {
+        guard attachment.parseState == .parsing else { return nil }
+        return "[附件 \(attachment.name)：解析未完成，内容未发送]"
+    }
+
+    /// 一组附件里仍在解析的 id（发送时收集对应解析任务）。
+    static func pendingIDs(in attachments: [AIAttachment]) -> [UUID] {
+        attachments.filter { $0.parseState == .parsing }.map(\.id)
+    }
+}
+
 enum AIAttachmentContentError: LocalizedError {
     case videoFramesFailed(String)
     case fileUnreadable(String)

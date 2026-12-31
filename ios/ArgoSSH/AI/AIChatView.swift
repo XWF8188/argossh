@@ -312,10 +312,15 @@ final class AIChatEngine: ObservableObject {
     }
 
     /// 发送一轮：流式回复 + 工具调用循环（上限 settings.maxToolRounds）。
+    /// attachmentParseTasks 为仍在解析的占位附件任务（key=附件
+    /// id）：消息先上屏（附件卡显示解析中），runTurn 组装
+    /// 发送请求前等解析完成并写回附件，绝不把未解析占位
+    /// 当已发送内容。
     func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil,
               invokesMCPSkill: Bool = false,
               replacingFrom messageID: UUID? = nil,
-              retainedAttachments: [AIAttachment] = []) {
+              retainedAttachments: [AIAttachment] = [],
+              attachmentParseTasks: [UUID: Task<AIAttachment, Error>] = [:]) {
         // 与生成/压缩互斥：进行中不追加消息、不起第二轮（UI 本就禁用，
         // 这里是引擎层硬边界，斜杠技能等入口同样受约束）
         guard !isStreaming, !isCompacting else {
@@ -360,13 +365,84 @@ final class AIChatEngine: ObservableObject {
         mcpConfirmedThisTurn = false
         lastUsageMissing = false
         runTurn(ai: ai, server: server, extraSystem: extraSystem,
-                invokesMCPSkill: invokesMCPSkill)
+                invokesMCPSkill: invokesMCPSkill,
+                attachmentParseTasks: attachmentParseTasks)
+    }
+
+    /// 等占位附件解析完成并写回消息内附件（id 不变，卡片
+    /// 原地从解析中更新为真实内容/失败明说），全部完成才
+    /// 返回组装发送请求。用户中途停止（代次变化）也照常
+    /// 写回附件内容，只是不再发送请求（调用方代次守卫）。
+    /// 消息已被截断/清屏时解析出的原文件无引用即清理。
+    private func resolveAttachmentParses(
+        _ tasks: [UUID: Task<AIAttachment, Error>], ai: AIStore) async {
+        guard !tasks.isEmpty else { return }
+        // 按附件在消息中的顺序逐个等，视觉总量兜底口径稳定
+        let orderedIDs = conversation.messages
+            .flatMap(\.attachments).map(\.id)
+            .filter { tasks[$0] != nil }
+        for id in orderedIDs {
+            guard let task = tasks[id] else { continue }
+            do {
+                let parsed = try await task.value
+                applyParsedAttachment(id: id, parsed: parsed, ai: ai)
+            } catch {
+                applyFailedAttachment(
+                    id: id, reason: error.localizedDescription, ai: ai)
+            }
+        }
+    }
+
+    private func applyParsedAttachment(id: UUID,
+                                       parsed: AIAttachment,
+                                       ai: AIStore) {
+        guard let messageIndex = conversation.messages.firstIndex(
+            where: { $0.attachments.contains { $0.id == id } }),
+              let attachmentIndex = conversation.messages[messageIndex]
+                .attachments.firstIndex(where: { $0.id == id })
+        else {
+            // 消息已不在会话里：解析出的原文件无引用，清理不残留
+            deleteStoredFiles(
+                candidates: AIAttachmentFileStore.storedPaths(in: [parsed]),
+                ai: ai, retainedAttachments: [])
+            return
+        }
+        let others = conversation.messages[messageIndex].attachments
+            .filter { $0.id != id }
+            .reduce(0) { $0 + $1.visualBase64Chars }
+        conversation.messages[messageIndex]
+            .attachments[attachmentIndex] =
+            AIAttachmentParseLogic.completed(
+                parsed, placeholderID: id,
+                otherVisualBase64Chars: others)
+        ai.beginDeferredSave()
+        ai.upsertConversation(conversation)
+        ai.endDeferredSave()
+    }
+
+    private func applyFailedAttachment(id: UUID, reason: String,
+                                       ai: AIStore) {
+        guard let messageIndex = conversation.messages.firstIndex(
+            where: { $0.attachments.contains { $0.id == id } }),
+              let attachmentIndex = conversation.messages[messageIndex]
+                .attachments.firstIndex(where: { $0.id == id })
+        else { return }
+        let placeholder = conversation.messages[messageIndex]
+            .attachments[attachmentIndex]
+        conversation.messages[messageIndex]
+            .attachments[attachmentIndex] =
+            AIAttachmentParseLogic.failed(
+                placeholder: placeholder, reason: reason)
+        ai.beginDeferredSave()
+        ai.upsertConversation(conversation)
+        ai.endDeferredSave()
     }
 
     /// 跑一轮模型请求 + 工具循环。重试也走这里：不追加用户消息，
     /// 历史（含已执行的工具结果）原样发给模型续接，不重跑命令。
     private func runTurn(ai: AIStore, server: ServerProfile?, extraSystem: String?,
-                         invokesMCPSkill: Bool = false) {
+                         invokesMCPSkill: Bool = false,
+                         attachmentParseTasks: [UUID: Task<AIAttachment, Error>] = [:]) {
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
             errorMessage = L10n.c("chat.noModel")
             canRetry = false
@@ -405,6 +481,12 @@ final class AIChatEngine: ObservableObject {
                     }
                 }
             }
+            // 附件解析不阻塞发送首屏（消息已上屏、附件卡显示
+            // 解析中），但发送请求必须等解析完成写回附件后
+            // 才组装；解析失败已在附件 note 明说，请求照常
+            // 发出并把失败说明带给模型，不假装内容已发送。
+            await resolveAttachmentParses(attachmentParseTasks, ai: ai)
+            guard isCurrentGeneration(gen) else { return }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
             // 正常聊天模式不拉 MCP：只有显式调用需 MCP 的技能、或
@@ -1005,8 +1087,14 @@ struct AIChatView: View {
     @State private var showMemories = false
     @State private var filePicker = AIFilePickerPresenter()
     @State private var attachmentError: String?
-    /// 附件真实内容提取中数量（抽帧/转写/解析），>0 时显示处理中并禁用发送
+    /// 照片/视频处理中数量（抽帧/转写），>0 时显示处理中并禁用发送。
+    /// 文件/文档解析不走这里：占位附件立即上屏、解析后台进行、
+    /// 发送不被解析阻塞（见 startFileAttachmentParse）。
     @State private var attachmentProcessingCount = 0
+    /// 待发区占位附件的解析任务（key=附件 id）：解析完成
+    /// 原地更新待发附件；发送时转移给引擎等解析写回消息。
+    @State private var attachmentParseTasks:
+        [UUID: Task<AIAttachment, Error>] = [:]
     @State private var previewAttachment: AIAttachment?
     @State private var showPhotoPicker = false
     @State private var showVideoPicker = false
@@ -2428,32 +2516,79 @@ struct AIChatView: View {
 
     /// 附件追加统一入口：数量/视觉图总量超限明确提示，不静默丢弃；
     /// 被拒附件刚复制的原文件立即清理，不留残留。
-    private func appendAttachment(_ att: AIAttachment) {
+    @discardableResult
+    private func appendAttachment(_ att: AIAttachment) -> Bool {
         guard AIAttachmentLimits.canAppend(existing: attachments, new: att) else {
             deletePendingStoredFiles(candidates: [att],
                                      retainedPending: attachments)
             attachmentError = L10n.cf("chat.attach.tooMany",
                                       AIAttachmentLimits.maxAttachmentsPerMessage)
-            return
+            return false
         }
         attachments.append(att)
+        return true
+    }
+
+    /// 选文件即占位上屏：附件卡立即显示解析中（note），
+    /// 解析后台进行不阻塞发送首屏；解析完成原地更新待发
+    /// 附件，失败在卡上明说原因。已发送的占位由引擎等
+    /// 解析写回消息（任务已转移，这里观察者不重复处理）；
+    /// 待发区移除/丢弃的占位，解析出的原文件无引用清理。
+    private func startFileAttachmentParse(_ url: URL) {
+        let placeholder = AIAttachmentParseLogic.placeholder(
+            name: url.lastPathComponent,
+            byteCount: AIAttachmentLoader.fileSize(at: url))
+        guard appendAttachment(placeholder) else { return }
+        let task = Task {
+            try await AIAttachmentLoader.fileAttachmentAsync(url: url)
+        }
+        attachmentParseTasks[placeholder.id] = task
+        Task { @MainActor in
+            do {
+                let parsed = try await task.value
+                finishComposerParse(id: placeholder.id, parsed: parsed)
+            } catch {
+                finishComposerParse(id: placeholder.id, error: error)
+            }
+        }
+    }
+
+    private func finishComposerParse(id: UUID,
+                                     parsed: AIAttachment) {
+        // 任务已转移给引擎（已发送）时这里不处理，引擎写回消息
+        guard attachmentParseTasks.removeValue(forKey: id) != nil
+        else { return }
+        guard let index = attachments.firstIndex(where: { $0.id == id })
+        else {
+            // 占位已被移除/丢弃：解析出的原文件无引用，清理
+            deletePendingStoredFiles(candidates: [parsed],
+                                     retainedPending: attachments)
+            return
+        }
+        let others = attachments.filter { $0.id != id }
+            .reduce(0) { $0 + $1.visualBase64Chars }
+        attachments[index] = AIAttachmentParseLogic.completed(
+            parsed, placeholderID: id,
+            otherVisualBase64Chars: others)
+    }
+
+    private func finishComposerParse(id: UUID, error: Error) {
+        guard attachmentParseTasks.removeValue(forKey: id) != nil
+        else { return }
+        guard let index = attachments.firstIndex(where: { $0.id == id })
+        else { return }
+        // 失败原因写回附件卡 note 明说，不弹窗打断、不假装已解析
+        attachments[index] = AIAttachmentParseLogic.failed(
+            placeholder: attachments[index],
+            reason: error.localizedDescription)
     }
 
     private var attachMenuButton: some View {
         Menu {
             Button {
                 filePicker.present { urls in
-                    Task {
-                        attachmentProcessingCount += 1
-                        defer { attachmentProcessingCount -= 1 }
-                        for url in urls {
-                            do {
-                                appendAttachment(
-                                    try await AIAttachmentLoader.fileAttachmentAsync(url: url))
-                            } catch {
-                                attachmentError = error.localizedDescription
-                            }
-                        }
+                    for url in urls {
+                        startFileAttachmentParse(url)
                     }
                 }
             } label: {
@@ -2590,13 +2725,22 @@ struct AIChatView: View {
         }
         let sending = attachments
         attachments = []
+        // 仍在解析的占位附件任务转移给引擎：消息先上屏，
+        // 引擎等解析完成写回附件后才组装发送请求
+        var parseTasks: [UUID: Task<AIAttachment, Error>] = [:]
+        for id in AIAttachmentParseLogic.pendingIDs(in: sending) {
+            if let task = attachmentParseTasks.removeValue(forKey: id) {
+                parseTasks[id] = task
+            }
+        }
         let replacing = editingMessageID.flatMap { id in
             engine.conversation.messages.contains { $0.id == id } ? id : nil
         }
         editingMessageID = nil
         engine.send(text: text.isEmpty ? L10n.t("chat.pleaseViewAttachment", language) : text,
                     attachments: sending, ai: ai, server: selectedServer,
-                    replacingFrom: replacing)
+                    replacingFrom: replacing,
+                    attachmentParseTasks: parseTasks)
     }
 
     private func handleSlash(_ command: AISlashCommand, raw: String) {

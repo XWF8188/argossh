@@ -1489,6 +1489,66 @@ final class AIFeatureTests: XCTestCase {
         return conversation
     }
 
+    func testAttachmentAsyncParseLogic() throws {
+        // 占位：解析中、无内容字段、note 明说尚未发送
+        let placeholder = AIAttachmentParseLogic.placeholder(
+            name: "报告.pdf", byteCount: 12345)
+        XCTAssertEqual(placeholder.parseState, .parsing)
+        XCTAssertEqual(placeholder.byteCount, 12345)
+        XCTAssertNil(placeholder.textContent)
+        XCTAssertNil(placeholder.base64)
+        XCTAssertTrue(placeholder.note?.contains("解析中") == true)
+        XCTAssertEqual(AIAttachmentParseLogic.pendingIDs(
+            in: [placeholder, AIAttachment(kind: .file, name: "a.txt")]),
+            [placeholder.id])
+        // 模型明示行：解析中只说明未发送
+        let modelNote = AIAttachmentParseLogic.modelNote(for: placeholder)
+        XCTAssertTrue(modelNote?.contains("内容未发送") == true)
+        XCTAssertNil(AIAttachmentParseLogic.modelNote(
+            for: AIAttachment(kind: .file, name: "a.txt")))
+        // 完成写回：保留占位 id、清状态、内容就位
+        var parsed = AIAttachment(kind: .file, name: "报告.pdf",
+                                  textContent: "正文内容")
+        parsed.byteCount = 12345
+        let completed = AIAttachmentParseLogic.completed(
+            parsed, placeholderID: placeholder.id,
+            otherVisualBase64Chars: 0)
+        XCTAssertEqual(completed.id, placeholder.id)
+        XCTAssertNil(completed.parseState)
+        XCTAssertEqual(completed.textContent, "正文内容")
+        // 视觉总量超限：去图并明说，文本照常
+        var visual = AIAttachment(kind: .file, name: "图.pdf",
+                                  textContent: "文本")
+        visual.base64 = String(repeating: "A", count: 100)
+        let capped = AIAttachmentParseLogic.completed(
+            visual, placeholderID: placeholder.id,
+            otherVisualBase64Chars:
+                AIAttachmentLimits.maxVisualBase64Chars)
+        XCTAssertNil(capped.base64)
+        XCTAssertEqual(capped.textContent, "文本")
+        XCTAssertTrue(capped.note?.contains("图片未发送") == true)
+        // 失败写回：保留身份、清内容、明说原因与未发送
+        let failed = AIAttachmentParseLogic.failed(
+            placeholder: placeholder, reason: "文件损坏")
+        XCTAssertEqual(failed.id, placeholder.id)
+        XCTAssertEqual(failed.parseState, .failed)
+        XCTAssertNil(failed.textContent)
+        XCTAssertTrue(failed.note?.contains("文件损坏") == true)
+        XCTAssertTrue(failed.note?.contains("内容未发送") == true)
+        // 落盘读回仍解析中 = 被 App 退出打断，转失败明说
+        let revived = try JSONDecoder().decode(
+            AIAttachment.self,
+            from: JSONEncoder().encode(placeholder))
+        XCTAssertEqual(revived.parseState, .failed)
+        XCTAssertTrue(revived.note?.contains("解析中断") == true)
+        XCTAssertNil(revived.textContent)
+        // 旧 JSON 无 parseState 字段：解码为 nil（已完成口径）
+        let legacy = #"{"kind":"file","name":"旧.txt"}"#
+        let legacyDecoded = try JSONDecoder().decode(
+            AIAttachment.self, from: Data(legacy.utf8))
+        XCTAssertNil(legacyDecoded.parseState)
+    }
+
     func testHistoryGroupingByServer() {
         let serverA = UUID()
         let serverB = UUID()
