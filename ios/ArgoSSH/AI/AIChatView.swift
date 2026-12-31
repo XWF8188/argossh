@@ -923,15 +923,20 @@ final class AIChatScrollFollowState {
     var lastDistanceFromBottom: Double = 0
     var coalescer = AIScrollCoalescer()
     var landingRetryTask: Task<Void, Never>?
-    /// 定时钉底任务：生成中每 100ms 独立节拍把镜头钉到底部，
+    /// 定时钉底任务：生成中每 120ms 独立节拍把镜头钉到底部，
     /// 不依赖 token 触发/锚底/距底读数。生成结束/切会话/视图
     /// 消失即停。
     var pinTask: Task<Void, Never>?
     /// 钉底代次：stop/start 递增，旧任务醒来凭代次作废，
     /// 不误清新任务引用（停钉后立刻新一轮生成时）。
     var pinGeneration = 0
-    /// 上次钉底时的内容签名：签名变化一律再钉，不信距底低报。
+    /// 上次钉底时的内容签名：签名变化且内容真长高才再钉。
     var lastPinnedSignature: Int?
+    /// 最近内容总高（几何回调写入）与上次钉底时的内容高：
+    /// 兜底补滚按高度增量判定，不信陈旧距底读数，也不
+    /// 贴底逐 token 滚。未钉过为 nil，首拍增量视为大。
+    var lastContentHeight: Double = 0
+    var lastPinnedContentHeight: Double?
     /// 本轮用户滚动是否实际位移过（拖动/惯性）：纯 tracking 按住
     /// 未移动不算，停稳时不做跟随判定；拖动后按住再松手仍判定。
     var userDisplacedSinceSettle = false
@@ -1100,6 +1105,8 @@ struct AIChatView: View {
         setSettledAway(false)
         setUserHeldAway(false)
         scrollFollow.lastDistanceFromBottom = 0
+        scrollFollow.lastContentHeight = 0
+        scrollFollow.lastPinnedContentHeight = nil
         scrolledID = nil
         setFollowBottom(true)
         if userScrollDisplacing { userScrollDisplacing = false }
@@ -1126,7 +1133,7 @@ struct AIChatView: View {
     /// 同步跟随开关到状态盒与视图镜像（锚底修饰符读镜像），
     /// 只在真正翻转时写 @State。
     /// 通用跟随开关同步：不清 settledAway 闩锁。闩锁只在滑回
-    /// 距底 30 内、点回到底部浮钮、发新消息三处显式清
+    /// 距底小阈值内、点回到底部浮钮、发新消息三处显式清
     /// （见 resumeFollowBottom 与几何回调），否则停稳刚置闩锁
     /// 紧接 setFollowBottom 就会把闩锁清掉、下一拍拉回。
     private func setFollowBottom(_ value: Bool) {
@@ -1238,7 +1245,7 @@ struct AIChatView: View {
         }
     }
 
-    /// 定时钉底（主跟随通道）：生成中每 100ms 一拍，无动画滚到
+    /// 定时钉底（主跟随通道）：生成中每 120ms 一拍，无动画滚到
     /// 底部锚点。真机证明 sizeChanges 锚底+签名触发手动滚底仍
     /// 跟不上——两者都依赖距底读数与 LazyVStack 估算高度，落点
     /// 偏短后没有持续纠正。定时节拍独立于 token 到达，不被
@@ -1284,14 +1291,19 @@ struct AIChatView: View {
                     settleAwaiting: state.userDisplacedSinceSettle,
                     settledAway: state.settledAway) else { continue }
                 let signature = streamSignature
-                // 系统锚定为主通道：定时器在镜头真落后超 90
-                // 时兜底补滚；落后 8-90 且有新输出（签名变化）
-                // 也补滚，不留盲区；已贴底不抢目标。未执行时
-                // 不更新签名记录，签名变化需求保留到真补滚。
+                // 系统锚定为主通道：定时器兜底按内容高度增量
+                // 判定补滚（不信陈旧距底，思考长高不漏跟；
+                // 同行 token 高度不增不滚，贴底不逐 token
+                // 抢目标）。未执行时不更新签名/高度记录，
+                // 增量累积保留到真补滚。
+                let heightDelta = state.lastPinnedContentHeight
+                    .map { state.lastContentHeight - $0 }
+                    ?? .infinity
                 guard AIScrollBottomLogic.shouldExecutePinFallback(
                     distanceFromBottom: state.lastDistanceFromBottom,
                     signatureChanged: signature
                         != state.lastPinnedSignature,
+                    contentHeightDelta: heightDelta,
                     userHeldAway: state.userHeldAway)
                 else { continue }
                 // 滚到末条消息（已实现化）而非底部哨兵：哨兵在
@@ -1303,6 +1315,7 @@ struct AIChatView: View {
                     proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
                 }
                 state.lastPinnedSignature = signature
+                state.lastPinnedContentHeight = state.lastContentHeight
                 state.ticksSincePinExecute = 0
             }
             if pinGeneration == state.pinGeneration {
@@ -1318,6 +1331,7 @@ struct AIChatView: View {
         scrollFollow.pinTask = nil
         scrollFollow.pinSessionID = nil
         scrollFollow.lastPinnedSignature = nil
+        scrollFollow.lastPinnedContentHeight = nil
     }
 
     /// 落点校验兜底：懒加载对超长 Markdown 卡高度估算不准，
@@ -1372,10 +1386,19 @@ struct AIChatView: View {
                             limit: visibleMessageLimit)
                         if windowStart > 0 {
                             Button {
+                                // 展开前记录首条可见消息，展开后
+                                // 滚回锚定它，阅读位不因前置
+                                // 内容插入丢失跳位
+                                let anchorID =
+                                    allMessages[windowStart].id
                                 visibleMessageLimit =
                                     AIHistoryWindowLogic.expandedLimit(
                                         current: visibleMessageLimit,
                                         total: allMessages.count)
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo(anchorID,
+                                                   anchor: .top)
+                                }
                             } label: {
                                 Label(
                                     L10n.tf("chat.loadEarlier", language,
@@ -1554,7 +1577,7 @@ struct AIChatView: View {
                         <= AIScrollBottomLogic.manualScrollSkipDistance {
                         setUserHeldAway(false)
                     }
-                    // 滑回距底 30 内显式清闩锁恢复钉底；生成长高/
+                    // 滑回距底小阈值内显式清闩锁恢复钉底；生成长高/
                     // 程序滚动（idle/tracking）不清，闩锁不被误清
                     if AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
                         distanceFromBottom: distance,
@@ -1589,6 +1612,9 @@ struct AIChatView: View {
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.contentSize.height)
                 } action: { oldHeight, newHeight in
+                    // 记录内容总高供钉底兜底按增量判定（状态盒
+                    // 写入不触发重绘）
+                    scrollFollow.lastContentHeight = newHeight
                     // 只在生成中补滚底，且以跟随意图为准不以当前位置
                     // 为准：大块内容一次长高就把距底拉过阈值，按
                     // isNearBottom 判定会把补滚通道关掉、镜头停在半空。
@@ -1684,7 +1710,7 @@ struct AIChatView: View {
                                     .settledAwayAfterSettle(
                                         distanceFromBottom: distance))
                                 setFollowBottom(settledFollow)
-                                // 停稳距底 30 以内才补滚到底；停在更远
+                                // 停稳距底小阈值内才补滚到底；微滑停更远
                                 // 处是手动上滑看历史，不强拉。
                                 if AIScrollBottomLogic
                                     .shouldScrollAfterSettle(
@@ -1746,7 +1772,14 @@ struct AIChatView: View {
                 }
                 .animation(.easeInOut(duration: 0.2), value: isScrollActive)
                 .animation(.easeInOut(duration: 0.2), value: engine.isStreaming)
-                .onChange(of: engine.conversation.messages.count) { _, _ in
+                .onChange(of: engine.conversation.messages.count) {
+                    oldCount, newCount in
+                    // 历史窗口截断时 limit 随新消息同步增长，
+                    // 起始下标不变，最旧可见条不被顶出消失
+                    visibleMessageLimit =
+                        AIHistoryWindowLogic.limitAfterCountChange(
+                            currentLimit: visibleMessageLimit,
+                            oldTotal: oldCount, newTotal: newCount)
                     // 生成中工具消息增减由钉底单通道跟随；非生成
                     // （用户新消息）强制滚底。
                     bindBottomAnchor()

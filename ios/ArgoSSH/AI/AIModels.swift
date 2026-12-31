@@ -215,6 +215,17 @@ enum AIHistoryWindowLogic {
     static func expandedLimit(current: Int, total: Int) -> Int {
         min(total, current + pageSize)
     }
+    /// 消息数增长时同步扩窗口：窗口已截断（total > limit）时
+    /// limit 随新增条数等量增长，起始下标不变——生成中新
+    /// 消息不把最旧可见条逐条顶出窗口上方消失。未截断
+    /// （全量可见）或条数减少时 limit 不变。
+    static func limitAfterCountChange(currentLimit: Int,
+                                      oldTotal: Int,
+                                      newTotal: Int) -> Int {
+        guard oldTotal > currentLimit, newTotal > oldTotal
+        else { return currentLimit }
+        return currentLimit + (newTotal - oldTotal)
+    }
 }
 
 enum AIScrollBottomLogic {
@@ -262,29 +273,30 @@ enum AIScrollBottomLogic {
         }
     }
 
-    /// 用户滚动停稳后是否补滚到底：只在距底 hideThreshold 以内
-    /// （跟随判定同阈值）才补，停在更远处是手动上滑看历史，
-    /// 不强拉回底部。
+    /// 用户滚动停稳后是否补滚到底：只在距底小阈值以内才补，
+    /// 微滑停在 9-30 是手动停看，不强拉回底部（互审 P1：
+    /// 微滑未触发按住停看仍被拉回）。
     static func shouldScrollAfterSettle(distanceFromBottom: Double) -> Bool {
-        distanceFromBottom <= hideThreshold
+        distanceFromBottom <= manualScrollSkipDistance
     }
 
     /// 停稳落点闩锁 settledAway：用户主动滚动停稳距底超
-    /// hideThreshold 置位（轻 flick 停 31-90 不被钉底拉回），
-    /// 停在 30 内清位。只由停稳判定调用，生成长高不置位。
+    /// 小阈值置位（微滑停 9-30、轻 flick 停 31-90 都不被
+    /// 钉底/锚底拉回），停在小阈值内清位。只由停稳判定
+    /// 调用，生成长高不置位。
     static func settledAwayAfterSettle(distanceFromBottom: Double) -> Bool {
-        distanceFromBottom > hideThreshold
+        distanceFromBottom > manualScrollSkipDistance
     }
 
-    /// 滚动中滑回距底 hideThreshold 内是否清闩锁：只认用户
-    /// 真实滚动（拖动/惯性/停稳），生成长高与程序滚动（idle）
+    /// 滚动中滑回距底小阈值内是否清闩锁：只认用户真实
+    /// 滚动（拖动/惯性/停稳），生成长高与程序滚动（idle）
     /// 及按住未移动（tracking）不清，避免闩锁刚置位被误清。
     /// 点浮钮/发新消息清闩锁由调用方显式执行，不走这里。
     static func shouldClearSettledAwayOnScroll(
         distanceFromBottom: Double, phase: UserPhase) -> Bool {
         switch phase {
         case .interacting, .decelerating, .settled:
-            return distanceFromBottom <= hideThreshold
+            return distanceFromBottom <= manualScrollSkipDistance
         case .tracking, .idle:
             return false
         }
@@ -319,9 +331,9 @@ enum AIScrollBottomLogic {
     }
 
     /// 定时钉底节拍（毫秒）：生成中独立于 token 到达持续纠正镜头，
-    /// 不被高频 delta 重置/取消。100ms 足够跟上输出速度，又不逐帧
-    /// 抢滚动位置。
-    static let pinIntervalMs: UInt64 = 100
+    /// 不被高频 delta 重置/取消。120ms 合并节流足够跟上输出
+    /// 速度，又不逐 token 抢滚动位置打断选择/抖动耗电。
+    static let pinIntervalMs: UInt64 = 120
 
     /// 定时钉底是否应执行：只在生成中、跟随开、用户未真实滚动
     /// （拖动/惯性/按住都暂停，不与手指抢位置）、内容超出一屏、
@@ -419,16 +431,17 @@ enum AIScrollBottomLogic {
             && !userHeldAway
     }
 
-    /// 按住停看判定：用户真实位移过且距底超小阈值
-    /// （manualScrollSkipDistance），拖动/惯性/位移后按住
+    /// 按住停看判定：用户真实位移过且距底超 2pt（微滑数 pt
+    /// 按住也算停看，不被兜底拉回），拖动/惯性/位移后按住
     /// （tracking）都算停看，锚底与钉底兜底让路；纯按住
     /// 未位移（长按菜单）不算，生成长高（idle）不算。
     /// 距底回到小阈值内由调用方清除。
+    static let heldAwayDistance: Double = 2
     static func shouldHoldAway(distanceFromBottom: Double,
                                phase: UserPhase,
                                userDisplaced: Bool) -> Bool {
         guard userDisplaced,
-              distanceFromBottom > manualScrollSkipDistance
+              distanceFromBottom > heldAwayDistance
         else { return false }
         switch phase {
         case .interacting, .decelerating, .tracking: return true
@@ -469,23 +482,25 @@ enum AIScrollBottomLogic {
     }
 
     /// 定时钉底降级为兜底：系统锚定为主通道。镜头真落后
-    /// 超大阈值（突发输出锚定未跟上）立即补滚；落后小阈值
-    /// 以上但未超大阈值时，内容签名变化（新输出到达）也
-    /// 补滚，不留 50-89 无人纠正的盲区。已贴底（距底小
-    /// 阈值内）不滚，不与锚定逐拍抢同一目标。
+    /// 超大阈值（突发输出锚定未跟上）立即补滚；其余情况
+    /// 以内容高度增量判定新输出是否真把镜头甩开：签名
+    /// 变化且自上次钉底以来内容长高超小阈值才补滚。
+    /// 高度增量不依赖距底读数——懒加载距底在思考卡长高
+    /// 时陈旧偏小，按距底判定会整段思考不跟；同行 token
+    /// 高度不增不滚，贴底不逐 token 抢目标打断选择，
+    /// 增量累积超阈值（约一行）下一拍补上。
     static let pinFallbackDistance: Double = 90
     static func shouldExecutePinFallback(distanceFromBottom: Double,
                                          signatureChanged: Bool = false,
+                                         contentHeightDelta: Double = 0,
                                          userHeldAway: Bool = false)
         -> Bool {
-        // 按住停看（已位移超小阈值）不钉：距底 9-90 按住
-        // 阅读时兜底补滚会把镜头从手指下拉回底部。
+        // 按住停看（已位移）不钉：按住阅读时兜底补滚会把
+        // 镜头从手指下拉回底部。
         guard !userHeldAway else { return false }
-        // 签名变化（思考/正文新输出）无条件补滚：懒加载距底
-        // 读数在思考卡长高时可能陈旧偏小，按距底阈值判定会
-        // 整段思考不跟；已贴底时 scrollTo 同目标无副作用。
+        if distanceFromBottom > pinFallbackDistance { return true }
         return signatureChanged
-            || distanceFromBottom > pinFallbackDistance
+            && contentHeightDelta > manualScrollSkipDistance
     }
 
     /// 初始定位锚：内容一屏放得下（短会话/欢迎区）顶锚，

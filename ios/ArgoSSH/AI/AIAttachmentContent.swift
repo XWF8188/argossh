@@ -30,9 +30,12 @@ enum AIAttachmentLimits {
     /// 2000 会整本判失败；20000 仍防异常目录撑爆内存
     /// （每条目仅目录元数据，正文抽取另有上限）。
     static let maxZipEntries = 20_000
-    /// EPUB 累计扫描解压上限：只扫 spine 章节、逐章释放，
-    /// 触发时保留已抽章节部分发送，不整本失败。
-    static let maxEPUBScannedBytes = 120_000_000
+    /// EPUB 累计扫描解压上限：只扫 spine 章节、逐章释放。
+    /// 正文上限仅 60k 字符，25MB 扫描已足够覆盖大书前部
+    /// 章节；稀疏大书逐章解压+正则总输入被此上限钳住，
+    /// 不数十秒阻塞发送。触发只跳过超限单章、继续后续
+    /// 小章，已抽部分发送并在 note 明说。
+    static let maxEPUBScannedBytes = 25_000_000
     /// zip/Office 累计解压抽取上限
     static let maxExtractedBytes = 5_000_000
 
@@ -359,11 +362,17 @@ extension AIAttachmentLoader {
                                  storedRelativePath: stored?.relativePath)
         }
         if ["docx", "xlsx", "pptx"].contains(ext) {
-            if let text = extractOfficeText(data: data, ext: ext), !text.isEmpty {
+            if let office = extractOffice(data: data, ext: ext),
+               !office.text.isEmpty {
+                var note = "已解析 \(ext.uppercased()) 文档并抽取文本随消息发送。"
+                if office.skippedEncrypted > 0 {
+                    note += "其中 \(office.skippedEncrypted) 个加密条目已跳过未抽。"
+                }
                 return AIAttachment(
                     kind: .file, name: name, mimeType: mimeType(for: ext),
-                    textContent: cappedText(text, byteCount: data.count),
-                    note: "已解析 \(ext.uppercased()) 文档并抽取文本随消息发送。",
+                    textContent: cappedText(office.text,
+                                            byteCount: data.count),
+                    note: note,
                     storedRelativePath: stored?.relativePath,
                     byteCount: data.count)
             }
@@ -718,6 +727,13 @@ extension AIAttachmentLoader {
     // MARK: Office（docx/xlsx/pptx = zip + XML）
 
     static func extractOfficeText(data: Data, ext: String) -> String? {
+        extractOffice(data: data, ext: ext)?.text
+    }
+
+    /// Office 抽取：加密条目逐个跳过计数，不整本拒；
+    /// 全部目标条目加密/抽不到才返回 nil。
+    static func extractOffice(data: Data, ext: String)
+        -> (text: String, skippedEncrypted: Int)? {
         guard let entries = AIZipReader.entries(in: data) else { return nil }
         var wanted: [String]
         switch ext {
@@ -736,10 +752,16 @@ extension AIAttachmentLoader {
         }
         var joined = ""
         var extractedBytes = 0
+        var skippedEncrypted = 0
         for entryName in wanted {
             if joined.count >= AIAttachmentLimits.maxTextChars { break }
-            guard let entry = entries.first(where: { $0.name == entryName }),
-                  extractedBytes + entry.uncompressedSize
+            guard let entry = entries.first(where: { $0.name == entryName })
+            else { continue }
+            if entry.isEncrypted {
+                skippedEncrypted += 1
+                continue
+            }
+            guard extractedBytes + entry.uncompressedSize
                     <= AIAttachmentLimits.maxExtractedBytes,
                   let xmlData = AIZipReader.extract(entry, from: data),
                   let xml = String(data: xmlData, encoding: .utf8) else { continue }
@@ -754,7 +776,8 @@ extension AIAttachmentLoader {
             }
         }
         let trimmed = joined.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return trimmed.isEmpty
+            ? nil : (trimmed, skippedEncrypted)
     }
 
     private static func slideNumber(_ name: String) -> Int {
@@ -862,12 +885,14 @@ extension AIAttachmentLoader {
         var skippedMissing = 0        // spine 指向条目不存在
         var skippedSensitive = 0      // 敏感文件名只列名不抽
         var skippedOverLimit = 0      // 累计抽取上限
-        var skippedUnreadable = 0     // 解压失败/DRM
+        var skippedEncrypted = 0      // 条目加密（DRM 只加密部分条目）
+        var skippedUnreadable = 0     // 解压失败
         var skippedEmpty = 0          // 空章
         var skippedTruncated = 0      // 文本上限已满未抽
         var skippedChapters: Int {
             skippedMissing + skippedSensitive + skippedOverLimit
-                + skippedUnreadable + skippedEmpty + skippedTruncated
+                + skippedEncrypted + skippedUnreadable
+                + skippedEmpty + skippedTruncated
         }
         var skipSummary: String {
             var parts: [String] = []
@@ -878,8 +903,11 @@ extension AIAttachmentLoader {
             if skippedOverLimit > 0 {
                 parts.append("超抽取上限 \(skippedOverLimit)")
             }
+            if skippedEncrypted > 0 {
+                parts.append("加密未抽 \(skippedEncrypted)")
+            }
             if skippedUnreadable > 0 {
-                parts.append("无法解压/DRM \(skippedUnreadable)")
+                parts.append("无法解压 \(skippedUnreadable)")
             }
             if skippedEmpty > 0 { parts.append("空章 \(skippedEmpty)") }
             if skippedTruncated > 0 {
@@ -935,19 +963,27 @@ extension AIAttachmentLoader {
                 result.skippedMissing += 1
                 continue
             }
-            // 大书不整本失败：累计扫描上限只跳过后续章节，
-            // 已抽章节保留部分发送并在 note 明说 N/M 章。
+            // 条目级加密只跳过该章：DRM 常只加密字体/图片，
+            // 正文明文照抽；spine 全加密才整本无正文失败。
+            if entry.isEncrypted {
+                result.skippedEncrypted += 1
+                continue
+            }
+            // 超限只跳单章继续后续小章：首章超限/目录
+            // uncompressedSize 虚报不一票否决整本，已抽
+            // 部分保留发送并在 note 明说 N/M 章。
             guard extractedBytes + entry.uncompressedSize
                     <= AIAttachmentLimits.maxEPUBScannedBytes else {
-                result.skippedOverLimit += chapterPaths.count - index
-                break
+                result.skippedOverLimit += 1
+                continue
             }
             guard let chapterData = AIZipReader.extract(entry, from: data)
             else {
                 result.skippedUnreadable += 1
                 continue
             }
-            extractedBytes += entry.uncompressedSize
+            // 按实际解压字节计扫描量，不信目录虚报值
+            extractedBytes += chapterData.count
             let html = String(data: chapterData, encoding: .utf8)
                 ?? decodeText(chapterData) ?? ""
             let text = htmlToText(
@@ -1140,7 +1176,7 @@ extension AIAttachmentLoader {
         guard let entries = AIZipReader.entries(in: data) else {
             return unrecognizedAttachment(
                 name: name, ext: "zip", byteCount: data.count,
-                reason: "zip 目录解析失败（可能损坏、加密或条目过多）",
+                reason: "zip 目录解析失败（可能损坏或条目过多）",
                 storedRelativePath: storedRelativePath)
         }
         let files = entries.filter { !$0.name.hasSuffix("/") }
@@ -1156,8 +1192,13 @@ extension AIAttachmentLoader {
                                      "cpp", "css", "sql", "toml"]
         var extracted = 0
         var skippedSensitive = 0
+        var skippedEncrypted = 0
         var extractedBytes = 0
         for entry in files {
+            if entry.isEncrypted {
+                skippedEncrypted += 1
+                continue
+            }
             if isSensitiveZipEntry(entry.name) {
                 skippedSensitive += 1
                 continue
@@ -1179,6 +1220,9 @@ extension AIAttachmentLoader {
         var note = "zip 已列目录并抽取其中 \(extracted) 个文本文件内容随消息发送；包内二进制文件未发送。"
         if skippedSensitive > 0 {
             note += "其中 \(skippedSensitive) 个疑似敏感文件（如密钥/凭据）已跳过，只列文件名未抽内容。"
+        }
+        if skippedEncrypted > 0 {
+            note += "其中 \(skippedEncrypted) 个加密文件已跳过，只列文件名未抽内容。"
         }
         return AIAttachment(
             kind: .file, name: name, mimeType: "application/zip",
@@ -1215,6 +1259,9 @@ struct AIZipEntry: Equatable {
     var compressedSize: Int
     var uncompressedSize: Int
     var localHeaderOffset: Int
+    /// 条目级加密标志：只跳过该条目，不整包失败
+    /// （DRM EPUB 常只加密字体/图片，正文明文）。
+    var isEncrypted = false
 }
 
 enum AIZipReader {
@@ -1224,14 +1271,13 @@ enum AIZipReader {
     enum EntriesFailure {
         case notZip          // 无中央目录签名：损坏或不是 zip
         case tooManyEntries  // 条目数超上限
-        case encrypted       // 条目带加密标志
         case corrupt         // 目录结构损坏/截断
+        // 条目加密不整包失败：逐条目标记 isEncrypted 跳过
         var reasonText: String {
             switch self {
             case .notZip: return "文件损坏或不是有效的 EPUB 包"
             case .tooManyEntries:
                 return "条目过多，超过 \(AIAttachmentLimits.maxZipEntries) 条上限"
-            case .encrypted: return "内容已加密"
             case .corrupt: return "目录结构损坏"
             }
         }
@@ -1276,10 +1322,9 @@ enum AIZipReader {
                   readUInt32(data, offset) == 0x0201_4b50 else {
                 return .failure(.corrupt)
             }
-            // 通用标志 bit0 = 条目加密，细分明说
-            if readUInt16(data, offset + 8) & 0x0001 != 0 {
-                return .failure(.encrypted)
-            }
+            // 通用标志 bit0 = 条目加密：逐条目标记跳过，
+            // 不整包失败（字体/图片加密不波及正文明文）
+            let isEncrypted = readUInt16(data, offset + 8) & 0x0001 != 0
             let method = readUInt16(data, offset + 10)
             let compressed = Int(readUInt32(data, offset + 20))
             let uncompressed = Int(readUInt32(data, offset + 24))
@@ -1297,7 +1342,8 @@ enum AIZipReader {
             result.append(AIZipEntry(name: name, method: method,
                                      compressedSize: compressed,
                                      uncompressedSize: uncompressed,
-                                     localHeaderOffset: localOffset))
+                                     localHeaderOffset: localOffset,
+                                     isEncrypted: isEncrypted))
             offset = nameStart + nameLength + extraLength + commentLength
         }
         return .success(result)
@@ -1305,7 +1351,8 @@ enum AIZipReader {
 
     static func extract(_ entry: AIZipEntry, from data: Data) -> Data? {
         let offset = entry.localHeaderOffset
-        guard offset + 30 <= data.count,
+        guard !entry.isEncrypted,
+              offset + 30 <= data.count,
               readUInt32(data, offset) == 0x0403_4b50,
               entry.uncompressedSize <= maxEntryBytes else { return nil }
         let nameLength = Int(readUInt16(data, offset + 26))

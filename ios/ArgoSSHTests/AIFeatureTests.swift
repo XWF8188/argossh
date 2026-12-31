@@ -616,11 +616,13 @@ final class AIFeatureTests: XCTestCase {
             current: true, distanceFromBottom: 500, phase: .tracking))
         XCTAssertFalse(AIScrollBottomLogic.followBottom(
             current: false, distanceFromBottom: 0, phase: .tracking))
-        // 停稳补滚只在距底 30 以内，停更远不强拉
+        // 停稳补滚只在距底小阈值以内，微滑停 9-30 不强拉
         XCTAssertTrue(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 30))
+            distanceFromBottom: 8))
         XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 31))
+            distanceFromBottom: 9))
+        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
+            distanceFromBottom: 30))
         XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
             distanceFromBottom: 60))
         // 自动滚底：跟随开且用户不在滚动中才滚，滚动中不抢位置
@@ -787,15 +789,16 @@ final class AIFeatureTests: XCTestCase {
         follow = AIScrollBottomLogic.followBottom(
             current: true, distanceFromBottom: 900, phase: .idle)
         XCTAssertTrue(follow, "生成长高不关跟随")
-        // 滑回距底 30 内（拖动/惯性/停稳）清闩锁恢复钉底
+        // 滑回距底小阈值内（拖动/惯性/停稳）清闩锁恢复钉底，
+        // 微滑停 9-30 闩锁不清不拉回
         for phase in [AIScrollBottomLogic.UserPhase.interacting,
                       .decelerating, .settled] {
             XCTAssertTrue(AIScrollBottomLogic
                 .shouldClearSettledAwayOnScroll(
-                    distanceFromBottom: 30, phase: phase))
+                    distanceFromBottom: 8, phase: phase))
             XCTAssertFalse(AIScrollBottomLogic
                 .shouldClearSettledAwayOnScroll(
-                    distanceFromBottom: 31, phase: phase))
+                    distanceFromBottom: 20, phase: phase))
         }
         settledAway = false  // 几何回调滑回清位
         follow = AIScrollBottomLogic.followBottom(
@@ -804,10 +807,12 @@ final class AIFeatureTests: XCTestCase {
             isGenerating: true, followBottom: follow, userScrolling: false,
             contentFits: false, settlePending: false,
             settledAway: settledAway),
-            "滑回 30 内清闩锁后恢复钉底")
-        // 停稳 30 内不清跟随且闩锁清位
+            "滑回小阈值内清闩锁后恢复钉底")
+        // 停稳小阈值内闩锁清位，微滑停 9-30 闩锁置位不拉回
         XCTAssertFalse(AIScrollBottomLogic.settledAwayAfterSettle(
-            distanceFromBottom: 30))
+            distanceFromBottom: 8))
+        XCTAssertTrue(AIScrollBottomLogic.settledAwayAfterSettle(
+            distanceFromBottom: 20))
         XCTAssertTrue(AIScrollBottomLogic.settledAwayAfterSettle(
             distanceFromBottom: 31))
         // 点浮钮/发新消息：视图层 resumeFollowBottom 显式清
@@ -890,9 +895,10 @@ final class AIFeatureTests: XCTestCase {
             .shouldUnfollowOnScrollPositionChange(
                 newIsBottomSentinel: true, phase: .interacting,
                 distanceFromBottom: 60))
-        // 定时兜底：真落后超 90 立即补滚；落后 50-89 且有
-        // 新输出（签名变化）补滚不留盲区；无新输出不抢锚定；
-        // 已贴底不滚
+        // 定时兜底：真落后超 90 立即补滚；其余按内容高度
+        // 增量判定——签名变化且长高超小阈值补滚，距底读数
+        // 陈旧偏小（思考长高）也不漏跟；同行 token 高度
+        // 不增不滚，贴底不逐 token 抢目标打断选择
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 90))
         XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
@@ -900,22 +906,39 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 2000))
         XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
-            distanceFromBottom: 60, signatureChanged: true))
+            distanceFromBottom: 60, signatureChanged: true,
+            contentHeightDelta: 20))
         XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
-            distanceFromBottom: 89, signatureChanged: true))
+            distanceFromBottom: 0, signatureChanged: true,
+            contentHeightDelta: 20),
+            "距底陈旧为 0 但内容长高一行，仍补滚")
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
-            distanceFromBottom: 60, signatureChanged: false))
-        // 思考签名变化无条件补滚：距底读数陈旧偏小也不漏跟
-        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
-            distanceFromBottom: 8, signatureChanged: true))
-        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
-            distanceFromBottom: 0, signatureChanged: true))
+            distanceFromBottom: 0, signatureChanged: true,
+            contentHeightDelta: 0),
+            "同行 token 高度不增，贴底不滚")
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 60, signatureChanged: true,
+            contentHeightDelta: 8))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 60, signatureChanged: false,
+            contentHeightDelta: 100))
         // 历史分页窗口：只渲染最近 N 条，逐页展开
         XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 26, limit: 12), 14)
         XCTAssertEqual(AIHistoryWindowLogic.hiddenCount(total: 26, limit: 12), 14)
         XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 5, limit: 12), 0)
         XCTAssertEqual(AIHistoryWindowLogic.expandedLimit(current: 12, total: 26), 26)
         XCTAssertEqual(AIHistoryWindowLogic.expandedLimit(current: 12, total: 100), 28)
+        // 生成中新消息同步扩窗口：起始下标不变，最旧可见不被顶出
+        XCTAssertEqual(AIHistoryWindowLogic.limitAfterCountChange(
+            currentLimit: 8, oldTotal: 26, newTotal: 27), 9)
+        XCTAssertEqual(AIHistoryWindowLogic.startIndex(
+            total: 27, limit: AIHistoryWindowLogic.limitAfterCountChange(
+                currentLimit: 8, oldTotal: 26, newTotal: 27)), 18)
+        // 未截断/条数减少 limit 不变
+        XCTAssertEqual(AIHistoryWindowLogic.limitAfterCountChange(
+            currentLimit: 8, oldTotal: 5, newTotal: 6), 8)
+        XCTAssertEqual(AIHistoryWindowLogic.limitAfterCountChange(
+            currentLimit: 8, oldTotal: 26, newTotal: 25), 8)
         // 短会话/欢迎区顶锚不推底留白；超一屏底锚
         XCTAssertTrue(AIScrollBottomLogic.shouldUseTopInitialAnchor(
             contentFits: true))
@@ -977,8 +1000,12 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
             distanceFromBottom: 50, phase: .idle,
             userDisplaced: true))
+        // 微滑数 pt 按住也算停看；距底 2 内不算
+        XCTAssertTrue(AIScrollBottomLogic.shouldHoldAway(
+            distanceFromBottom: 5, phase: .tracking,
+            userDisplaced: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
-            distanceFromBottom: 8, phase: .interacting,
+            distanceFromBottom: 2, phase: .interacting,
             userDisplaced: true))
         // 按住停看时锚底禁用、兜底不钉、重绑不抢
         XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
@@ -986,10 +1013,10 @@ final class AIFeatureTests: XCTestCase {
             settledAway: false, userHeldAway: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 50, signatureChanged: true,
-            userHeldAway: true))
+            contentHeightDelta: 100, userHeldAway: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 500, signatureChanged: true,
-            userHeldAway: true))
+            contentHeightDelta: 100, userHeldAway: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
             followBottom: true, settledAway: false,
             userScrolling: false, userDisplacing: false,

@@ -540,6 +540,107 @@ final class AIAttachmentContentTests: XCTestCase {
             data: Data(repeating: 0x41, count: 100), name: "x.epub")
         XCTAssertTrue(broken.note?.contains("不是有效的 EPUB") == true)
         XCTAssertEqual(AIAttachmentLimits.maxZipEntries, 20_000)
+        // 扫描上限收紧：正文 60k，25MB 钳住稀疏大书总输入
+        XCTAssertEqual(AIAttachmentLimits.maxEPUBScannedBytes, 25_000_000)
+    }
+
+    /// 改中央目录中某条目的加密标志/虚报解压大小（测试构造）。
+    private static func patchCentralEntry(_ epub: Data, name: String,
+                                          encrypted: Bool = false,
+                                          fakeUncompressed: UInt32? = nil)
+        -> Data {
+        var data = epub
+        guard let range = data.range(of: Data(name.utf8),
+                                     options: .backwards)
+        else { return data }
+        let header = range.lowerBound - 46
+        if encrypted {
+            data[header + 8] |= 0x01
+        }
+        if let fakeUncompressed {
+            for i in 0..<4 {
+                data[header + 24 + i] =
+                    UInt8((fakeUncompressed >> UInt32(i * 8)) & 0xFF)
+            }
+        }
+        return data
+    }
+
+    func testEPUBOverLimitFirstChapterAndEncryptedEntries() {
+        let container = "<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>"
+        let opf = """
+        <package><manifest>
+        <item id="c1" href="ch1.xhtml"/>
+        <item id="c2" href="ch2.xhtml"/>
+        <item id="f" href="font.ttf"/>
+        </manifest><spine>
+        <itemref idref="c1"/><itemref idref="c2"/>
+        </spine></package>
+        """
+        let base = Self.makeZip(entries: [
+            (name: "META-INF/container.xml",
+             data: Data(container.utf8), deflate: true),
+            (name: "content.opf", data: Data(opf.utf8), deflate: true),
+            (name: "ch1.xhtml",
+             data: Data("<p>第一章</p>".utf8), deflate: true),
+            (name: "ch2.xhtml",
+             data: Data("<p>第二章正文</p>".utf8), deflate: true),
+            (name: "font.ttf", data: Data([0, 1, 2]), deflate: false),
+        ])
+        // 首章目录虚报 200MB 超扫描上限：只跳单章，后续小章照抽
+        let fake = Self.patchCentralEntry(
+            base, name: "ch1.xhtml", fakeUncompressed: 200_000_000)
+        let fakeExtraction = AIAttachmentLoader.extractEPUB(data: fake)
+        XCTAssertEqual(fakeExtraction?.extractedChapters, 1)
+        XCTAssertEqual(fakeExtraction?.skippedOverLimit, 1)
+        XCTAssertTrue(fakeExtraction?.text.contains("第二章正文") == true)
+        // DRM 只加密字体：正文明文照抽，不整本失败
+        let fontEncrypted = Self.patchCentralEntry(
+            base, name: "font.ttf", encrypted: true)
+        let fontAtt = AIAttachmentLoader.epubAttachment(
+            data: fontEncrypted, name: "drm.epub")
+        XCTAssertTrue(fontAtt.textContent?.contains("第一章") == true)
+        XCTAssertTrue(fontAtt.note?.contains("2/2 章") == true)
+        // 一章加密一章明文：跳加密章，note 明说
+        let chapterEncrypted = Self.patchCentralEntry(
+            base, name: "ch1.xhtml", encrypted: true)
+        let chapterAtt = AIAttachmentLoader.epubAttachment(
+            data: chapterEncrypted, name: "drm2.epub")
+        XCTAssertTrue(chapterAtt.textContent?.contains("第二章正文") == true)
+        XCTAssertTrue(chapterAtt.note?.contains("1/2 章") == true)
+        XCTAssertTrue(chapterAtt.note?.contains("加密未抽 1") == true)
+        // spine 全加密才整本无正文
+        var allEncrypted = Self.patchCentralEntry(
+            base, name: "ch1.xhtml", encrypted: true)
+        allEncrypted = Self.patchCentralEntry(
+            allEncrypted, name: "ch2.xhtml", encrypted: true)
+        XCTAssertNil(AIAttachmentLoader.extractEPUB(data: allEncrypted))
+        // zip/Office 同理不整包拒：加密文本跳过、明文照抽
+        let zipBase = Self.makeZip(entries: [
+            (name: "a.txt", data: Data("明文内容".utf8), deflate: false),
+            (name: "b.txt", data: Data("加密内容".utf8), deflate: false),
+        ])
+        let zipEncrypted = Self.patchCentralEntry(
+            zipBase, name: "b.txt", encrypted: true)
+        let zipAtt = AIAttachmentLoader.zipAttachment(
+            data: zipEncrypted, name: "x.zip")
+        XCTAssertTrue(zipAtt.textContent?.contains("明文内容") == true)
+        XCTAssertFalse(zipAtt.textContent?.contains("加密内容") == true)
+        XCTAssertTrue(zipAtt.note?.contains("1 个加密文件已跳过") == true)
+        let xlsxBase = Self.makeZip(entries: [
+            (name: "xl/sharedStrings.xml",
+             data: Data("<sst><si><t>共享文本</t></si></sst>".utf8),
+             deflate: true),
+            (name: "xl/worksheets/sheet1.xml",
+             data: Data("<worksheet><sheetData><row><c><v>42</v></c></row></sheetData></worksheet>".utf8),
+             deflate: true),
+        ])
+        let xlsxEncrypted = Self.patchCentralEntry(
+            xlsxBase, name: "xl/worksheets/sheet1.xml", encrypted: true)
+        let office = AIAttachmentLoader.extractOffice(
+            data: xlsxEncrypted, ext: "xlsx")
+        XCTAssertTrue(office?.text.contains("共享文本") == true)
+        XCTAssertEqual(office?.skippedEncrypted, 1)
     }
 
     // MARK: 视频海报保底 / 进度 / 转写失败分类
