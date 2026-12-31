@@ -42,7 +42,7 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 
 - 自带模型配置：主流服务商预设 + 自定义，兼容 OpenAI Chat Completions /
   OpenAI Responses / Anthropic Messages 三种协议，API Key 只存钥匙串
-- 流式聊天、多会话、聊天历史按服务器分组、会话自定义标题、Token 用量统计
+- 流式聊天、多会话、聊天历史按服务器分组、分类折叠展开、聊天置顶、会话自定义标题，聊天页顶部显示当前聊天标题、Token 用量统计
   （单会话 / 各模型 / 全部总计，用量卡片可折叠）
 - 每个模型可单独测试（成功 / 失败 / 未测以图标颜色区分）；推理强度统一
   低 / 中 / 高三档
@@ -74,7 +74,7 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 ## 下载与安装
 
 到 [Releases](https://github.com/XWF8188/argossh/releases) 下载
-`ArgoSSH-v1.0.12-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
+`ArgoSSH-v1.0.13-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
 最低系统 iOS 26。
 
 仓库里另有 `windows/` 目录的 Windows 版（Tauri），可自行编译使用。
