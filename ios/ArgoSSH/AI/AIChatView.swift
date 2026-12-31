@@ -2228,7 +2228,7 @@ struct AIHistoryView: View {
     @State private var renameDraft = ""
     /// 折叠分类 ID 以逗号分隔保存（UUID 与 standalone 均不含逗号）。
     /// 直接用 AppStorage 驱动界面，避免本地 State 与持久化状态不一致。
-    @AppStorage("aiHistoryCollapsedGroups.v2") private var collapsedGroupIDsRaw = ""
+    @AppStorage("aiHistoryCollapsedGroups.v3") private var collapsedGroupIDsRaw = ""
     var onPick: (AIConversation) -> Void
     var onDelete: (AIConversation) -> Void = { _ in }
     /// 重命名落库后同步内存引擎副本，参数为归一化后的标题
@@ -2290,43 +2290,31 @@ struct AIHistoryView: View {
 
     var body: some View {
         NavigationStack {
-            // 原生 List 可折叠 Section：分类标题整行由系统处理点按，
-            // 不再依赖 ScrollView 里的自定义手势。
-            List {
-                if groups.isEmpty {
-                    GlassCard {
-                        Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
-                            .foregroundStyle(GlassTheme.readableSecondary)
-                    }
-                    .listRowInsets(EdgeInsets(
-                        top: 6, leading: GlassTheme.pagePadding,
-                        bottom: 6, trailing: GlassTheme.pagePadding))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                }
-                ForEach(groups) { group in
-                    Section(isExpanded: expandedBinding(group)) {
-                        ForEach(group.conversations) { conversation in
-                            row(conversation, tag: group.tag)
-                                .listRowInsets(EdgeInsets(
-                                    top: 6, leading: GlassTheme.pagePadding,
-                                    bottom: 6, trailing: GlassTheme.pagePadding))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
+            // 原生 DisclosureGroup：分类标题整行由系统处理点按展开/折叠。
+            ScrollView {
+                LazyVStack(spacing: GlassTheme.cardSpacing) {
+                    if groups.isEmpty {
+                        GlassCard {
+                            Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
+                                .foregroundStyle(GlassTheme.readableSecondary)
                         }
-                    } header: {
-                        sectionTitle(group)
-                            .listRowInsets(EdgeInsets(
-                                top: 6, leading: GlassTheme.pagePadding,
-                                bottom: 6, trailing: GlassTheme.pagePadding))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .textCase(nil)
+                    }
+                    ForEach(groups) { group in
+                        DisclosureGroup(isExpanded: expandedBinding(group)) {
+                            VStack(spacing: GlassTheme.cardSpacing) {
+                                ForEach(group.conversations) {
+                                    row($0, tag: group.tag)
+                                }
+                            }
+                            .padding(.top, GlassTheme.cardSpacing)
+                        } label: {
+                            sectionTitle(group)
+                        }
                     }
                 }
+                .padding(.horizontal, GlassTheme.pagePadding)
+                .padding(.vertical, GlassTheme.cardSpacing)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .glassPage()
             .navigationTitle(L10n.t("chat.history", language))
             .navigationBarTitleDisplayMode(.inline)
