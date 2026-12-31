@@ -1115,7 +1115,7 @@ struct AIChatView: View {
                     // 只在生成中补滚底：进历史会话后懒加载实测高度
                     // 变化也会触发这里，非生成时补滚会把用户上滑
                     // 强拉回底部，表现为上下都滑不动。
-                    if newHeight != oldHeight,
+                    if newHeight != oldHeight, isNearBottom,
                        engine.isStreaming || engine.isCompacting {
                         scrollToBottomDeferred(proxy)
                     }
@@ -1193,6 +1193,13 @@ struct AIChatView: View {
                         proxy.scrollTo("chat-top", anchor: .top)
                     } else {
                         proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        // 懒加载高度测准后再补一次落底，用户已上滑则放弃
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !scrollFollow.userScrolling, isNearBottom
+                            else { return }
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        }
                     }
                 }
             }
