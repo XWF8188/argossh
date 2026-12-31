@@ -834,31 +834,119 @@ final class AIFeatureTests: XCTestCase {
             isGenerating: true, followBottom: true, settledAway: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
             isGenerating: false, followBottom: true, settledAway: false))
-        // scrollPosition 绑定离开哨兵：拖动/惯性判定手动上滑
+        // P1 逃逸：用户真实位移中锚底禁用，快速输出时上滑
+        // 一次即可逃出，不被锚定钉死绑定永不离开哨兵
+        XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
+            isGenerating: true, followBottom: true, settledAway: false,
+            userDisplacing: true))
+        // 逃逸判定：拖动/惯性位移超 30 关跟随；30 内不逃、
+        // 按住/长高不逃、非用户位移不逃
+        XCTAssertTrue(AIScrollBottomLogic.shouldEscapeFollow(
+            distanceFromBottom: 60, phase: .interacting,
+            userDisplaced: true))
+        XCTAssertTrue(AIScrollBottomLogic.shouldEscapeFollow(
+            distanceFromBottom: 60, phase: .decelerating,
+            userDisplaced: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
+            distanceFromBottom: 30, phase: .interacting,
+            userDisplaced: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
+            distanceFromBottom: 60, phase: .tracking,
+            userDisplaced: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
+            distanceFromBottom: 60, phase: .idle,
+            userDisplaced: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
+            distanceFromBottom: 60, phase: .interacting,
+            userDisplaced: false))
+        // scrollPosition 绑定离开哨兵：拖动/惯性且距底超 30
+        // 判定手动上滑；微滑数 pt 不误关跟随
         XCTAssertTrue(AIScrollBottomLogic
             .shouldUnfollowOnScrollPositionChange(
-                newIsBottomSentinel: false, phase: .interacting))
+                newIsBottomSentinel: false, phase: .interacting,
+                distanceFromBottom: 60))
         XCTAssertTrue(AIScrollBottomLogic
             .shouldUnfollowOnScrollPositionChange(
-                newIsBottomSentinel: false, phase: .decelerating))
+                newIsBottomSentinel: false, phase: .decelerating,
+                distanceFromBottom: 31))
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldUnfollowOnScrollPositionChange(
+                newIsBottomSentinel: false, phase: .interacting,
+                distanceFromBottom: 5))
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldUnfollowOnScrollPositionChange(
+                newIsBottomSentinel: false, phase: .decelerating,
+                distanceFromBottom: 30))
         // 程序滚动/长高/按住引起的绑定变化不关跟随
         for phase in [AIScrollBottomLogic.UserPhase.idle, .tracking,
                       .settled] {
             XCTAssertFalse(AIScrollBottomLogic
                 .shouldUnfollowOnScrollPositionChange(
-                    newIsBottomSentinel: false, phase: phase))
+                    newIsBottomSentinel: false, phase: phase,
+                    distanceFromBottom: 60))
         }
         // 绑定仍在哨兵（滑回重绑）不关跟随
         XCTAssertFalse(AIScrollBottomLogic
             .shouldUnfollowOnScrollPositionChange(
-                newIsBottomSentinel: true, phase: .interacting))
-        // 定时兜底只在真落后超 90 时补滚，锚定正常时不抢
+                newIsBottomSentinel: true, phase: .interacting,
+                distanceFromBottom: 60))
+        // 定时兜底：真落后超 90 立即补滚；落后 50-89 且有
+        // 新输出（签名变化）补滚不留盲区；无新输出不抢锚定；
+        // 已贴底不滚
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 90))
         XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 91))
         XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 2000))
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 60, signatureChanged: true))
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 89, signatureChanged: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 60, signatureChanged: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 8, signatureChanged: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 0, signatureChanged: true))
+        // 短会话/欢迎区顶锚不推底留白；超一屏底锚
+        XCTAssertTrue(AIScrollBottomLogic.shouldUseTopInitialAnchor(
+            contentFits: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldUseTopInitialAnchor(
+            contentFits: false))
+        // 切入正在生成会话 reset 后补绑哨兵；非生成/跟随关/
+        // 闩锁/滚动中不绑
+        XCTAssertTrue(AIScrollBottomLogic.shouldBindAfterReset(
+            isGenerating: true, followBottom: true,
+            settledAway: false, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindAfterReset(
+            isGenerating: false, followBottom: true,
+            settledAway: false, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindAfterReset(
+            isGenerating: true, followBottom: false,
+            settledAway: false, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindAfterReset(
+            isGenerating: true, followBottom: true,
+            settledAway: true, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindAfterReset(
+            isGenerating: true, followBottom: true,
+            settledAway: false, userScrolling: true))
+        // 重绑不抢手动滚动中；停稳后放行
+        XCTAssertTrue(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: true, settledAway: false,
+            userScrolling: false, userDisplacing: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: true, settledAway: false,
+            userScrolling: true, userDisplacing: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: true, settledAway: false,
+            userScrolling: false, userDisplacing: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: false, settledAway: false,
+            userScrolling: false, userDisplacing: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: true, settledAway: true,
+            userScrolling: false, userDisplacing: false))
     }
 
     func testScrollCoalescer() {

@@ -385,32 +385,90 @@ enum AIScrollBottomLogic {
 
     /// 是否启用系统底部锚定（scrollPosition 绑定底部哨兵 +
     /// defaultScrollAnchor sizeChanges .bottom）：生成中、跟随开、
-    /// 未闩锁停远处时由系统在内容长高（含突发一帧长高超一屏）
-    /// 时维持贴底，不靠 scrollTo 落点与距底读数。手动上滑关
-    /// 跟随或停稳闩锁后禁用，阅读位置不被系统锚定强拉。
+    /// 未闩锁停远处、且用户未真实位移时由系统在内容长高
+    /// （含突发一帧长高超一屏）时维持贴底，不靠 scrollTo
+    /// 落点与距底读数。用户拖动/惯性位移中必须禁用：否则
+    /// 快速输出时锚定把镜头钉死、绑定永不离开哨兵，用户
+    /// 上滑逃不出去、跟随永不关。tracking 按住未移动不算
+    /// 位移，锚定保持。手动上滑关跟随或停稳闩锁后亦禁用。
     static func shouldAnchorBottom(isGenerating: Bool, followBottom: Bool,
-                                   settledAway: Bool) -> Bool {
-        isGenerating && followBottom && !settledAway
+                                   settledAway: Bool,
+                                   userDisplacing: Bool = false) -> Bool {
+        isGenerating && followBottom && !settledAway && !userDisplacing
     }
 
-    /// scrollPosition 绑定离开底部哨兵时是否判定用户手动上滑
-    /// 并关跟随：只认拖动/惯性阶段的位移；程序滚动、内容长高、
-    /// 按住未移动（tracking/idle）时绑定变化不关跟随。
-    static func shouldUnfollowOnScrollPositionChange(
-        newIsBottomSentinel: Bool, phase: UserPhase) -> Bool {
-        guard !newIsBottomSentinel else { return false }
+    /// 用户真实位移逃逸：拖动/惯性中距底超 hideThreshold
+    /// 即关跟随并解绑（调用方执行），保证快速输出时上滑
+    /// 一次就能逃出锚定。只认用户手势位移（displaced），
+    /// 生成长高/程序滚动（idle/tracking）不逃逸误关；滑回
+    /// 阈值内由 followBottom 恢复跟随。
+    static func shouldEscapeFollow(distanceFromBottom: Double,
+                                   phase: UserPhase,
+                                   userDisplaced: Bool) -> Bool {
+        guard userDisplaced, distanceFromBottom > hideThreshold
+        else { return false }
         switch phase {
         case .interacting, .decelerating: return true
         case .idle, .tracking, .settled: return false
         }
     }
 
-    /// 定时钉底降级为突发兜底：系统锚定为主通道，定时器只在
-    /// 镜头真落后超阈值（突发输出锚定未跟上）时补滚一次，
-    /// 平时不与锚定逐拍抢同一目标。
+    /// scrollPosition 绑定离开底部哨兵时是否判定用户手动上滑
+    /// 并关跟随：只认拖动/惯性阶段的位移，且距底须超
+    /// hideThreshold 容差——微滑数 pt、按住未移动时绑定
+    /// 变化不误关跟随。程序滚动、内容长高（idle/settled）
+    /// 时绑定变化不关跟随。
+    static func shouldUnfollowOnScrollPositionChange(
+        newIsBottomSentinel: Bool, phase: UserPhase,
+        distanceFromBottom: Double) -> Bool {
+        guard !newIsBottomSentinel,
+              distanceFromBottom > hideThreshold else { return false }
+        switch phase {
+        case .interacting, .decelerating: return true
+        case .idle, .tracking, .settled: return false
+        }
+    }
+
+    /// 定时钉底降级为兜底：系统锚定为主通道。镜头真落后
+    /// 超大阈值（突发输出锚定未跟上）立即补滚；落后小阈值
+    /// 以上但未超大阈值时，内容签名变化（新输出到达）也
+    /// 补滚，不留 50-89 无人纠正的盲区。已贴底（距底小
+    /// 阈值内）不滚，不与锚定逐拍抢同一目标。
     static let pinFallbackDistance: Double = 90
-    static func shouldExecutePinFallback(distanceFromBottom: Double) -> Bool {
+    static func shouldExecutePinFallback(distanceFromBottom: Double,
+                                         signatureChanged: Bool = false)
+        -> Bool {
         distanceFromBottom > pinFallbackDistance
+            || (signatureChanged
+                && distanceFromBottom > manualScrollSkipDistance)
+    }
+
+    /// 初始定位锚：内容一屏放得下（短会话/欢迎区）顶锚，
+    /// 与原布局一致、不被推到底部留白；超一屏才底锚，
+    /// 进历史会话定位最新消息。
+    static func shouldUseTopInitialAnchor(contentFits: Bool) -> Bool {
+        contentFits
+    }
+
+    /// 切会话 reset 后是否补绑底部哨兵：切入正在生成会话时
+    /// reset 只置 nil、常驻视图不重现、生成标志无变化、
+    /// token 不改消息数，无人 bind 则只剩 sizeChanges 单
+    /// 通道。生成中、跟随开、未闩锁、用户未滚动时补绑。
+    static func shouldBindAfterReset(isGenerating: Bool,
+                                     followBottom: Bool,
+                                     settledAway: Bool,
+                                     userScrolling: Bool) -> Bool {
+        isGenerating && followBottom && !settledAway && !userScrolling
+    }
+
+    /// 重绑底部哨兵是否放行：跟随开、未闩锁、且用户未在
+    /// 手动滚动中——重绑不抢手动滚动位置，停稳/滑回后再绑。
+    static func shouldBindBottomAnchor(followBottom: Bool,
+                                       settledAway: Bool,
+                                       userScrolling: Bool,
+                                       userDisplacing: Bool) -> Bool {
+        followBottom && !settledAway && !userScrolling
+            && !userDisplacing
     }
 }
 
