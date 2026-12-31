@@ -1,0 +1,521 @@
+import Foundation
+import UIKit
+import AVFoundation
+import Speech
+import PDFKit
+import Compression
+
+// MARK: - 附件真实内容提取（视频抽帧/转写、PDF、Office、zip、音频）
+//
+// 原则：能识别的内容真实随消息发给模型（帧图走视觉通道、文本走
+// textContent/transcript）；识别不了的明确写明无法识别及原因，
+// 不写占位冒充已发送。全部异步处理，不阻塞主线程。
+
+enum AIAttachmentContentError: LocalizedError {
+    case videoFramesFailed(String)
+    case fileUnreadable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .videoFramesFailed(let name):
+            return L10n.cf("chat.attach.videoFailed", name)
+        case .fileUnreadable(let name):
+            return L10n.cf("chat.attach.fileFailed", name)
+        }
+    }
+}
+
+extension AIAttachmentLoader {
+
+    // MARK: 视频
+
+    /// 按时长决定抽帧数：短视频 4 帧，长视频最多 12 帧。
+    static func videoFrameCount(durationSeconds: Double) -> Int {
+        switch durationSeconds {
+        case ..<5: return 4
+        case ..<15: return 6
+        case ..<30: return 8
+        case ..<60: return 10
+        default: return 12
+        }
+    }
+
+    /// 选视频后真实处理：抽关键帧（视觉图片发送）+ 音轨本机转写。
+    /// 抽帧失败直接抛错由 UI 提示，不生成占位附件。
+    static func videoAttachment(url: URL, name: String,
+                                previewPath: String?) async throws -> AIAttachment {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration)
+        let seconds = CMTimeGetSeconds(duration)
+        guard seconds.isFinite, seconds > 0 else {
+            throw AIAttachmentContentError.videoFramesFailed(name)
+        }
+        let frameCount = videoFrameCount(durationSeconds: seconds)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1024, height: 1024)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+
+        var frames: [String] = []
+        for index in 0..<frameCount {
+            // 均匀采样，避开首尾黑帧：5% … 95%
+            let fraction = frameCount == 1 ? 0.5
+                : 0.05 + 0.9 * Double(index) / Double(frameCount - 1)
+            let time = CMTime(seconds: seconds * fraction, preferredTimescale: 600)
+            if let cgImage = try? await generator.image(at: time).image,
+               let data = UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.75) {
+                frames.append(data.base64EncodedString())
+            }
+        }
+        guard !frames.isEmpty else {
+            throw AIAttachmentContentError.videoFramesFailed(name)
+        }
+
+        var transcript: String?
+        var audioNote = "无音轨"
+        let audioTracks = try? await asset.loadTracks(withMediaType: .audio)
+        if let audioTracks, !audioTracks.isEmpty {
+            if let audioURL = await exportAudio(asset: asset) {
+                transcript = await transcribeAudio(url: audioURL)
+                try? FileManager.default.removeItem(at: audioURL)
+                audioNote = transcript == nil
+                    ? "有音轨但本机转写失败，未发送转写文本"
+                    : "音频已本机转写，文本随消息发送"
+            } else {
+                audioNote = "有音轨但音频导出失败，未发送转写文本"
+            }
+        }
+        let note = String(format: "视频时长 %.1f 秒，已抽取 %d 帧关键帧图片随消息发送（按时间顺序）；%@。",
+                          seconds, frames.count, audioNote)
+        return AIAttachment(kind: .video, name: name, mimeType: "video/quicktime",
+                            note: note, previewPath: previewPath,
+                            frameBase64s: frames, transcript: transcript,
+                            durationSeconds: seconds)
+    }
+
+    private static func exportAudio(asset: AVAsset) async -> URL? {
+        guard let session = AVAssetExportSession(
+            asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return nil }
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("argossh-audio-\(UUID().uuidString).m4a")
+        do {
+            try await session.export(to: out, as: .m4a)
+            return out
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            return nil
+        }
+    }
+
+    // MARK: 音频转写（Speech 本机，zh-CN）
+
+    static func transcribeAudio(url: URL) async -> String? {
+        let status = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        guard status == .authorized,
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
+              recognizer.isAvailable else { return nil }
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.shouldReportPartialResults = false
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        return await withCheckedContinuation { continuation in
+            let gate = ResumeOnceGate()
+            var task: SFSpeechRecognitionTask?
+            task = recognizer.recognitionTask(with: request) { result, error in
+                if let result, result.isFinal {
+                    let text = result.bestTranscription.formattedString
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    gate.resume(continuation, returning: text.isEmpty ? nil : text)
+                } else if error != nil {
+                    gate.resume(continuation, returning: nil)
+                }
+            }
+            // 超时兜底：长音频转写不无限等
+            DispatchQueue.global().asyncAfter(deadline: .now() + 180) {
+                task?.cancel()
+                gate.resume(continuation, returning: nil)
+            }
+        }
+    }
+
+    // MARK: 文件（异步真实识别）
+
+    /// 文件附件异步入口：图片/PDF/Office/zip/音频/视频/文本都抽真实内容；
+    /// 无法识别的二进制在 note 里明说无法识别，不冒充已发送。
+    static func fileAttachmentAsync(url: URL) async throws -> AIAttachment {
+        let name = url.lastPathComponent
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch {
+            throw AIAttachmentContentError.fileUnreadable(name)
+        }
+        copyToWorkspace(url: url, name: name)
+        let ext = url.pathExtension.lowercased()
+
+        let imageExts = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff"]
+        if imageExts.contains(ext), let image = UIImage(data: data),
+           let att = imageAttachment(image, name: name) {
+            return att
+        }
+        if ["mp4", "mov", "m4v"].contains(ext) {
+            return try await videoAttachment(url: url, name: name, previewPath: url.path)
+        }
+        if ext == "pdf" {
+            return pdfAttachment(data: data, name: name)
+        }
+        if ["docx", "xlsx", "pptx"].contains(ext) {
+            if let text = extractOfficeText(data: data, ext: ext), !text.isEmpty {
+                return AIAttachment(
+                    kind: .file, name: name, mimeType: mimeType(for: ext),
+                    textContent: cappedText(text, byteCount: data.count),
+                    note: "已解析 \(ext.uppercased()) 文档并抽取文本随消息发送。")
+            }
+            return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
+                                          reason: "文档解析未抽到文本（可能加密或损坏）")
+        }
+        if ext == "zip" {
+            return zipAttachment(data: data, name: name)
+        }
+        if ["mp3", "m4a", "wav", "aac", "caf", "flac", "aiff", "amr"].contains(ext) {
+            if let transcript = await transcribeAudio(url: url) {
+                return AIAttachment(
+                    kind: .file, name: name, mimeType: mimeType(for: ext),
+                    note: "音频已本机转写，文本随消息发送。",
+                    transcript: transcript)
+            }
+            return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
+                                          reason: "音频本机转写失败（权限、格式或无语音内容）")
+        }
+        if looksLikeText(data), let text = decodeText(data), !text.contains("\0") {
+            return AIAttachment(kind: .file, name: name, mimeType: "text/plain",
+                                textContent: cappedText(text, byteCount: data.count))
+        }
+        return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
+                                      reason: "二进制格式无可用解析器")
+    }
+
+    private static func unrecognizedAttachment(name: String, ext: String,
+                                               byteCount: Int, reason: String) -> AIAttachment {
+        AIAttachment(
+            kind: .file, name: name,
+            note: "无法识别此文件内容（.\(ext.isEmpty ? "无扩展名" : ext)，\(byteCount) 字节）：\(reason)。已复制到 AI 工作目录，但内容未发送给 AI；如需识别，请转成 PDF、文本、图片、音频或视频后重发。")
+    }
+
+    private static func cappedText(_ text: String, byteCount: Int) -> String {
+        var content = String(text.prefix(60_000))
+        if text.count > 60_000 {
+            content += "\n" + L10n.cf("extras.attachment.truncated", byteCount, text.count)
+        }
+        return content
+    }
+
+    /// 二进制粗判：前 8KB 里 NUL 或控制字符占比过高就不当文本，
+    /// 免得 GB18030 把任意字节解成乱码冒充文本内容。
+    static func looksLikeText(_ data: Data) -> Bool {
+        let sample = data.prefix(8192)
+        guard !sample.isEmpty else { return false }
+        var bad = 0
+        for byte in sample {
+            if byte == 0 { return false }
+            if byte < 0x09 || (byte > 0x0D && byte < 0x20) { bad += 1 }
+        }
+        return Double(bad) / Double(sample.count) < 0.02
+    }
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext {
+        case "pdf": return "application/pdf"
+        case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        case "zip": return "application/zip"
+        case "mp3": return "audio/mpeg"
+        case "m4a": return "audio/mp4"
+        case "wav": return "audio/wav"
+        default: return "application/octet-stream"
+        }
+    }
+
+    // MARK: PDF
+
+    static func pdfAttachment(data: Data, name: String) -> AIAttachment {
+        guard let doc = PDFDocument(data: data) else {
+            return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
+                                          reason: "PDF 打开失败（可能加密或损坏）")
+        }
+        var texts: [String] = []
+        for index in 0..<doc.pageCount {
+            if let pageText = doc.page(at: index)?.string,
+               !pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                texts.append("[第 \(index + 1) 页]\n\(pageText)")
+            }
+        }
+        let joined = texts.joined(separator: "\n\n")
+        if joined.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20 {
+            return AIAttachment(
+                kind: .file, name: name, mimeType: "application/pdf",
+                textContent: cappedText(joined, byteCount: data.count),
+                note: "PDF 共 \(doc.pageCount) 页，已抽取文本随消息发送。")
+        }
+        // 扫描件无文本层：渲染前几页为图片走视觉通道
+        var frames: [String] = []
+        for index in 0..<min(doc.pageCount, 4) {
+            guard let page = doc.page(at: index) else { continue }
+            let bounds = page.bounds(for: .mediaBox)
+            guard bounds.width > 0, bounds.height > 0 else { continue }
+            let scale = 1024 / max(bounds.width, bounds.height)
+            let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            let image = page.thumbnail(of: size, for: .mediaBox)
+            if let jpeg = image.jpegData(compressionQuality: 0.8) {
+                frames.append(jpeg.base64EncodedString())
+            }
+        }
+        if !frames.isEmpty {
+            return AIAttachment(
+                kind: .file, name: name, mimeType: "application/pdf",
+                note: "PDF 共 \(doc.pageCount) 页且无文本层（扫描件），已渲染前 \(frames.count) 页为图片随消息发送。",
+                frameBase64s: frames)
+        }
+        return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
+                                      reason: "PDF 无文本层且页面渲染失败")
+    }
+
+    // MARK: Office（docx/xlsx/pptx = zip + XML）
+
+    static func extractOfficeText(data: Data, ext: String) -> String? {
+        guard let entries = AIZipReader.entries(in: data) else { return nil }
+        let wanted: [String]
+        switch ext {
+        case "docx": wanted = ["word/document.xml"]
+        case "xlsx": wanted = ["xl/sharedStrings.xml"]
+        case "pptx":
+            wanted = entries.map(\.name)
+                .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
+                .sorted()
+        default: return nil
+        }
+        var parts: [String] = []
+        for entryName in wanted {
+            guard let entry = entries.first(where: { $0.name == entryName }),
+                  let xmlData = AIZipReader.extract(entry, from: data),
+                  let xml = String(data: xmlData, encoding: .utf8) else { continue }
+            let text = extractXMLText(xml)
+            if !text.isEmpty { parts.append(text) }
+        }
+        if ext == "xlsx" {
+            // 单元格内联字符串（inlineStr）不在 sharedStrings 里，一并抽
+            for entry in entries where entry.name.hasPrefix("xl/worksheets/")
+                && entry.name.hasSuffix(".xml") {
+                guard let xmlData = AIZipReader.extract(entry, from: data),
+                      let xml = String(data: xmlData, encoding: .utf8) else { continue }
+                let text = extractXMLText(xml)
+                if !text.isEmpty { parts.append(text) }
+            }
+        }
+        let joined = parts.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? nil : joined
+    }
+
+    /// 抽 XML 里所有 <*:t> 文本节点（docx w:t / xlsx t / pptx a:t 通用）。
+    static func extractXMLText(_ xml: String) -> String {
+        let pattern = "<(?:[A-Za-z0-9_]+:)?t(?:\\s[^>]*)?>(.*?)</(?:[A-Za-z0-9_]+:)?t>"
+        guard let regex = try? NSRegularExpression(
+            pattern: pattern, options: [.dotMatchesLineSeparators]) else { return "" }
+        let range = NSRange(xml.startIndex..., in: xml)
+        var pieces: [String] = []
+        regex.enumerateMatches(in: xml, range: range) { match, _, _ in
+            guard let match, match.numberOfRanges > 1,
+                  let pieceRange = Range(match.range(at: 1), in: xml) else { return }
+            pieces.append(unescapeXML(String(xml[pieceRange])))
+        }
+        return pieces.joined(separator: "\n")
+    }
+
+    private static func unescapeXML(_ text: String) -> String {
+        var out = text
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&apos;", with: "'")
+        // 数字字符引用 &#123; / &#x1F600;
+        if let regex = try? NSRegularExpression(pattern: "&#(x[0-9A-Fa-f]+|[0-9]+);") {
+            let ns = out as NSString
+            var result = ""
+            var last = 0
+            regex.enumerateMatches(in: out, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
+                guard let match else { return }
+                result += ns.substring(with: NSRange(location: last,
+                                                     length: match.range.location - last))
+                let code = ns.substring(with: match.range(at: 1))
+                let value = code.hasPrefix("x")
+                    ? UInt32(code.dropFirst(), radix: 16) : UInt32(code)
+                if let value, let scalar = Unicode.Scalar(value) {
+                    result += String(scalar)
+                }
+                last = match.range.location + match.range.length
+            }
+            result += ns.substring(from: last)
+            out = result
+        }
+        return out.replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    // MARK: zip
+
+    static func zipAttachment(data: Data, name: String) -> AIAttachment {
+        guard let entries = AIZipReader.entries(in: data) else {
+            return unrecognizedAttachment(name: name, ext: "zip", byteCount: data.count,
+                                          reason: "zip 目录解析失败（可能损坏或加密）")
+        }
+        let files = entries.filter { !$0.name.hasSuffix("/") }
+        var content = "[zip 目录，共 \(files.count) 个文件]\n"
+            + files.prefix(200).map { "\($0.name)（\($0.uncompressedSize) 字节）" }
+                .joined(separator: "\n")
+        if files.count > 200 { content += "\n…其余 \(files.count - 200) 个文件未列出" }
+
+        let textExts: Set<String> = ["txt", "md", "json", "csv", "log", "xml", "html",
+                                     "htm", "yaml", "yml", "ini", "conf", "cfg", "sh",
+                                     "py", "js", "ts", "swift", "kt", "java", "c", "h",
+                                     "cpp", "css", "sql", "toml", "env", "plist"]
+        var extracted = 0
+        for entry in files {
+            let ext = (entry.name as NSString).pathExtension.lowercased()
+            guard textExts.contains(ext), entry.uncompressedSize <= 200_000,
+                  content.count < 55_000,
+                  let entryData = AIZipReader.extract(entry, from: data),
+                  looksLikeText(entryData),
+                  let text = decodeText(entryData) else { continue }
+            content += "\n\n[zip 内文件 \(entry.name)]\n\(text)"
+            extracted += 1
+        }
+        return AIAttachment(
+            kind: .file, name: name, mimeType: "application/zip",
+            textContent: cappedText(content, byteCount: data.count),
+            note: "zip 已列目录并抽取其中 \(extracted) 个文本文件内容随消息发送；包内二进制文件未发送。")
+    }
+}
+
+/// continuation 只 resume 一次的闸门（转写回调与超时竞态）。
+private final class ResumeOnceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func resume(_ continuation: CheckedContinuation<String?, Never>, returning value: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        continuation.resume(returning: value)
+    }
+}
+
+// MARK: - 最小 zip 读取（中央目录 + stored/deflate）
+
+struct AIZipEntry: Equatable {
+    var name: String
+    var method: UInt16
+    var compressedSize: Int
+    var uncompressedSize: Int
+    var localHeaderOffset: Int
+}
+
+enum AIZipReader {
+    private static let maxEntryBytes = 20_000_000
+
+    static func entries(in data: Data) -> [AIZipEntry]? {
+        // 找 End Of Central Directory（签名 0x06054b50），从尾部向前扫
+        guard data.count >= 22 else { return nil }
+        let scanStart = max(0, data.count - 65_557)
+        var eocdOffset: Int?
+        var index = data.count - 22
+        while index >= scanStart {
+            if readUInt32(data, index) == 0x0605_4b50 {
+                eocdOffset = index
+                break
+            }
+            index -= 1
+        }
+        guard let eocd = eocdOffset else { return nil }
+        let total = Int(readUInt16(data, eocd + 10))
+        var offset = Int(readUInt32(data, eocd + 16))
+        var result: [AIZipEntry] = []
+        for _ in 0..<total {
+            guard offset + 46 <= data.count,
+                  readUInt32(data, offset) == 0x0201_4b50 else { return nil }
+            let method = readUInt16(data, offset + 10)
+            let compressed = Int(readUInt32(data, offset + 20))
+            let uncompressed = Int(readUInt32(data, offset + 24))
+            let nameLength = Int(readUInt16(data, offset + 28))
+            let extraLength = Int(readUInt16(data, offset + 30))
+            let commentLength = Int(readUInt16(data, offset + 32))
+            let localOffset = Int(readUInt32(data, offset + 42))
+            let nameStart = offset + 46
+            guard nameStart + nameLength <= data.count else { return nil }
+            let nameData = data.subdata(in: nameStart..<(nameStart + nameLength))
+            let name = String(data: nameData, encoding: .utf8)
+                ?? String(decoding: nameData, as: UTF8.self)
+            result.append(AIZipEntry(name: name, method: method,
+                                     compressedSize: compressed,
+                                     uncompressedSize: uncompressed,
+                                     localHeaderOffset: localOffset))
+            offset = nameStart + nameLength + extraLength + commentLength
+        }
+        return result
+    }
+
+    static func extract(_ entry: AIZipEntry, from data: Data) -> Data? {
+        let offset = entry.localHeaderOffset
+        guard offset + 30 <= data.count,
+              readUInt32(data, offset) == 0x0403_4b50,
+              entry.uncompressedSize <= maxEntryBytes else { return nil }
+        let nameLength = Int(readUInt16(data, offset + 26))
+        let extraLength = Int(readUInt16(data, offset + 28))
+        let dataStart = offset + 30 + nameLength + extraLength
+        let dataEnd = dataStart + entry.compressedSize
+        guard dataStart >= 0, dataEnd <= data.count else { return nil }
+        let compressed = data.subdata(in: dataStart..<dataEnd)
+        switch entry.method {
+        case 0:
+            return compressed
+        case 8:
+            return inflate(compressed, expectedSize: entry.uncompressedSize)
+        default:
+            return nil
+        }
+    }
+
+    /// raw deflate 解压（Compression 框架 COMPRESSION_ZLIB 即 DEFLATE 流）。
+    private static func inflate(_ data: Data, expectedSize: Int) -> Data? {
+        guard expectedSize > 0 else { return Data() }
+        var destination = Data(count: expectedSize)
+        let written = destination.withUnsafeMutableBytes { dst -> Int in
+            data.withUnsafeBytes { src -> Int in
+                guard let dstBase = dst.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                      let srcBase = src.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                else { return 0 }
+                return compression_decode_buffer(
+                    dstBase, expectedSize, srcBase, data.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard written == expectedSize else { return nil }
+        return destination
+    }
+
+    private static func readUInt16(_ data: Data, _ offset: Int) -> UInt16 {
+        guard offset >= 0, offset + 2 <= data.count else { return 0 }
+        return UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private static func readUInt32(_ data: Data, _ offset: Int) -> UInt32 {
+        guard offset >= 0, offset + 4 <= data.count else { return 0 }
+        return UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
+    }
+}

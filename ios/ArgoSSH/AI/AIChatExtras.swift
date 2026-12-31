@@ -1333,35 +1333,6 @@ enum AIAttachmentLoader {
                             base64: data.base64EncodedString())
     }
 
-    /// 文件：复制到 AI 工作目录（Documents/AIWorkspace），文本文件读内容注入。
-    static func fileAttachment(url: URL) throws -> AIAttachment {
-        let name = url.lastPathComponent
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        let data: Data
-        do { data = try Data(contentsOf: url) } catch {
-            throw NSError(domain: "AIAttachmentLoader", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: L10n.cf("chat.attach.fileFailed", name)])
-        }
-        copyToWorkspace(url: url, name: name)
-        let ext = url.pathExtension.lowercased()
-        let imageExts = ["jpg", "jpeg", "png", "gif", "webp", "heic"]
-        if imageExts.contains(ext), let image = UIImage(data: data),
-           let att = imageAttachment(image, name: name) {
-            return att
-        }
-        if let text = decodeText(data), !text.contains("\0") {
-            var content = String(text.prefix(60_000))
-            if text.count > 60_000 || data.count > 200_000 {
-                content += "\n" + L10n.cf("extras.attachment.truncated", data.count, text.count)
-            }
-            return AIAttachment(kind: .file, name: name, mimeType: "text/plain",
-                                textContent: content)
-        }
-        return AIAttachment(kind: .file, name: name,
-                            note: L10n.cf("extras.attachment.binaryNote", data.count))
-    }
-
     /// 文本解码依次试 UTF-8、UTF-16、GB18030（兼容 GBK 中文文件），都不行算二进制。
     static func decodeText(_ data: Data) -> String? {
         let slice = data.prefix(200_000)

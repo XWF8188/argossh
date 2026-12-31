@@ -903,6 +903,8 @@ struct AIChatView: View {
     @State private var showMemories = false
     @State private var filePicker = AIFilePickerPresenter()
     @State private var attachmentError: String?
+    /// 附件真实内容提取中数量（抽帧/转写/解析），>0 时显示处理中并禁用发送
+    @State private var attachmentProcessingCount = 0
     @State private var previewAttachment: AIAttachment?
     @State private var showPhotoPicker = false
     @State private var showVideoPicker = false
@@ -1494,17 +1496,26 @@ struct AIChatView: View {
         .onChange(of: videoItem) { _, item in
             guard let item else { return }
             Task {
-                var previewPath: String?
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    let url = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("argossh-video-\(UUID().uuidString).mov")
-                    if (try? data.write(to: url)) != nil { previewPath = url.path }
+                attachmentProcessingCount += 1
+                defer {
+                    attachmentProcessingCount -= 1
+                    videoItem = nil
                 }
-                attachments.append(AIAttachment(
-                    kind: .video, name: "video.mov", mimeType: "video/quicktime",
-                    note: L10n.t("chat.video.note", language),
-                    previewPath: previewPath))
-                videoItem = nil
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    attachmentError = L10n.cf("chat.attach.videoFailed", "video.mov")
+                    return
+                }
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("argossh-video-\(UUID().uuidString).mov")
+                do {
+                    try data.write(to: url)
+                    // 真实抽帧 + 音轨转写；失败明确报错，不生成占位附件
+                    let att = try await AIAttachmentLoader.videoAttachment(
+                        url: url, name: "video.mov", previewPath: url.path)
+                    attachments.append(att)
+                } catch {
+                    attachmentError = error.localizedDescription
+                }
             }
         }
         .sheet(item: Binding(get: { engine.pendingCommand },
@@ -1870,6 +1881,15 @@ struct AIChatView: View {
     private var inputBar: some View {
         VStack(spacing: 8) {
             slashMenu
+            if attachmentProcessingCount > 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.t("chat.attach.processing", language))
+                        .font(.caption)
+                        .foregroundStyle(GlassTheme.readableSecondary)
+                    Spacer()
+                }
+            }
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1935,7 +1955,8 @@ struct AIChatView: View {
                     Button { submit() } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }
-                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
+                    .disabled(attachmentProcessingCount > 0
+                              || (input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty))
                     .accessibilityLabel(L10n.t("chat.send", language))
                 }
             }
@@ -2001,9 +2022,17 @@ struct AIChatView: View {
         Menu {
             Button {
                 filePicker.present { urls in
-                    for url in urls {
-                        do { attachments.append(try AIAttachmentLoader.fileAttachment(url: url)) }
-                        catch { attachmentError = error.localizedDescription }
+                    Task {
+                        attachmentProcessingCount += 1
+                        defer { attachmentProcessingCount -= 1 }
+                        for url in urls {
+                            do {
+                                attachments.append(
+                                    try await AIAttachmentLoader.fileAttachmentAsync(url: url))
+                            } catch {
+                                attachmentError = error.localizedDescription
+                            }
+                        }
                     }
                 }
             } label: {

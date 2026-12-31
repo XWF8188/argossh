@@ -323,8 +323,54 @@ struct AIAttachment: Identifiable, Codable, Equatable {
     var mimeType: String = "application/octet-stream"
     var base64: String? = nil      // 图片随消息发给视觉模型
     var textContent: String? = nil // 文件文本注入
-    var note: String? = nil        // 视频等占位说明
-    var previewPath: String? = nil // 本地预览文件路径（视频），不发送内容
+    var note: String? = nil        // 内容说明（抽帧数/转写/无法识别原因）
+    var previewPath: String? = nil // 本地预览文件路径（视频）
+    /// 视频关键帧 / 扫描 PDF 页图（JPEG base64），随消息走视觉通道发送
+    var frameBase64s: [String] = []
+    /// 音频/视频音轨本机转写文本，随消息发送
+    var transcript: String? = nil
+    var durationSeconds: Double? = nil
+
+    /// 全部要发给视觉模型的图片 base64（单图 + 帧图/页图）
+    var visualBase64s: [String] {
+        (base64.map { [$0] } ?? []) + frameBase64s
+    }
+
+    init(id: UUID = UUID(), kind: Kind, name: String,
+         mimeType: String = "application/octet-stream",
+         base64: String? = nil, textContent: String? = nil,
+         note: String? = nil, previewPath: String? = nil,
+         frameBase64s: [String] = [], transcript: String? = nil,
+         durationSeconds: Double? = nil) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.mimeType = mimeType
+        self.base64 = base64
+        self.textContent = textContent
+        self.note = note
+        self.previewPath = previewPath
+        self.frameBase64s = frameBase64s
+        self.transcript = transcript
+        self.durationSeconds = durationSeconds
+    }
+
+    // 旧 JSON 无 frameBase64s/transcript/durationSeconds 字段，解码给默认值
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decode(Kind.self, forKey: .kind)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
+            ?? "application/octet-stream"
+        base64 = try c.decodeIfPresent(String.self, forKey: .base64)
+        textContent = try c.decodeIfPresent(String.self, forKey: .textContent)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        previewPath = try c.decodeIfPresent(String.self, forKey: .previewPath)
+        frameBase64s = try c.decodeIfPresent([String].self, forKey: .frameBase64s) ?? []
+        transcript = try c.decodeIfPresent(String.self, forKey: .transcript)
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+    }
 }
 
 struct AIMessage: Identifiable, Codable, Equatable {

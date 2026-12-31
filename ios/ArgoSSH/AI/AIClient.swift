@@ -373,26 +373,36 @@ struct AIClient {
         }
     }
 
-    /// 用户消息文本（含文件附件文本注入）：发给模型前脱敏（已知凭据精确打码 + 通用规则）。
+    /// 用户消息文本（含附件文本/转写/说明注入）：发给模型前脱敏
+    /// （已知凭据精确打码 + 通用规则）。
     private func userText(_ m: AIMessage) -> String {
         var text = m.content
         for att in m.attachments {
             if let fileText = att.textContent {
                 text += "\n\n[附件文件 \(att.name)]\n\(fileText)"
-            } else if let note = att.note {
+            }
+            if let transcript = att.transcript {
+                text += "\n\n[附件 \(att.name) 音频转写]\n\(transcript)"
+            }
+            if let note = att.note {
                 text += "\n\n[附件 \(att.name)：\(note)]"
             }
         }
         return AISecretRedactor.redacted(text, knownSecrets: [apiKey, socks5Password])
     }
 
+    /// 全部视觉图片（照片 + 视频关键帧 + 扫描 PDF 页图），统一 JPEG。
+    private func visualImages(_ m: AIMessage) -> [String] {
+        m.attachments.flatMap(\.visualBase64s)
+    }
+
     private func openAIContent(_ m: AIMessage) -> Any {
-        let images = m.attachments.filter { $0.kind == .image && $0.base64 != nil }
+        let images = visualImages(m)
         guard !images.isEmpty else { return userText(m) }
         var parts: [[String: Any]] = [["type": "text", "text": userText(m)]]
-        for img in images {
+        for image in images {
             parts.append(["type": "image_url",
-                          "image_url": ["url": "data:\(img.mimeType);base64,\(img.base64 ?? "")"]])
+                          "image_url": ["url": "data:image/jpeg;base64,\(image)"]])
         }
         return parts
     }
@@ -523,14 +533,14 @@ struct AIClient {
         for m in history {
             switch m.role {
             case .user:
-                let images = m.attachments.filter { $0.kind == .image && $0.base64 != nil }
+                let images = visualImages(m)
                 if images.isEmpty {
                     messages.append(["role": "user", "content": userText(m)])
                 } else {
-                    var parts: [[String: Any]] = images.map { img in
+                    var parts: [[String: Any]] = images.map { image in
                         ["type": "image",
-                         "source": ["type": "base64", "media_type": img.mimeType,
-                                    "data": img.base64 ?? ""]]
+                         "source": ["type": "base64", "media_type": "image/jpeg",
+                                    "data": image]]
                     }
                     parts.append(["type": "text", "text": userText(m)])
                     messages.append(["role": "user", "content": parts])
@@ -663,14 +673,14 @@ struct AIClient {
         for m in history {
             switch m.role {
             case .user:
-                let images = m.attachments.filter { $0.kind == .image && $0.base64 != nil }
+                let images = visualImages(m)
                 if images.isEmpty {
                     input.append(["role": "user", "content": userText(m)])
                 } else {
                     var parts: [[String: Any]] = [["type": "input_text", "text": userText(m)]]
-                    for img in images {
+                    for image in images {
                         parts.append(["type": "input_image",
-                                      "image_url": "data:\(img.mimeType);base64,\(img.base64 ?? "")"])
+                                      "image_url": "data:image/jpeg;base64,\(image)"])
                     }
                     input.append(["role": "user", "content": parts])
                 }

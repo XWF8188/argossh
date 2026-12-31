@@ -1,0 +1,173 @@
+import XCTest
+import Compression
+@testable import ArgoSSH
+
+final class AIAttachmentContentTests: XCTestCase {
+
+    // MARK: 视频帧数逻辑
+
+    func testVideoFrameCount() {
+        XCTAssertEqual(AIAttachmentLoader.videoFrameCount(durationSeconds: 3), 4)
+        XCTAssertEqual(AIAttachmentLoader.videoFrameCount(durationSeconds: 10), 6)
+        XCTAssertEqual(AIAttachmentLoader.videoFrameCount(durationSeconds: 20), 8)
+        XCTAssertEqual(AIAttachmentLoader.videoFrameCount(durationSeconds: 45), 10)
+        XCTAssertEqual(AIAttachmentLoader.videoFrameCount(durationSeconds: 300), 12)
+    }
+
+    // MARK: 旧附件 JSON 解码兼容（无 frameBase64s/transcript/durationSeconds）
+
+    func testLegacyAttachmentDecoding() throws {
+        let json = """
+        {"id":"11111111-1111-1111-1111-111111111111","kind":"video",
+         "name":"video.mov","mimeType":"video/quicktime",
+         "note":"旧占位说明","previewPath":"/tmp/video.mov"}
+        """
+        let att = try JSONDecoder().decode(AIAttachment.self, from: Data(json.utf8))
+        XCTAssertEqual(att.kind, .video)
+        XCTAssertEqual(att.frameBase64s, [])
+        XCTAssertNil(att.transcript)
+        XCTAssertNil(att.durationSeconds)
+        XCTAssertEqual(att.visualBase64s, [])
+
+        let imageJSON = """
+        {"kind":"image","name":"photo.jpg","mimeType":"image/jpeg","base64":"aGVsbG8="}
+        """
+        let image = try JSONDecoder().decode(AIAttachment.self, from: Data(imageJSON.utf8))
+        XCTAssertEqual(image.visualBase64s, ["aGVsbG8="])
+    }
+
+    func testAttachmentRoundTripKeepsFramesAndTranscript() throws {
+        let att = AIAttachment(kind: .video, name: "v.mov", note: "n",
+                               frameBase64s: ["Zm9v", "YmFy"],
+                               transcript: "你好", durationSeconds: 12.5)
+        let data = try JSONEncoder().encode(att)
+        let decoded = try JSONDecoder().decode(AIAttachment.self, from: data)
+        XCTAssertEqual(decoded, att)
+        XCTAssertEqual(decoded.visualBase64s, ["Zm9v", "YmFy"])
+    }
+
+    // MARK: zip + Office XML 文本抽取（stored 与 deflate 两条路径）
+
+    func testOfficeTextExtractionStoredAndDeflate() {
+        let documentXML = """
+        <?xml version="1.0"?><w:document><w:body>
+        <w:p><w:r><w:t>第一段 &amp; 内容</w:t></w:r></w:p>
+        <w:p><w:r><w:t>第二段</w:t></w:r></w:p>
+        </w:body></w:document>
+        """
+        let stored = Self.makeZip(entries: [
+            (name: "word/document.xml", data: Data(documentXML.utf8), deflate: false),
+        ])
+        let storedText = AIAttachmentLoader.extractOfficeText(data: stored, ext: "docx")
+        XCTAssertTrue(storedText?.contains("第一段 & 内容") == true)
+        XCTAssertTrue(storedText?.contains("第二段") == true)
+
+        let sharedStrings = """
+        <sst><si><t>单元格一</t></si><si><t>单元格二</t></si></sst>
+        """
+        let deflated = Self.makeZip(entries: [
+            (name: "xl/sharedStrings.xml", data: Data(sharedStrings.utf8), deflate: true),
+        ])
+        let xlsxText = AIAttachmentLoader.extractOfficeText(data: deflated, ext: "xlsx")
+        XCTAssertTrue(xlsxText?.contains("单元格一") == true)
+        XCTAssertTrue(xlsxText?.contains("单元格二") == true)
+    }
+
+    func testZipAttachmentListsAndExtractsText() {
+        let zip = Self.makeZip(entries: [
+            (name: "notes/readme.txt", data: Data("压缩包里的文本".utf8), deflate: true),
+            (name: "bin/app.bin", data: Data([0x00, 0x01, 0x02, 0xFF]), deflate: false),
+        ])
+        let att = AIAttachmentLoader.zipAttachment(data: zip, name: "bundle.zip")
+        XCTAssertTrue(att.textContent?.contains("notes/readme.txt") == true)
+        XCTAssertTrue(att.textContent?.contains("压缩包里的文本") == true)
+        XCTAssertTrue(att.note?.contains("抽取其中 1 个文本文件") == true)
+    }
+
+    func testLooksLikeTextRejectsBinary() {
+        XCTAssertTrue(AIAttachmentLoader.looksLikeText(Data("hello 世界\n".utf8)))
+        XCTAssertFalse(AIAttachmentLoader.looksLikeText(Data([0x00, 0x01, 0x02, 0x03])))
+        XCTAssertFalse(AIAttachmentLoader.looksLikeText(Data()))
+    }
+
+    // MARK: 测试用最小 zip 构造（CRC 置 0，读取器不校验 CRC）
+
+    private static func makeZip(
+        entries: [(name: String, data: Data, deflate: Bool)]
+    ) -> Data {
+        var out = Data()
+        var central = Data()
+        for entry in entries {
+            let nameData = Data(entry.name.utf8)
+            let payload = entry.deflate ? deflate(entry.data) : entry.data
+            let method: UInt16 = entry.deflate ? 8 : 0
+            let localOffset = out.count
+
+            out.appendUInt32(0x0403_4b50)
+            out.appendUInt16(20)              // version needed
+            out.appendUInt16(0x0800)          // UTF-8 flag
+            out.appendUInt16(method)
+            out.appendUInt16(0); out.appendUInt16(0) // time/date
+            out.appendUInt32(0)               // crc
+            out.appendUInt32(UInt32(payload.count))
+            out.appendUInt32(UInt32(entry.data.count))
+            out.appendUInt16(UInt16(nameData.count))
+            out.appendUInt16(0)               // extra
+            out.append(nameData)
+            out.append(payload)
+
+            central.appendUInt32(0x0201_4b50)
+            central.appendUInt16(20); central.appendUInt16(20)
+            central.appendUInt16(0x0800)
+            central.appendUInt16(method)
+            central.appendUInt16(0); central.appendUInt16(0)
+            central.appendUInt32(0)
+            central.appendUInt32(UInt32(payload.count))
+            central.appendUInt32(UInt32(entry.data.count))
+            central.appendUInt16(UInt16(nameData.count))
+            central.appendUInt16(0); central.appendUInt16(0); central.appendUInt16(0)
+            central.appendUInt16(0)
+            central.appendUInt32(0)
+            central.appendUInt32(UInt32(localOffset))
+            central.append(nameData)
+        }
+        let centralOffset = out.count
+        out.append(central)
+        out.appendUInt32(0x0605_4b50)
+        out.appendUInt16(0); out.appendUInt16(0)
+        out.appendUInt16(UInt16(entries.count))
+        out.appendUInt16(UInt16(entries.count))
+        out.appendUInt32(UInt32(central.count))
+        out.appendUInt32(UInt32(centralOffset))
+        out.appendUInt16(0)
+        return out
+    }
+
+    private static func deflate(_ data: Data) -> Data {
+        var destination = Data(count: data.count + 1024)
+        let written = destination.withUnsafeMutableBytes { dst -> Int in
+            data.withUnsafeBytes { src -> Int in
+                guard let dstBase = dst.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                      let srcBase = src.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                else { return 0 }
+                return compression_encode_buffer(
+                    dstBase, data.count + 1024, srcBase, data.count,
+                    nil, COMPRESSION_ZLIB)
+            }
+        }
+        return destination.prefix(written)
+    }
+}
+
+private extension Data {
+    mutating func appendUInt16(_ value: UInt16) {
+        append(UInt8(value & 0xFF))
+        append(UInt8((value >> 8) & 0xFF))
+    }
+    mutating func appendUInt32(_ value: UInt32) {
+        append(UInt8(value & 0xFF))
+        append(UInt8((value >> 8) & 0xFF))
+        append(UInt8((value >> 16) & 0xFF))
+        append(UInt8((value >> 24) & 0xFF))
+    }
+}
