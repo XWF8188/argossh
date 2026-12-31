@@ -2246,14 +2246,27 @@ struct AIHistoryView: View {
             && collapsedGroupIDs.contains(group.id)
     }
 
-    private func toggleCollapsed(_ group: AIHistoryGrouping.Group) {
+    private func setCollapsed(_ group: AIHistoryGrouping.Group, _ collapsed: Bool) {
         var next = collapsedGroupIDs
-        if next.contains(group.id) {
-            next.remove(group.id)
-        } else {
+        if collapsed {
             next.insert(group.id)
+        } else {
+            next.remove(group.id)
         }
         collapsedGroupIDsRaw = next.sorted().joined(separator: ",")
+    }
+
+    /// 原生 List 可折叠 Section 的展开绑定；搜索时强制展开，
+    /// 搜索中的点按不改保存的折叠状态。
+    private func expandedBinding(
+        _ group: AIHistoryGrouping.Group) -> Binding<Bool> {
+        Binding(
+            get: { !isCollapsed(group) },
+            set: { expanded in
+                guard search.trimmingCharacters(in: .whitespaces).isEmpty
+                else { return }
+                setCollapsed(group, !expanded)
+            })
     }
 
     private func togglePin(_ conversation: AIConversation) {
@@ -2277,26 +2290,43 @@ struct AIHistoryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: GlassTheme.cardSpacing) {
-                    if groups.isEmpty {
-                        GlassCard {
-                            Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
-                                .foregroundStyle(GlassTheme.readableSecondary)
-                        }
+            // 原生 List 可折叠 Section：分类标题整行由系统处理点按，
+            // 不再依赖 ScrollView 里的自定义手势。
+            List {
+                if groups.isEmpty {
+                    GlassCard {
+                        Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
+                            .foregroundStyle(GlassTheme.readableSecondary)
                     }
-                    ForEach(groups) { group in
-                        VStack(spacing: GlassTheme.cardSpacing) {
-                            sectionTitle(group)
-                            if !isCollapsed(group) {
-                                ForEach(group.conversations) { row($0, tag: group.tag) }
-                            }
+                    .listRowInsets(EdgeInsets(
+                        top: 6, leading: GlassTheme.pagePadding,
+                        bottom: 6, trailing: GlassTheme.pagePadding))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+                ForEach(groups) { group in
+                    Section(isExpanded: expandedBinding(group)) {
+                        ForEach(group.conversations) { conversation in
+                            row(conversation, tag: group.tag)
+                                .listRowInsets(EdgeInsets(
+                                    top: 6, leading: GlassTheme.pagePadding,
+                                    bottom: 6, trailing: GlassTheme.pagePadding))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                         }
+                    } header: {
+                        sectionTitle(group)
+                            .listRowInsets(EdgeInsets(
+                                top: 6, leading: GlassTheme.pagePadding,
+                                bottom: 6, trailing: GlassTheme.pagePadding))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .textCase(nil)
                     }
                 }
-                .padding(.horizontal, GlassTheme.pagePadding)
-                .padding(.vertical, GlassTheme.cardSpacing)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .glassPage()
             .navigationTitle(L10n.t("chat.history", language))
             .navigationBarTitleDisplayMode(.inline)
@@ -2344,32 +2374,16 @@ struct AIHistoryView: View {
                 .foregroundStyle(GlassTheme.accent)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            Image(systemName: "chevron.down")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(GlassTheme.accent)
-                .frame(width: 28, height: 44)
-                .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
         }
         .padding(.horizontal, GlassTheme.cardPadding)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
-        // 整块分类标题都是感应区：透明覆盖层铺满玻璃面，
-        // 不只文字和箭头可点。
-        .overlay {
-            Color.clear
-                .contentShape(RoundedRectangle(
-                    cornerRadius: GlassTheme.cardRadius, style: .continuous))
-                .onTapGesture { toggleCollapsed(group) }
-                .accessibilityHidden(true)
-        }
         .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(group.title)
         .accessibilityValue(L10n.t(isCollapsed(group)
                                    ? "chat.history.expand" : "chat.history.collapse",
                                    language))
-        .accessibilityAction { toggleCollapsed(group) }
     }
 
     private func row(_ conversation: AIConversation,
@@ -2411,7 +2425,7 @@ struct AIHistoryView: View {
                 dismiss()
             }
         }
-        // 卡片列表非 List，无左滑；长按菜单重命名/删除（删除按钮仍在行内）
+        // 长按菜单置顶/重命名/删除（删除按钮仍在行内）
         .contextMenu {
             Button { togglePin(conversation) } label: {
                 Label(L10n.t(conversation.isPinned ? "chat.unpin" : "chat.pin",
