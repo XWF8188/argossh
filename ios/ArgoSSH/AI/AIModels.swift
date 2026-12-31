@@ -315,7 +315,7 @@ extension AIChatSettings {
 
 enum AIMessageRole: String, Codable { case user, assistant, tool, system }
 
-struct AIAttachment: Identifiable, Codable, Equatable {
+struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
     enum Kind: String, Codable { case image, file, video }
     var id: UUID = UUID()
     var kind: Kind
@@ -334,6 +334,11 @@ struct AIAttachment: Identifiable, Codable, Equatable {
     /// 全部要发给视觉模型的图片 base64（单图 + 帧图/页图）
     var visualBase64s: [String] {
         (base64.map { [$0] } ?? []) + frameBase64s
+    }
+
+    /// 视觉图 base64 字符总量（附件总量上限检查用）
+    var visualBase64Chars: Int {
+        (base64?.count ?? 0) + frameBase64s.reduce(0) { $0 + $1.count }
     }
 
     init(id: UUID = UUID(), kind: Kind, name: String,

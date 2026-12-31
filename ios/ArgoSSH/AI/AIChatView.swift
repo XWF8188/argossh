@@ -1439,7 +1439,7 @@ struct AIChatView: View {
         .sheet(isPresented: $showCamera) {
             AICameraPicker { image in
                 if let att = AIAttachmentLoader.imageAttachment(image, name: "camera.jpg") {
-                    attachments.append(att)
+                    appendAttachment(att)
                 }
             }
             .ignoresSafeArea()
@@ -1485,12 +1485,20 @@ struct AIChatView: View {
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let image = AIAvatarImageCache.image(for: data),
-                   let att = AIAttachmentLoader.imageAttachment(image) {
-                    attachments.append(att)
+                attachmentProcessingCount += 1
+                defer {
+                    attachmentProcessingCount -= 1
+                    photoItem = nil
                 }
-                photoItem = nil
+                guard let data = try? await item.loadTransferable(type: Data.self)
+                else { return }
+                // 解码/缩放放后台，不卡主线程
+                let att = await Task.detached(priority: .userInitiated) {
+                    UIImage(data: data).flatMap {
+                        AIAttachmentLoader.imageAttachment($0)
+                    }
+                }.value
+                if let att { appendAttachment(att) }
             }
         }
         .onChange(of: videoItem) { _, item in
@@ -1505,6 +1513,13 @@ struct AIChatView: View {
                     attachmentError = L10n.cf("chat.attach.videoFailed", "video.mov")
                     return
                 }
+                if AIAttachmentLimits.exceedsLimit(
+                    size: data.count, limit: AIAttachmentLimits.maxVideoBytes) {
+                    attachmentError = AIAttachmentContentError.fileTooLarge(
+                        "video.mov", data.count,
+                        AIAttachmentLimits.maxVideoBytes).localizedDescription
+                    return
+                }
                 let url = FileManager.default.temporaryDirectory
                     .appendingPathComponent("argossh-video-\(UUID().uuidString).mov")
                 do {
@@ -1512,7 +1527,7 @@ struct AIChatView: View {
                     // 真实抽帧 + 音轨转写；失败明确报错，不生成占位附件
                     let att = try await AIAttachmentLoader.videoAttachment(
                         url: url, name: "video.mov", previewPath: url.path)
-                    attachments.append(att)
+                    appendAttachment(att)
                 } catch {
                     attachmentError = error.localizedDescription
                 }
@@ -2018,6 +2033,16 @@ struct AIChatView: View {
         }
     }
 
+    /// 附件追加统一入口：数量/视觉图总量超限明确提示，不静默丢弃。
+    private func appendAttachment(_ att: AIAttachment) {
+        guard AIAttachmentLimits.canAppend(existing: attachments, new: att) else {
+            attachmentError = L10n.cf("chat.attach.tooMany",
+                                      AIAttachmentLimits.maxAttachmentsPerMessage)
+            return
+        }
+        attachments.append(att)
+    }
+
     private var attachMenuButton: some View {
         Menu {
             Button {
@@ -2027,7 +2052,7 @@ struct AIChatView: View {
                         defer { attachmentProcessingCount -= 1 }
                         for url in urls {
                             do {
-                                attachments.append(
+                                appendAttachment(
                                     try await AIAttachmentLoader.fileAttachmentAsync(url: url))
                             } catch {
                                 attachmentError = error.localizedDescription

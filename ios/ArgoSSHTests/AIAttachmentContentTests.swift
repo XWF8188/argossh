@@ -90,6 +90,90 @@ final class AIAttachmentContentTests: XCTestCase {
         XCTAssertFalse(AIAttachmentLoader.looksLikeText(Data()))
     }
 
+    // MARK: UTF-16 回归（带 BOM 文本含 NUL，不判二进制）
+
+    func testUTF16TextAccepted() {
+        var data = Data([0xFF, 0xFE])
+        data.append("你好世界".data(using: .utf16LittleEndian)!)
+        XCTAssertTrue(AIAttachmentLoader.looksLikeText(data))
+        XCTAssertEqual(AIAttachmentLoader.decodeText(data), "你好世界")
+    }
+
+    // MARK: 上限
+
+    func testAttachmentLimits() {
+        XCTAssertTrue(AIAttachmentLimits.exceedsLimit(
+            size: AIAttachmentLimits.maxFileBytes + 1,
+            limit: AIAttachmentLimits.maxFileBytes))
+        XCTAssertFalse(AIAttachmentLimits.exceedsLimit(
+            size: AIAttachmentLimits.maxFileBytes,
+            limit: AIAttachmentLimits.maxFileBytes))
+        let small = AIAttachment(kind: .image, name: "a.jpg", base64: "aGVsbG8=")
+        XCTAssertTrue(AIAttachmentLimits.canAppend(existing: [], new: small))
+        let full = Array(repeating: small,
+                         count: AIAttachmentLimits.maxAttachmentsPerMessage)
+        XCTAssertFalse(AIAttachmentLimits.canAppend(existing: full, new: small))
+        let huge = AIAttachment(
+            kind: .video, name: "v.mov",
+            frameBase64s: [String(repeating: "A",
+                                  count: AIAttachmentLimits.maxVisualBase64Chars + 1)])
+        XCTAssertFalse(AIAttachmentLimits.canAppend(existing: [], new: huge))
+        XCTAssertEqual(AIAttachmentLoader.cappedTranscript(
+            String(repeating: "字", count: AIAttachmentLimits.maxTranscriptChars + 10)
+        ).count > AIAttachmentLimits.maxTranscriptChars, true)
+    }
+
+    // MARK: zip 敏感文件跳过
+
+    func testSensitiveZipEntriesSkipped() {
+        for name in [".env", "config/.env.production", "certs/server.pem",
+                     "keys/id_rsa", "app/credentials.json", "a/my_secret.txt",
+                     "b/passwords.txt", "c/api_token.txt", "d/private.key"] {
+            XCTAssertTrue(AIAttachmentLoader.isSensitiveZipEntry(name), name)
+        }
+        for name in ["readme.txt", "src/main.swift", "docs/report.md"] {
+            XCTAssertFalse(AIAttachmentLoader.isSensitiveZipEntry(name), name)
+        }
+        let zip = Self.makeZip(entries: [
+            (name: ".env", data: Data("SECRET_SHOULD_NOT_LEAK=1".utf8), deflate: false),
+            (name: "readme.txt", data: Data("正常文本".utf8), deflate: false),
+        ])
+        let att = AIAttachmentLoader.zipAttachment(data: zip, name: "bundle.zip")
+        XCTAssertTrue(att.textContent?.contains(".env") == true)
+        XCTAssertFalse(att.textContent?.contains("SECRET_SHOULD_NOT_LEAK") == true)
+        XCTAssertTrue(att.textContent?.contains("正常文本") == true)
+        XCTAssertTrue(att.note?.contains("已跳过") == true)
+    }
+
+    // MARK: xlsx 数值单元格 / pptx 页序
+
+    func testXLSXNumericCellsAndPPTXSlideOrder() {
+        let sheet = """
+        <worksheet><sheetData><row><c><v>42.5</v></c>\
+        <c t="inlineStr"><is><t>标签</t></is></c></row></sheetData></worksheet>
+        """
+        let xlsx = Self.makeZip(entries: [
+            (name: "xl/worksheets/sheet1.xml", data: Data(sheet.utf8), deflate: true),
+        ])
+        let xlsxText = AIAttachmentLoader.extractOfficeText(data: xlsx, ext: "xlsx")
+        XCTAssertTrue(xlsxText?.contains("42.5") == true)
+        XCTAssertTrue(xlsxText?.contains("标签") == true)
+
+        func slide(_ text: String) -> Data {
+            Data("<p:sld><a:t>\(text)</a:t></p:sld>".utf8)
+        }
+        let pptx = Self.makeZip(entries: [
+            (name: "ppt/slides/slide10.xml", data: slide("第十页"), deflate: false),
+            (name: "ppt/slides/slide2.xml", data: slide("第二页"), deflate: false),
+            (name: "ppt/slides/slide1.xml", data: slide("第一页"), deflate: false),
+        ])
+        let pptxText = AIAttachmentLoader.extractOfficeText(data: pptx, ext: "pptx") ?? ""
+        let first = pptxText.range(of: "第一页")!.lowerBound
+        let second = pptxText.range(of: "第二页")!.lowerBound
+        let tenth = pptxText.range(of: "第十页")!.lowerBound
+        XCTAssertTrue(first < second && second < tenth)
+    }
+
     // MARK: 测试用最小 zip 构造（CRC 置 0，读取器不校验 CRC）
 
     private static func makeZip(

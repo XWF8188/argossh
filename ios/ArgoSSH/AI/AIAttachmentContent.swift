@@ -9,11 +9,43 @@ import Compression
 //
 // 原则：能识别的内容真实随消息发给模型（帧图走视觉通道、文本走
 // textContent/transcript）；识别不了的明确写明无法识别及原因，
-// 不写占位冒充已发送。全部异步处理，不阻塞主线程。
+// 不写占位冒充已发送。同步解析在后台任务执行，不阻塞主线程；
+// 单文件/数量/总量都有上限，解析边抽边截断，防大文件 OOM。
+
+/// 附件上限（互审 P1）：超限明确报错，不整份硬扛进内存。
+enum AIAttachmentLimits {
+    /// 普通文件单文件上限（解析需整份读入）
+    static let maxFileBytes = 50_000_000
+    /// 视频单文件上限（只抽帧/导出音频，不整份解析）
+    static let maxVideoBytes = 200_000_000
+    /// 一条消息最多附件数
+    static let maxAttachmentsPerMessage = 10
+    /// 一条消息全部视觉图 base64 字符总量上限（约 9MB 图片数据）
+    static let maxVisualBase64Chars = 12_000_000
+    /// 注入文本上限
+    static let maxTextChars = 60_000
+    /// 转写文本上限
+    static let maxTranscriptChars = 20_000
+    /// zip 条目数上限
+    static let maxZipEntries = 2_000
+    /// zip/Office 累计解压抽取上限
+    static let maxExtractedBytes = 5_000_000
+
+    static func exceedsLimit(size: Int, limit: Int) -> Bool { size > limit }
+
+    /// 追加附件前检查数量与视觉图总量；超限返回 false 由 UI 提示。
+    static func canAppend(existing: [AIAttachment], new: AIAttachment) -> Bool {
+        guard existing.count < maxAttachmentsPerMessage else { return false }
+        let total = existing.reduce(0) { $0 + $1.visualBase64Chars }
+            + new.visualBase64Chars
+        return total <= maxVisualBase64Chars
+    }
+}
 
 enum AIAttachmentContentError: LocalizedError {
     case videoFramesFailed(String)
     case fileUnreadable(String)
+    case fileTooLarge(String, Int, Int)
 
     var errorDescription: String? {
         switch self {
@@ -21,8 +53,17 @@ enum AIAttachmentContentError: LocalizedError {
             return L10n.cf("chat.attach.videoFailed", name)
         case .fileUnreadable(let name):
             return L10n.cf("chat.attach.fileFailed", name)
+        case .fileTooLarge(let name, let size, let limit):
+            return L10n.cf("chat.attach.tooLarge", name,
+                           size / 1_000_000, limit / 1_000_000)
         }
     }
+}
+
+/// 转写结果：失败带准确原因，note 文案与实际状态一致。
+struct AITranscriptionResult {
+    var text: String?
+    var failureReason: String?
 }
 
 extension AIAttachmentLoader {
@@ -44,6 +85,12 @@ extension AIAttachmentLoader {
     /// 抽帧失败直接抛错由 UI 提示，不生成占位附件。
     static func videoAttachment(url: URL, name: String,
                                 previewPath: String?) async throws -> AIAttachment {
+        if let size = fileSize(at: url),
+           AIAttachmentLimits.exceedsLimit(
+               size: size, limit: AIAttachmentLimits.maxVideoBytes) {
+            throw AIAttachmentContentError.fileTooLarge(
+                name, size, AIAttachmentLimits.maxVideoBytes)
+        }
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
         let seconds = CMTimeGetSeconds(duration)
@@ -58,14 +105,21 @@ extension AIAttachmentLoader {
         generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
 
         var frames: [String] = []
+        var framesChars = 0
         for index in 0..<frameCount {
+            try Task.checkCancellation()
             // 均匀采样，避开首尾黑帧：5% … 95%
             let fraction = frameCount == 1 ? 0.5
                 : 0.05 + 0.9 * Double(index) / Double(frameCount - 1)
             let time = CMTime(seconds: seconds * fraction, preferredTimescale: 600)
             if let cgImage = try? await generator.image(at: time).image,
                let data = UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.75) {
-                frames.append(data.base64EncodedString())
+                let encoded = data.base64EncodedString()
+                // 帧图总量封顶：超限的帧不再追加，note 里如实写实际帧数
+                guard framesChars + encoded.count
+                        <= AIAttachmentLimits.maxVisualBase64Chars else { break }
+                frames.append(encoded)
+                framesChars += encoded.count
             }
         }
         guard !frames.isEmpty else {
@@ -77,13 +131,14 @@ extension AIAttachmentLoader {
         let audioTracks = try? await asset.loadTracks(withMediaType: .audio)
         if let audioTracks, !audioTracks.isEmpty {
             if let audioURL = await exportAudio(asset: asset) {
-                transcript = await transcribeAudio(url: audioURL)
+                let result = await transcribeAudio(url: audioURL)
                 try? FileManager.default.removeItem(at: audioURL)
+                transcript = result.text
                 audioNote = transcript == nil
-                    ? "有音轨但本机转写失败，未发送转写文本"
-                    : "音频已本机转写，文本随消息发送"
+                    ? "有音轨但未转写（\(result.failureReason ?? "转写失败")），未发送转写文本"
+                    : "音频已在本机转写（中文 zh-CN），文本随消息发送"
             } else {
-                audioNote = "有音轨但音频导出失败，未发送转写文本"
+                audioNote = "有音轨但音频导出失败或超时，未发送转写文本"
             }
         }
         let note = String(format: "视频时长 %.1f 秒，已抽取 %d 帧关键帧图片随消息发送（按时间顺序）；%@。",
@@ -94,76 +149,147 @@ extension AIAttachmentLoader {
                             durationSeconds: seconds)
     }
 
+    /// 音频导出带 60 秒超时，超时取消导出不无限等。
     private static func exportAudio(asset: AVAsset) async -> URL? {
         guard let session = AVAssetExportSession(
             asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return nil }
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent("argossh-audio-\(UUID().uuidString).m4a")
-        do {
-            try await session.export(to: out, as: .m4a)
-            return out
-        } catch {
-            try? FileManager.default.removeItem(at: out)
-            return nil
+        session.outputURL = out
+        session.outputFileType = .m4a
+        let ok = await withCheckedContinuation { continuation in
+            let gate = ResumeOnceGate<Bool>()
+            session.exportAsynchronously {
+                gate.resume(continuation, returning: session.status == .completed)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+                session.cancelExport()
+                gate.resume(continuation, returning: false)
+            }
         }
+        if ok { return out }
+        try? FileManager.default.removeItem(at: out)
+        return nil
     }
 
-    // MARK: 音频转写（Speech 本机，zh-CN）
+    // MARK: 音频转写（Speech 真本机，zh-CN）
 
-    static func transcribeAudio(url: URL) async -> String? {
+    /// 只走本机识别：设备不支持 on-device 时明说未转写，
+    /// 绝不悄悄把音频发到 Apple 服务器还写「本机转写」。
+    static func transcribeAudio(url: URL) async -> AITranscriptionResult {
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
-        guard status == .authorized,
-              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
-              recognizer.isAvailable else { return nil }
+        guard status == .authorized else {
+            return AITranscriptionResult(text: nil, failureReason: "语音识别未授权")
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
+              recognizer.isAvailable else {
+            return AITranscriptionResult(text: nil, failureReason: "中文语音识别不可用")
+        }
+        guard recognizer.supportsOnDeviceRecognition else {
+            return AITranscriptionResult(
+                text: nil, failureReason: "此设备不支持本机转写，为避免音频外发已跳过")
+        }
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
-        return await withCheckedContinuation { continuation in
-            let gate = ResumeOnceGate()
-            var task: SFSpeechRecognitionTask?
-            task = recognizer.recognitionTask(with: request) { result, error in
-                if let result, result.isFinal {
-                    let text = result.bestTranscription.formattedString
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    gate.resume(continuation, returning: text.isEmpty ? nil : text)
-                } else if error != nil {
-                    gate.resume(continuation, returning: nil)
+        request.requiresOnDeviceRecognition = true
+        let taskBox = RecognitionTaskBox()
+        let result: AITranscriptionResult = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let gate = ResumeOnceGate<AITranscriptionResult>()
+                let task = recognizer.recognitionTask(with: request) { result, error in
+                    if let result, result.isFinal {
+                        let text = result.bestTranscription.formattedString
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        gate.resume(continuation, returning: AITranscriptionResult(
+                            text: text.isEmpty ? nil : cappedTranscript(text),
+                            failureReason: text.isEmpty ? "未识别到语音内容" : nil))
+                    } else if error != nil {
+                        gate.resume(continuation, returning: AITranscriptionResult(
+                            text: nil, failureReason: "本机转写失败"))
+                    }
+                }
+                taskBox.task = task
+                // 超时兜底：长音频转写不无限等
+                DispatchQueue.global().asyncAfter(deadline: .now() + 120) {
+                    task.cancel()
+                    gate.resume(continuation, returning: AITranscriptionResult(
+                        text: nil, failureReason: "本机转写超时"))
                 }
             }
-            // 超时兜底：长音频转写不无限等
-            DispatchQueue.global().asyncAfter(deadline: .now() + 180) {
-                task?.cancel()
-                gate.resume(continuation, returning: nil)
-            }
+        } onCancel: {
+            taskBox.task?.cancel()
         }
+        return result
+    }
+
+    static func cappedTranscript(_ text: String) -> String {
+        guard text.count > AIAttachmentLimits.maxTranscriptChars else { return text }
+        return String(text.prefix(AIAttachmentLimits.maxTranscriptChars))
+            + "\n[转写文本已截断，只发送前 \(AIAttachmentLimits.maxTranscriptChars) 字]"
     }
 
     // MARK: 文件（异步真实识别）
 
     /// 文件附件异步入口：图片/PDF/Office/zip/音频/视频/文本都抽真实内容；
     /// 无法识别的二进制在 note 里明说无法识别，不冒充已发送。
+    /// 同步解析（读文件/PDF/Office/zip/文本）在后台任务执行。
     static func fileAttachmentAsync(url: URL) async throws -> AIAttachment {
         let name = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        // 先查大小再读入：超限明确报错，不整份硬扛进内存
+        let limit = ["mp4", "mov", "m4v"].contains(ext)
+            ? AIAttachmentLimits.maxVideoBytes : AIAttachmentLimits.maxFileBytes
+        if let size = fileSize(at: url),
+           AIAttachmentLimits.exceedsLimit(size: size, limit: limit) {
+            throw AIAttachmentContentError.fileTooLarge(name, size, limit)
+        }
+
+        if ["mp4", "mov", "m4v"].contains(ext) {
+            copyToWorkspace(url: url, name: name)
+            return try await videoAttachment(url: url, name: name, previewPath: url.path)
+        }
+        if ["mp3", "m4a", "wav", "aac", "caf", "flac", "aiff", "amr"].contains(ext) {
+            copyToWorkspace(url: url, name: name)
+            let result = await transcribeAudio(url: url)
+            if let transcript = result.text {
+                return AIAttachment(
+                    kind: .file, name: name, mimeType: mimeType(for: ext),
+                    note: "音频已在本机转写（中文 zh-CN），文本随消息发送。",
+                    transcript: transcript)
+            }
+            return unrecognizedAttachment(
+                name: name, ext: ext, byteCount: fileSize(at: url) ?? 0,
+                reason: "音频未转写（\(result.failureReason ?? "转写失败")）")
+        }
+        // 其余同步解析全部放后台，不阻塞主线程
+        return try await Task.detached(priority: .userInitiated) {
+            try parseFileAttachment(url: url, name: name, ext: ext)
+        }.value
+    }
+
+    /// 后台同步解析：图片/PDF/Office/zip/文本/二进制判定。
+    private static func parseFileAttachment(url: URL, name: String,
+                                            ext: String) throws -> AIAttachment {
         let data: Data
         do { data = try Data(contentsOf: url) } catch {
             throw AIAttachmentContentError.fileUnreadable(name)
         }
+        if AIAttachmentLimits.exceedsLimit(
+            size: data.count, limit: AIAttachmentLimits.maxFileBytes) {
+            throw AIAttachmentContentError.fileTooLarge(
+                name, data.count, AIAttachmentLimits.maxFileBytes)
+        }
         copyToWorkspace(url: url, name: name)
-        let ext = url.pathExtension.lowercased()
 
         let imageExts = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff"]
         if imageExts.contains(ext), let image = UIImage(data: data),
            let att = imageAttachment(image, name: name) {
             return att
-        }
-        if ["mp4", "mov", "m4v"].contains(ext) {
-            return try await videoAttachment(url: url, name: name, previewPath: url.path)
         }
         if ext == "pdf" {
             return pdfAttachment(data: data, name: name)
@@ -181,22 +307,20 @@ extension AIAttachmentLoader {
         if ext == "zip" {
             return zipAttachment(data: data, name: name)
         }
-        if ["mp3", "m4a", "wav", "aac", "caf", "flac", "aiff", "amr"].contains(ext) {
-            if let transcript = await transcribeAudio(url: url) {
-                return AIAttachment(
-                    kind: .file, name: name, mimeType: mimeType(for: ext),
-                    note: "音频已本机转写，文本随消息发送。",
-                    transcript: transcript)
+        if looksLikeText(data), let text = decodeText(data),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // UTF-16 文本含 NUL 字节，解码后文本本身不含 \0 才算文本
+            if !text.contains("\0") {
+                return AIAttachment(kind: .file, name: name, mimeType: "text/plain",
+                                    textContent: cappedText(text, byteCount: data.count))
             }
-            return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
-                                          reason: "音频本机转写失败（权限、格式或无语音内容）")
-        }
-        if looksLikeText(data), let text = decodeText(data), !text.contains("\0") {
-            return AIAttachment(kind: .file, name: name, mimeType: "text/plain",
-                                textContent: cappedText(text, byteCount: data.count))
         }
         return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
                                       reason: "二进制格式无可用解析器")
+    }
+
+    static func fileSize(at url: URL) -> Int? {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
     }
 
     private static func unrecognizedAttachment(name: String, ext: String,
@@ -207,18 +331,22 @@ extension AIAttachmentLoader {
     }
 
     private static func cappedText(_ text: String, byteCount: Int) -> String {
-        var content = String(text.prefix(60_000))
-        if text.count > 60_000 {
+        var content = String(text.prefix(AIAttachmentLimits.maxTextChars))
+        if text.count > AIAttachmentLimits.maxTextChars {
             content += "\n" + L10n.cf("extras.attachment.truncated", byteCount, text.count)
         }
         return content
     }
 
-    /// 二进制粗判：前 8KB 里 NUL 或控制字符占比过高就不当文本，
+    /// 二进制粗判：前 8KB 里控制字符占比过高就不当文本，
     /// 免得 GB18030 把任意字节解成乱码冒充文本内容。
+    /// 带 BOM 的 UTF-16 文本含大量 NUL，单独放行走 UTF-16 解码。
     static func looksLikeText(_ data: Data) -> Bool {
         let sample = data.prefix(8192)
         guard !sample.isEmpty else { return false }
+        if sample.starts(with: [0xFF, 0xFE]) || sample.starts(with: [0xFE, 0xFF]) {
+            return true
+        }
         var bad = 0
         for byte in sample {
             if byte == 0 { return false }
@@ -246,21 +374,39 @@ extension AIAttachmentLoader {
     static func pdfAttachment(data: Data, name: String) -> AIAttachment {
         guard let doc = PDFDocument(data: data) else {
             return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
-                                          reason: "PDF 打开失败（可能加密或损坏）")
+                                          reason: "PDF 打开失败（可能损坏）")
         }
-        var texts: [String] = []
+        if doc.isLocked {
+            return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
+                                          reason: "PDF 已加密锁定，无法识别内容")
+        }
+        // 边抽边截断：累计到上限即停，不全拼接后再截
+        var joined = ""
+        var truncated = false
         for index in 0..<doc.pageCount {
-            if let pageText = doc.page(at: index)?.string,
-               !pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                texts.append("[第 \(index + 1) 页]\n\(pageText)")
+            guard let pageText = doc.page(at: index)?.string,
+                  !pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+            let piece = "[第 \(index + 1) 页]\n\(pageText)"
+            if joined.count + piece.count > AIAttachmentLimits.maxTextChars {
+                joined += String(piece.prefix(
+                    max(0, AIAttachmentLimits.maxTextChars - joined.count)))
+                truncated = true
+                break
             }
+            if !joined.isEmpty { joined += "\n\n" }
+            joined += piece
         }
-        let joined = texts.joined(separator: "\n\n")
         if joined.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20 {
+            var content = joined
+            if truncated {
+                content += "\n" + L10n.cf("extras.attachment.truncated",
+                                          data.count, joined.count)
+            }
             return AIAttachment(
                 kind: .file, name: name, mimeType: "application/pdf",
-                textContent: cappedText(joined, byteCount: data.count),
-                note: "PDF 共 \(doc.pageCount) 页，已抽取文本随消息发送。")
+                textContent: content,
+                note: "PDF 共 \(doc.pageCount) 页，已抽取文本随消息发送\(truncated ? "（超长已截断）" : "")。")
         }
         // 扫描件无文本层：渲染前几页为图片走视觉通道
         var frames: [String] = []
@@ -289,52 +435,72 @@ extension AIAttachmentLoader {
 
     static func extractOfficeText(data: Data, ext: String) -> String? {
         guard let entries = AIZipReader.entries(in: data) else { return nil }
-        let wanted: [String]
+        var wanted: [String]
         switch ext {
         case "docx": wanted = ["word/document.xml"]
-        case "xlsx": wanted = ["xl/sharedStrings.xml"]
+        case "xlsx":
+            // 共享字符串 + 各工作表（数值单元格 <v> 在工作表里），按表序
+            wanted = ["xl/sharedStrings.xml"] + entries.map(\.name)
+                .filter { $0.hasPrefix("xl/worksheets/") && $0.hasSuffix(".xml") }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         case "pptx":
+            // 按幻灯片页号排序，slide2 在 slide10 前
             wanted = entries.map(\.name)
                 .filter { $0.hasPrefix("ppt/slides/slide") && $0.hasSuffix(".xml") }
-                .sorted()
+                .sorted { slideNumber($0) < slideNumber($1) }
         default: return nil
         }
-        var parts: [String] = []
+        var joined = ""
+        var extractedBytes = 0
         for entryName in wanted {
+            if joined.count >= AIAttachmentLimits.maxTextChars { break }
             guard let entry = entries.first(where: { $0.name == entryName }),
+                  extractedBytes + entry.uncompressedSize
+                    <= AIAttachmentLimits.maxExtractedBytes,
                   let xmlData = AIZipReader.extract(entry, from: data),
                   let xml = String(data: xmlData, encoding: .utf8) else { continue }
-            let text = extractXMLText(xml)
-            if !text.isEmpty { parts.append(text) }
-        }
-        if ext == "xlsx" {
-            // 单元格内联字符串（inlineStr）不在 sharedStrings 里，一并抽
-            for entry in entries where entry.name.hasPrefix("xl/worksheets/")
-                && entry.name.hasSuffix(".xml") {
-                guard let xmlData = AIZipReader.extract(entry, from: data),
-                      let xml = String(data: xmlData, encoding: .utf8) else { continue }
-                let text = extractXMLText(xml)
-                if !text.isEmpty { parts.append(text) }
+            extractedBytes += entry.uncompressedSize
+            // xlsx 工作表同时抽 <t> 与数值 <v>；其余只抽 <t>
+            let text = extractXMLText(
+                xml, includeValues: ext == "xlsx" && entryName.hasPrefix("xl/worksheets/"),
+                limit: AIAttachmentLimits.maxTextChars - joined.count)
+            if !text.isEmpty {
+                if !joined.isEmpty { joined += "\n" }
+                joined += text
             }
         }
-        let joined = parts.joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return joined.isEmpty ? nil : joined
+        let trimmed = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// 抽 XML 里所有 <*:t> 文本节点（docx w:t / xlsx t / pptx a:t 通用）。
-    static func extractXMLText(_ xml: String) -> String {
-        let pattern = "<(?:[A-Za-z0-9_]+:)?t(?:\\s[^>]*)?>(.*?)</(?:[A-Za-z0-9_]+:)?t>"
+    private static func slideNumber(_ name: String) -> Int {
+        let digits = name.filter(\.isNumber)
+        return Int(digits) ?? 0
+    }
+
+    /// 抽 XML 里所有 <*:t> 文本节点（docx w:t / xlsx t / pptx a:t 通用）；
+    /// includeValues 时一并抽数值单元格 <v>。边抽边截断到 limit。
+    static func extractXMLText(_ xml: String, includeValues: Bool = false,
+                               limit: Int = AIAttachmentLimits.maxTextChars) -> String {
+        let tags = includeValues ? "(?:t|v)" : "t"
+        let pattern = "<(?:[A-Za-z0-9_]+:)?\(tags)(?:\\s[^>]*)?>(.*?)</(?:[A-Za-z0-9_]+:)?\(tags)>"
         guard let regex = try? NSRegularExpression(
             pattern: pattern, options: [.dotMatchesLineSeparators]) else { return "" }
         let range = NSRange(xml.startIndex..., in: xml)
-        var pieces: [String] = []
-        regex.enumerateMatches(in: xml, range: range) { match, _, _ in
+        var joined = ""
+        regex.enumerateMatches(in: xml, range: range) { match, _, stop in
             guard let match, match.numberOfRanges > 1,
                   let pieceRange = Range(match.range(at: 1), in: xml) else { return }
-            pieces.append(unescapeXML(String(xml[pieceRange])))
+            let piece = unescapeXML(String(xml[pieceRange]))
+            if joined.count + piece.count + 1 > limit {
+                joined += String(piece.prefix(max(0, limit - joined.count)))
+                stop.pointee = true
+                return
+            }
+            if !joined.isEmpty { joined += "\n" }
+            joined += piece
         }
-        return pieces.joined(separator: "\n")
+        return joined
     }
 
     private static func unescapeXML(_ text: String) -> String {
@@ -368,10 +534,24 @@ extension AIAttachmentLoader {
 
     // MARK: zip
 
+    /// zip 内敏感文件名：只列名不抽内容，防凭据被主动抽进模型上下文。
+    static func isSensitiveZipEntry(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        let base = (lower as NSString).lastPathComponent
+        if base == ".env" || base.hasPrefix(".env.") { return true }
+        let sensitiveExts = ["pem", "key", "p12", "pfx", "keystore", "jks"]
+        if sensitiveExts.contains((base as NSString).pathExtension) { return true }
+        let markers = ["id_rsa", "id_ed25519", "id_ecdsa", "credentials",
+                       "secret", "password", "passwd", "token", "private_key",
+                       "privatekey", "api_key", "apikey", "access_key", ".aws/",
+                       ".ssh/", "auth.json", "service-account"]
+        return markers.contains { lower.contains($0) }
+    }
+
     static func zipAttachment(data: Data, name: String) -> AIAttachment {
         guard let entries = AIZipReader.entries(in: data) else {
             return unrecognizedAttachment(name: name, ext: "zip", byteCount: data.count,
-                                          reason: "zip 目录解析失败（可能损坏或加密）")
+                                          reason: "zip 目录解析失败（可能损坏、加密或条目过多）")
         }
         let files = entries.filter { !$0.name.hasSuffix("/") }
         var content = "[zip 目录，共 \(files.count) 个文件]\n"
@@ -379,39 +559,60 @@ extension AIAttachmentLoader {
                 .joined(separator: "\n")
         if files.count > 200 { content += "\n…其余 \(files.count - 200) 个文件未列出" }
 
+        // 不主动抽配置文件类（env/conf/plist 可能含凭据）
         let textExts: Set<String> = ["txt", "md", "json", "csv", "log", "xml", "html",
-                                     "htm", "yaml", "yml", "ini", "conf", "cfg", "sh",
+                                     "htm", "yaml", "yml", "sh",
                                      "py", "js", "ts", "swift", "kt", "java", "c", "h",
-                                     "cpp", "css", "sql", "toml", "env", "plist"]
+                                     "cpp", "css", "sql", "toml"]
         var extracted = 0
+        var skippedSensitive = 0
+        var extractedBytes = 0
         for entry in files {
+            if isSensitiveZipEntry(entry.name) {
+                skippedSensitive += 1
+                continue
+            }
             let ext = (entry.name as NSString).pathExtension.lowercased()
             guard textExts.contains(ext), entry.uncompressedSize <= 200_000,
-                  content.count < 55_000,
+                  extractedBytes + entry.uncompressedSize
+                    <= AIAttachmentLimits.maxExtractedBytes,
+                  content.count < AIAttachmentLimits.maxTextChars - 1_000,
                   let entryData = AIZipReader.extract(entry, from: data),
                   looksLikeText(entryData),
                   let text = decodeText(entryData) else { continue }
-            content += "\n\n[zip 内文件 \(entry.name)]\n\(text)"
+            extractedBytes += entry.uncompressedSize
+            let room = AIAttachmentLimits.maxTextChars - content.count
+            content += "\n\n[zip 内文件 \(entry.name)]\n"
+                + String(text.prefix(max(0, room - entry.name.count - 16)))
             extracted += 1
+        }
+        var note = "zip 已列目录并抽取其中 \(extracted) 个文本文件内容随消息发送；包内二进制文件未发送。"
+        if skippedSensitive > 0 {
+            note += "其中 \(skippedSensitive) 个疑似敏感文件（如密钥/凭据）已跳过，只列文件名未抽内容。"
         }
         return AIAttachment(
             kind: .file, name: name, mimeType: "application/zip",
             textContent: cappedText(content, byteCount: data.count),
-            note: "zip 已列目录并抽取其中 \(extracted) 个文本文件内容随消息发送；包内二进制文件未发送。")
+            note: note)
     }
 }
 
-/// continuation 只 resume 一次的闸门（转写回调与超时竞态）。
-private final class ResumeOnceGate: @unchecked Sendable {
+/// continuation 只 resume 一次的闸门（回调与超时竞态）。
+private final class ResumeOnceGate<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
-    func resume(_ continuation: CheckedContinuation<String?, Never>, returning value: String?) {
+    func resume(_ continuation: CheckedContinuation<Value, Never>, returning value: Value) {
         lock.lock()
         defer { lock.unlock() }
         guard !done else { return }
         done = true
         continuation.resume(returning: value)
     }
+}
+
+/// 转写任务引用盒（取消时从外部停任务）。
+private final class RecognitionTaskBox: @unchecked Sendable {
+    var task: SFSpeechRecognitionTask?
 }
 
 // MARK: - 最小 zip 读取（中央目录 + stored/deflate）
@@ -442,8 +643,11 @@ enum AIZipReader {
         }
         guard let eocd = eocdOffset else { return nil }
         let total = Int(readUInt16(data, eocd + 10))
+        // 条目数上限：防恶意/异常 zip 撑爆内存
+        guard total <= AIAttachmentLimits.maxZipEntries else { return nil }
         var offset = Int(readUInt32(data, eocd + 16))
         var result: [AIZipEntry] = []
+        result.reserveCapacity(total)
         for _ in 0..<total {
             guard offset + 46 <= data.count,
                   readUInt32(data, offset) == 0x0201_4b50 else { return nil }
