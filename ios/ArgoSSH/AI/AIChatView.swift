@@ -923,6 +923,15 @@ final class AIChatScrollFollowState {
     var lastDistanceFromBottom: Double = 0
     var coalescer = AIScrollCoalescer()
     var landingRetryTask: Task<Void, Never>?
+    /// 定时钉底任务：生成中每 100ms 独立节拍把镜头钉到底部，
+    /// 不依赖 token 触发/锚底/距底读数。生成结束/切会话/视图
+    /// 消失即停。
+    var pinTask: Task<Void, Never>?
+    /// 钉底代次：stop/start 递增，旧任务醒来凭代次作废，
+    /// 不误清新任务引用（停钉后立刻新一轮生成时）。
+    var pinGeneration = 0
+    /// 上次钉底时的内容签名：签名变化一律再钉，不信距底低报。
+    var lastPinnedSignature: Int?
     /// 本轮用户滚动是否实际位移过（拖动/惯性）：纯 tracking 按住
     /// 未移动不算，停稳时不做跟随判定；拖动后按住再松手仍判定。
     var userDisplacedSinceSettle = false
@@ -1047,6 +1056,7 @@ struct AIChatView: View {
     /// 并重建 ScrollView 清掉残留偏移；历史会话重建后由
     /// onAppear/defaultScrollAnchor 定位到底部，空会话定位顶部。
     private func resetScrollState() {
+        stopPinTimer()
         scrollFollow.generation += 1
         scrollFollow.landingRetryTask?.cancel()
         scrollFollow.landingRetryTask = nil
@@ -1110,6 +1120,58 @@ struct AIChatView: View {
                 scrollToBottomImmediate(proxy, force: trailing.force)
             }
         }
+    }
+
+    /// 定时钉底（主跟随通道）：生成中每 100ms 一拍，无动画滚到
+    /// 底部锚点。真机证明 sizeChanges 锚底+签名触发手动滚底仍
+    /// 跟不上——两者都依赖距底读数与 LazyVStack 估算高度，落点
+    /// 偏短后没有持续纠正。定时节拍独立于 token 到达，不被
+    /// 高频 delta 重置/取消；每拍复查跟随意图，手动上滑关
+    /// 跟随或手指滚动中立即停钉，滑回底部恢复后自动续钉。
+    /// 程序滚动只触发 animating/idle 阶段，不关跟随。锚底保留
+    /// 为辅助（同目标无动画，不打架），钉底负责强保证。
+    private func startPinTimer(_ proxy: ScrollViewProxy) {
+        guard scrollFollow.pinTask == nil else { return }
+        let state = scrollFollow
+        let generation = state.generation
+        state.pinGeneration += 1
+        let pinGeneration = state.pinGeneration
+        let sessionID = sessions.currentID
+        state.pinTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: AIScrollBottomLogic.pinIntervalMs * 1_000_000)
+                guard !Task.isCancelled,
+                      generation == state.generation,
+                      pinGeneration == state.pinGeneration,
+                      sessionID == sessions.currentID else { break }
+                let generating = engine.isStreaming || engine.isCompacting
+                guard generating else { break }
+                guard AIScrollBottomLogic.shouldPinToBottom(
+                    isGenerating: generating,
+                    followBottom: state.followBottom,
+                    userScrolling: state.userScrolling,
+                    contentFits: scrollContentFits,
+                    settlePending: state.settlePending) else { continue }
+                let signature = streamSignature
+                guard AIScrollBottomLogic.shouldExecutePin(
+                    distanceFromBottom: state.lastDistanceFromBottom,
+                    signatureChanged: signature != state.lastPinnedSignature)
+                else { continue }
+                state.lastPinnedSignature = signature
+                proxy.scrollTo("chat-bottom", anchor: .bottom)
+            }
+            if pinGeneration == state.pinGeneration {
+                state.pinTask = nil
+            }
+        }
+    }
+
+    private func stopPinTimer() {
+        scrollFollow.pinGeneration += 1
+        scrollFollow.pinTask?.cancel()
+        scrollFollow.pinTask = nil
+        scrollFollow.lastPinnedSignature = nil
     }
 
     /// 落点校验兜底：懒加载对超长 Markdown 卡高度估算不准，
@@ -1421,15 +1483,22 @@ struct AIChatView: View {
                 }
                 .onChange(of: engine.isStreaming) { _, streaming in
                     // 开始/结束流式时思考指示行增减高度，立即补滚保持
-                    // 贴底；结束后再做落点校验，确保真落底不留半空
+                    // 贴底；生成中启动定时钉底持续跟随，结束停钉并
+                    // 做落点校验，确保真落底不留半空
                     scrollToBottomImmediate(proxy, force: true)
-                    if !streaming {
+                    if streaming {
+                        startPinTimer(proxy)
+                    } else {
+                        if !engine.isCompacting { stopPinTimer() }
                         scheduleLandingRetry(proxy)
                     }
                 }
                 .onChange(of: engine.isCompacting) { _, compacting in
                     scrollToBottomImmediate(proxy, force: true)
-                    if !compacting {
+                    if compacting {
+                        startPinTimer(proxy)
+                    } else {
+                        if !engine.isStreaming { stopPinTimer() }
                         scheduleLandingRetry(proxy)
                     }
                 }
@@ -1437,6 +1506,10 @@ struct AIChatView: View {
                     scrollToBottomImmediate(proxy, force: true)
                 }
                 .onAppear {
+                    // 进会话时已在生成（切回生成中的会话）：续上钉底
+                    if engine.isStreaming || engine.isCompacting {
+                        startPinTimer(proxy)
+                    }
                     if engine.conversation.messages.isEmpty {
                         proxy.scrollTo("chat-top", anchor: .top)
                     } else {
@@ -1455,6 +1528,9 @@ struct AIChatView: View {
                         }
                     }
                 }
+            }
+            .onDisappear {
+                stopPinTimer()
             }
             .onChange(of: sessions.currentID) { _, _ in
                 editingMessageID = nil

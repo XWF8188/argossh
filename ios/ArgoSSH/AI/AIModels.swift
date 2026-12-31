@@ -294,6 +294,32 @@ enum AIScrollBottomLogic {
         followBottom && !userScrolling && distanceFromBottom > 2
     }
 
+    /// 定时钉底节拍（毫秒）：生成中独立于 token 到达持续纠正镜头，
+    /// 不被高频 delta 重置/取消。100ms 足够跟上输出速度，又不逐帧
+    /// 抢滚动位置。
+    static let pinIntervalMs: UInt64 = 100
+
+    /// 定时钉底是否应执行：只在生成中、跟随开、用户未真实滚动
+    /// （拖动/惯性/按住都暂停，不与手指抢位置）、内容超出一屏、
+    /// 停稳判定未待执行时钉。手动上滑关跟随后立即停钉，滑回
+    /// 底部恢复跟随后自动续钉；生成结束/切会话由调用方停定时器。
+    static func shouldPinToBottom(isGenerating: Bool, followBottom: Bool,
+                                  userScrolling: Bool, contentFits: Bool,
+                                  settlePending: Bool) -> Bool {
+        isGenerating && followBottom && !userScrolling
+            && !contentFits && !settlePending
+    }
+
+    /// 本拍是否真滚：宁可多滚不可漏滚。内容签名变了（新 token/
+    /// 思考/工具增长）一律滚，不信距底读数——LazyVStack 估算高度
+    /// 会让距底低报、误判已贴底。签名没变但距底仍超过容差也滚，
+    /// 让懒加载实测高度逐步收敛到真底部；两者皆无才跳过，
+    /// 避免已贴底时无意义重复滚动。
+    static func shouldExecutePin(distanceFromBottom: Double,
+                                 signatureChanged: Bool) -> Bool {
+        signatureChanged || distanceFromBottom > 2
+    }
+
     /// 落点校验是否继续下一次复查：首查（约 120ms）不通过——距底
     /// 已贴底但高度可能还没测准、或用户正滚动条件暂不满足——只要
     /// 跟随仍开就继续约 350ms 复查，不提前放弃；只有跟随被关

@@ -686,6 +686,44 @@ final class AIFeatureTests: XCTestCase {
             followBottom: true, isLastCheck: true))
     }
 
+    func testPinToBottomTimerLogic() {
+        // 生成中+跟随开+用户未滚动+超一屏+无停稳判定：钉
+        XCTAssertTrue(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: false))
+        // 生成结束停钉
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: false, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: false))
+        // 手动上滑关跟随停钉，不强拉
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: false, userScrolling: false,
+            contentFits: false, settlePending: false))
+        // 手指滚动/按住中暂停，不与手势抢位置
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: true,
+            contentFits: false, settlePending: false))
+        // 欢迎区一屏放得下不钉，保持顶锚
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: true, settlePending: false))
+        // 停稳判定待执行让路，轻 flick 不被钉回底部
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: true))
+        // 签名变化一律滚，不信距底低报（估算高度误判已贴底）
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePin(
+            distanceFromBottom: 0, signatureChanged: true))
+        // 签名没变但距底仍超容差：继续滚让实测高度收敛
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePin(
+            distanceFromBottom: 120, signatureChanged: false))
+        // 已贴底且无新内容：跳过无意义重复滚动
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePin(
+            distanceFromBottom: 0, signatureChanged: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePin(
+            distanceFromBottom: 2, signatureChanged: false))
+    }
+
     func testScrollCoalescer() {
         var coalescer = AIScrollCoalescer()
         // 首次请求排队执行
