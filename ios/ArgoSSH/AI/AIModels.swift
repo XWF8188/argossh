@@ -330,6 +330,11 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
     /// 音频/视频音轨本机转写文本，随消息发送
     var transcript: String? = nil
     var durationSeconds: Double? = nil
+    /// 原文件在 Documents/AIWorkspace 内的相对路径（仅本地直接显示，
+    /// 不随消息发送给模型）；旧附件无此字段。
+    var storedRelativePath: String? = nil
+    /// 原文件字节数（文件卡显示用）；旧附件无此字段。
+    var byteCount: Int? = nil
 
     /// 全部要发给视觉模型的图片 base64（单图 + 帧图/页图）
     var visualBase64s: [String] {
@@ -346,7 +351,8 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
          base64: String? = nil, textContent: String? = nil,
          note: String? = nil, previewPath: String? = nil,
          frameBase64s: [String] = [], transcript: String? = nil,
-         durationSeconds: Double? = nil) {
+         durationSeconds: Double? = nil,
+         storedRelativePath: String? = nil, byteCount: Int? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -358,6 +364,8 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
         self.frameBase64s = frameBase64s
         self.transcript = transcript
         self.durationSeconds = durationSeconds
+        self.storedRelativePath = storedRelativePath
+        self.byteCount = byteCount
     }
 
     // 旧 JSON 无 frameBase64s/transcript/durationSeconds 字段，解码给默认值
@@ -375,6 +383,9 @@ struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
         frameBase64s = try c.decodeIfPresent([String].self, forKey: .frameBase64s) ?? []
         transcript = try c.decodeIfPresent(String.self, forKey: .transcript)
         durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        storedRelativePath = try c.decodeIfPresent(String.self,
+                                                   forKey: .storedRelativePath)
+        byteCount = try c.decodeIfPresent(Int.self, forKey: .byteCount)
     }
 }
 

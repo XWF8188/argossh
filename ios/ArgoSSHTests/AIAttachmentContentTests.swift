@@ -27,6 +27,8 @@ final class AIAttachmentContentTests: XCTestCase {
         XCTAssertEqual(att.frameBase64s, [])
         XCTAssertNil(att.transcript)
         XCTAssertNil(att.durationSeconds)
+        XCTAssertNil(att.storedRelativePath)
+        XCTAssertNil(att.byteCount)
         XCTAssertEqual(att.visualBase64s, [])
 
         let imageJSON = """
@@ -39,11 +41,84 @@ final class AIAttachmentContentTests: XCTestCase {
     func testAttachmentRoundTripKeepsFramesAndTranscript() throws {
         let att = AIAttachment(kind: .video, name: "v.mov", note: "n",
                                frameBase64s: ["Zm9v", "YmFy"],
-                               transcript: "你好", durationSeconds: 12.5)
+                               transcript: "你好", durationSeconds: 12.5,
+                               storedRelativePath: "Attachments/id-v.mov",
+                               byteCount: 123_456)
         let data = try JSONEncoder().encode(att)
         let decoded = try JSONDecoder().decode(AIAttachment.self, from: data)
         XCTAssertEqual(decoded, att)
         XCTAssertEqual(decoded.visualBase64s, ["Zm9v", "YmFy"])
+        XCTAssertEqual(decoded.storedRelativePath, "Attachments/id-v.mov")
+        XCTAssertEqual(decoded.byteCount, 123_456)
+    }
+
+    // MARK: 直接显示纯逻辑（分类 / 路径安全 / 格式化 / 截断）
+
+    func testDisplayCategoryClassification() {
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .image, name: "a.jpg")), .image)
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .video, name: "a.mov")), .video)
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .file, name: "a.PDF")), .pdf)
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .file, name: "a.m4a",
+                              transcript: "你好")), .audio)
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .file, name: "a.docx",
+                              textContent: "正文")), .text)
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .file, name: "a.bin",
+                              note: "无法识别")), .unrecognized)
+        // 旧音频只有转写、无扩展名线索时仍按音频显示转写
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .file, name: "voice",
+                              transcript: "你好")), .audio)
+    }
+
+    func testSafeRelativePathResolution() {
+        let workspace = URL(fileURLWithPath: "/tmp/AIWorkspace")
+        XCTAssertTrue(AIAttachmentDisplayLogic.isSafeRelativePath(
+            "Attachments/id-photo.jpg"))
+        for bad in ["", "/etc/passwd", "../secret", "Attachments/../secret",
+                    "Attachments//a.jpg", "./a.jpg", "Attachments\\a.jpg"] {
+            XCTAssertFalse(AIAttachmentDisplayLogic.isSafeRelativePath(bad), bad)
+            XCTAssertNil(AIAttachmentDisplayLogic.resolvedURL(
+                relativePath: bad, workspaceURL: workspace), bad)
+        }
+        XCTAssertTrue(
+            AIAttachmentDisplayLogic.resolvedURL(
+                relativePath: "Attachments/id-photo.jpg",
+                workspaceURL: workspace)?.path
+                .hasSuffix("/AIWorkspace/Attachments/id-photo.jpg") == true)
+    }
+
+    func testUniqueStoredFileNameAndFormatting() {
+        let id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        XCTAssertEqual(
+            AIAttachmentDisplayLogic.uniqueStoredFileName(
+                originalName: "folder/photo.jpg", id: id),
+            "11111111-1111-1111-1111-111111111111-photo.jpg")
+        XCTAssertEqual(
+            AIAttachmentDisplayLogic.uniqueStoredFileName(
+                originalName: "", id: id),
+            "11111111-1111-1111-1111-111111111111-attachment")
+        XCTAssertEqual(AIAttachmentDisplayLogic.formattedDuration(65), "1:05")
+        XCTAssertEqual(AIAttachmentDisplayLogic.formattedDuration(3661),
+                       "1:01:01")
+        XCTAssertNil(AIAttachmentDisplayLogic.formattedDuration(nil))
+        XCTAssertNil(AIAttachmentDisplayLogic.formattedByteCount(nil))
+        XCTAssertNotNil(AIAttachmentDisplayLogic.formattedByteCount(2048))
+    }
+
+    func testVisibleTextTruncation() {
+        let short = AIAttachmentDisplayLogic.visibleText("你好", limit: 10)
+        XCTAssertEqual(short, AIAttachmentVisibleText(text: "你好",
+                                                      truncated: false))
+        let long = AIAttachmentDisplayLogic.visibleText(
+            String(repeating: "字", count: 20), limit: 5)
+        XCTAssertEqual(long.text.count, 5)
+        XCTAssertTrue(long.truncated)
     }
 
     // MARK: zip + Office XML 文本抽取（stored 与 deflate 两条路径）

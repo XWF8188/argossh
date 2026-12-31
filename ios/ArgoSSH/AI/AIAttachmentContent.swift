@@ -84,7 +84,9 @@ extension AIAttachmentLoader {
     /// 选视频后真实处理：抽关键帧（视觉图片发送）+ 音轨本机转写。
     /// 抽帧失败直接抛错由 UI 提示，不生成占位附件。
     static func videoAttachment(url: URL, name: String,
-                                previewPath: String?) async throws -> AIAttachment {
+                                previewPath: String?,
+                                storedRelativePath: String? = nil,
+                                byteCount: Int? = nil) async throws -> AIAttachment {
         if let size = fileSize(at: url),
            AIAttachmentLimits.exceedsLimit(
                size: size, limit: AIAttachmentLimits.maxVideoBytes) {
@@ -143,10 +145,24 @@ extension AIAttachmentLoader {
         }
         let note = String(format: "视频时长 %.1f 秒，已抽取 %d 帧关键帧图片随消息发送（按时间顺序）；%@。",
                           seconds, frames.count, audioNote)
+        // 原视频存 AIWorkspace 唯一名供消息内直接播放；相册临时文件
+        // 不再作为长期预览路径。存储失败才保留旧 previewPath 兜底。
+        var storedPath = storedRelativePath
+        var storedBytes = byteCount ?? fileSize(at: url)
+        if storedPath == nil,
+           let stored = await Task.detached(priority: .userInitiated, operation: {
+               AIAttachmentFileStore.storeCopy(from: url, originalName: name)
+           }).value {
+            storedPath = stored.relativePath
+            storedBytes = stored.byteCount ?? storedBytes
+        }
         return AIAttachment(kind: .video, name: name, mimeType: "video/quicktime",
-                            note: note, previewPath: previewPath,
+                            note: note,
+                            previewPath: storedPath == nil ? previewPath : nil,
                             frameBase64s: frames, transcript: transcript,
-                            durationSeconds: seconds)
+                            durationSeconds: seconds,
+                            storedRelativePath: storedPath,
+                            byteCount: storedBytes)
     }
 
     /// 音频导出带 60 秒超时，超时取消导出不无限等。
@@ -250,25 +266,45 @@ extension AIAttachmentLoader {
         }
 
         if ["mp4", "mov", "m4v"].contains(ext) {
-            copyToWorkspace(url: url, name: name)
-            return try await videoAttachment(url: url, name: name, previewPath: url.path)
+            let stored = await storeOriginalCopy(url: url, name: name)
+            return try await videoAttachment(
+                url: url, name: name, previewPath: url.path,
+                storedRelativePath: stored?.relativePath,
+                byteCount: stored?.byteCount ?? fileSize(at: url))
         }
         if ["mp3", "m4a", "wav", "aac", "caf", "flac", "aiff", "amr"].contains(ext) {
-            copyToWorkspace(url: url, name: name)
+            let stored = await storeOriginalCopy(url: url, name: name)
+            let audioDuration = try? await AVURLAsset(url: url)
+                .load(.duration)
+            let audioSeconds = audioDuration.map(CMTimeGetSeconds)
             let result = await transcribeAudio(url: url)
             if let transcript = result.text {
                 return AIAttachment(
                     kind: .file, name: name, mimeType: mimeType(for: ext),
                     note: "音频已在本机转写（中文 zh-CN），文本随消息发送。",
-                    transcript: transcript)
+                    transcript: transcript,
+                    durationSeconds: (audioSeconds?.isFinite == true
+                                      && (audioSeconds ?? 0) > 0)
+                        ? audioSeconds : nil,
+                    storedRelativePath: stored?.relativePath,
+                    byteCount: stored?.byteCount ?? fileSize(at: url))
             }
             return unrecognizedAttachment(
                 name: name, ext: ext, byteCount: fileSize(at: url) ?? 0,
-                reason: "音频未转写（\(result.failureReason ?? "转写失败")）")
+                reason: "音频未转写（\(result.failureReason ?? "转写失败")）",
+                storedRelativePath: stored?.relativePath)
         }
         // 其余同步解析全部放后台，不阻塞主线程
         return try await Task.detached(priority: .userInitiated) {
             try parseFileAttachment(url: url, name: name, ext: ext)
+        }.value
+    }
+
+    /// 原文件复制放后台（大视频不卡主线程）；只供本地直接显示。
+    private static func storeOriginalCopy(
+        url: URL, name: String) async -> AIAttachmentFileStore.StoredFile? {
+        await Task.detached(priority: .userInitiated) {
+            AIAttachmentFileStore.storeCopy(from: url, originalName: name)
         }.value
     }
 
@@ -284,50 +320,67 @@ extension AIAttachmentLoader {
             throw AIAttachmentContentError.fileTooLarge(
                 name, data.count, AIAttachmentLimits.maxFileBytes)
         }
-        copyToWorkspace(url: url, name: name)
+        let stored = AIAttachmentFileStore.storeCopy(from: url,
+                                                     originalName: name)
 
         let imageExts = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff"]
         if imageExts.contains(ext), let image = UIImage(data: data),
-           let att = imageAttachment(image, name: name) {
+           var att = imageAttachment(image, name: name) {
+            att.storedRelativePath = stored?.relativePath
+            att.byteCount = data.count
             return att
         }
         if ext == "pdf" {
-            return pdfAttachment(data: data, name: name)
+            return pdfAttachment(data: data, name: name,
+                                 storedRelativePath: stored?.relativePath)
         }
         if ["docx", "xlsx", "pptx"].contains(ext) {
             if let text = extractOfficeText(data: data, ext: ext), !text.isEmpty {
                 return AIAttachment(
                     kind: .file, name: name, mimeType: mimeType(for: ext),
                     textContent: cappedText(text, byteCount: data.count),
-                    note: "已解析 \(ext.uppercased()) 文档并抽取文本随消息发送。")
+                    note: "已解析 \(ext.uppercased()) 文档并抽取文本随消息发送。",
+                    storedRelativePath: stored?.relativePath,
+                    byteCount: data.count)
             }
-            return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
-                                          reason: "文档解析未抽到文本（可能加密或损坏）")
+            return unrecognizedAttachment(
+                name: name, ext: ext, byteCount: data.count,
+                reason: "文档解析未抽到文本（可能加密或损坏）",
+                storedRelativePath: stored?.relativePath)
         }
         if ext == "zip" {
-            return zipAttachment(data: data, name: name)
+            return zipAttachment(data: data, name: name,
+                                 storedRelativePath: stored?.relativePath)
         }
         if looksLikeText(data), let text = decodeText(data),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // UTF-16 文本含 NUL 字节，解码后文本本身不含 \0 才算文本
             if !text.contains("\0") {
-                return AIAttachment(kind: .file, name: name, mimeType: "text/plain",
-                                    textContent: cappedText(text, byteCount: data.count))
+                return AIAttachment(
+                    kind: .file, name: name, mimeType: "text/plain",
+                    textContent: cappedText(text, byteCount: data.count),
+                    storedRelativePath: stored?.relativePath,
+                    byteCount: data.count)
             }
         }
-        return unrecognizedAttachment(name: name, ext: ext, byteCount: data.count,
-                                      reason: "二进制格式无可用解析器")
+        return unrecognizedAttachment(
+            name: name, ext: ext, byteCount: data.count,
+            reason: "二进制格式无可用解析器",
+            storedRelativePath: stored?.relativePath)
     }
 
     static func fileSize(at url: URL) -> Int? {
         (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
     }
 
-    private static func unrecognizedAttachment(name: String, ext: String,
-                                               byteCount: Int, reason: String) -> AIAttachment {
+    private static func unrecognizedAttachment(
+        name: String, ext: String, byteCount: Int, reason: String,
+        storedRelativePath: String? = nil) -> AIAttachment {
         AIAttachment(
             kind: .file, name: name,
-            note: "无法识别此文件内容（.\(ext.isEmpty ? "无扩展名" : ext)，\(byteCount) 字节）：\(reason)。已复制到 AI 工作目录，但内容未发送给 AI；如需识别，请转成 PDF、文本、图片、音频或视频后重发。")
+            note: "无法识别此文件内容（.\(ext.isEmpty ? "无扩展名" : ext)，\(byteCount) 字节）：\(reason)。已复制到 AI 工作目录，但内容未发送给 AI；如需识别，请转成 PDF、文本、图片、音频或视频后重发。",
+            storedRelativePath: storedRelativePath,
+            byteCount: byteCount)
     }
 
     private static func cappedText(_ text: String, byteCount: Int) -> String {
@@ -371,14 +424,19 @@ extension AIAttachmentLoader {
 
     // MARK: PDF
 
-    static func pdfAttachment(data: Data, name: String) -> AIAttachment {
+    static func pdfAttachment(data: Data, name: String,
+                              storedRelativePath: String? = nil) -> AIAttachment {
         guard let doc = PDFDocument(data: data) else {
-            return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
-                                          reason: "PDF 打开失败（可能损坏）")
+            return unrecognizedAttachment(
+                name: name, ext: "pdf", byteCount: data.count,
+                reason: "PDF 打开失败（可能损坏）",
+                storedRelativePath: storedRelativePath)
         }
         if doc.isLocked {
-            return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
-                                          reason: "PDF 已加密锁定，无法识别内容")
+            return unrecognizedAttachment(
+                name: name, ext: "pdf", byteCount: data.count,
+                reason: "PDF 已加密锁定，无法识别内容",
+                storedRelativePath: storedRelativePath)
         }
         // 边抽边截断：累计到上限即停，不全拼接后再截
         var joined = ""
@@ -406,7 +464,9 @@ extension AIAttachmentLoader {
             return AIAttachment(
                 kind: .file, name: name, mimeType: "application/pdf",
                 textContent: content,
-                note: "PDF 共 \(doc.pageCount) 页，已抽取文本随消息发送\(truncated ? "（超长已截断）" : "")。")
+                note: "PDF 共 \(doc.pageCount) 页，已抽取文本随消息发送\(truncated ? "（超长已截断）" : "")。",
+                storedRelativePath: storedRelativePath,
+                byteCount: data.count)
         }
         // 扫描件无文本层：渲染前几页为图片走视觉通道
         var frames: [String] = []
@@ -425,10 +485,14 @@ extension AIAttachmentLoader {
             return AIAttachment(
                 kind: .file, name: name, mimeType: "application/pdf",
                 note: "PDF 共 \(doc.pageCount) 页且无文本层（扫描件），已渲染前 \(frames.count) 页为图片随消息发送。",
-                frameBase64s: frames)
+                frameBase64s: frames,
+                storedRelativePath: storedRelativePath,
+                byteCount: data.count)
         }
-        return unrecognizedAttachment(name: name, ext: "pdf", byteCount: data.count,
-                                      reason: "PDF 无文本层且页面渲染失败")
+        return unrecognizedAttachment(
+            name: name, ext: "pdf", byteCount: data.count,
+            reason: "PDF 无文本层且页面渲染失败",
+            storedRelativePath: storedRelativePath)
     }
 
     // MARK: Office（docx/xlsx/pptx = zip + XML）
@@ -548,10 +612,13 @@ extension AIAttachmentLoader {
         return markers.contains { lower.contains($0) }
     }
 
-    static func zipAttachment(data: Data, name: String) -> AIAttachment {
+    static func zipAttachment(data: Data, name: String,
+                              storedRelativePath: String? = nil) -> AIAttachment {
         guard let entries = AIZipReader.entries(in: data) else {
-            return unrecognizedAttachment(name: name, ext: "zip", byteCount: data.count,
-                                          reason: "zip 目录解析失败（可能损坏、加密或条目过多）")
+            return unrecognizedAttachment(
+                name: name, ext: "zip", byteCount: data.count,
+                reason: "zip 目录解析失败（可能损坏、加密或条目过多）",
+                storedRelativePath: storedRelativePath)
         }
         let files = entries.filter { !$0.name.hasSuffix("/") }
         var content = "[zip 目录，共 \(files.count) 个文件]\n"
@@ -593,7 +660,9 @@ extension AIAttachmentLoader {
         return AIAttachment(
             kind: .file, name: name, mimeType: "application/zip",
             textContent: cappedText(content, byteCount: data.count),
-            note: note)
+            note: note,
+            storedRelativePath: storedRelativePath,
+            byteCount: data.count)
     }
 }
 

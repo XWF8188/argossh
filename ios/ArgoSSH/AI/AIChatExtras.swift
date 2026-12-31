@@ -1346,15 +1346,6 @@ enum AIAttachmentLoader {
         return String(data: slice, encoding: gb18030)
     }
 
-    static func copyToWorkspace(url: URL, name: String) {
-        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-        else { return }
-        let dir = docs.appendingPathComponent("AIWorkspace", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dest = dir.appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: dest)
-        try? FileManager.default.copyItem(at: url, to: dest)
-    }
 }
 
 
@@ -1420,7 +1411,7 @@ final class AIFilePickerPresenter: NSObject, UIDocumentPickerDelegate {
     }
 }
 
-// MARK: - 附件预览（图片全屏 / 视频播放）
+// MARK: - 附件大图（附加能力；消息内已直接显示真实内容）
 
 struct AIAttachmentPreviewView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
@@ -1429,27 +1420,24 @@ struct AIAttachmentPreviewView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if attachment.kind == .image,
-                   let base64 = attachment.base64,
-                   let data = Data(base64Encoded: base64),
-                   let image = UIImage(data: data) {
-                    ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: UIScreen.main.bounds.width)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if attachment.kind == .image,
+                       let base64 = attachment.base64 {
+                        AIAttachmentBase64ImageView(
+                            base64: base64,
+                            cacheKey: "\(attachment.id.uuidString)-preview",
+                            maxWidth: UIScreen.main.bounds.width - 28,
+                            maxHeight: UIScreen.main.bounds.height * 0.78)
+                            .clipShape(RoundedRectangle(cornerRadius: 16,
+                                                        style: .continuous))
+                    } else {
+                        AIAttachmentDirectView(attachment: attachment,
+                                               language: language)
                     }
-                } else if attachment.kind == .video,
-                          let path = attachment.previewPath,
-                          FileManager.default.fileExists(atPath: path) {
-                    VideoPlayer(player: AVPlayer(url: URL(fileURLWithPath: path)))
-                } else {
-                    Text(L10n.t("chat.attach.previewUnavailable", language))
-                        .foregroundStyle(GlassTheme.readableSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .glassPage()

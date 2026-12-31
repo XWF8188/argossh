@@ -877,7 +877,6 @@ struct AIChatView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     /// 全 App 固定小字体，布局只随语言文案自适应。输入栏下方
     /// 胶囊行始终单行，放不下时整行等比缩小，见 inputCapsuleRow。
-    private let attachmentMaxWidth: CGFloat = 240
     @EnvironmentObject private var ai: AIStore
     @EnvironmentObject private var serverStore: ServerStore
     @StateObject private var sessions: AIChatSessionManager
@@ -1528,7 +1527,13 @@ struct AIChatView: View {
                     let att = try await AIAttachmentLoader.videoAttachment(
                         url: url, name: "video.mov", previewPath: url.path)
                     appendAttachment(att)
+                    // 原视频已存 AIWorkspace 唯一名，临时副本可删；
+                    // 存储失败时保留临时文件作旧 previewPath 兜底。
+                    if att.storedRelativePath != nil {
+                        try? FileManager.default.removeItem(at: url)
+                    }
                 } catch {
+                    try? FileManager.default.removeItem(at: url)
                     attachmentError = error.localizedDescription
                 }
             }
@@ -1765,15 +1770,11 @@ struct AIChatView: View {
                         .font(.caption)
                         .foregroundStyle(GlassTheme.readableSecondary)
                         .lineLimit(1)
-                    ForEach(message.attachments) { att in
-                        Label(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name,
-                              systemImage: att.kind == .image
-                              ? "photo" : (att.kind == .video ? "film" : "doc"))
-                            .font(.caption)
-                            .lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: attachmentMaxWidth)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
+                    if !message.attachments.isEmpty {
+                        AIAttachmentMessageView(
+                            attachments: message.attachments,
+                            language: language,
+                            onPreview: { previewAttachment = $0 })
                     }
                     AISelectableText(text: message.content, font: AIFont.body(),
                                      color: UIColor(GlassTheme.onAccent))
@@ -1907,32 +1908,17 @@ struct AIChatView: View {
             }
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
                         ForEach(attachments) { att in
-                            HStack(spacing: 5) {
-                                Button {
-                                    if att.kind == .image || att.kind == .video {
-                                        previewAttachment = att
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: att.kind == .image
-                                              ? "photo" : (att.kind == .video ? "film" : "doc"))
-                                        Text(att.kind == .video ? L10n.tf("chat.attachment.videoNoContent", language, att.name) : att.name)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(L10n.t("chat.attach.preview", language))
-                                Button {
+                            AIAttachmentComposerView(
+                                attachment: att, language: language,
+                                onPreview: { previewAttachment = att },
+                                onRemove: {
                                     attachments.removeAll { $0.id == att.id }
-                                } label: { Image(systemName: "xmark.circle.fill") }
-                            }
-                            .font(.caption)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Capsule().fill(GlassTheme.accent.opacity(0.18)))
+                                })
                         }
                     }
+                    .padding(.vertical, 2)
                 }
             }
             if voice.isRecording {
