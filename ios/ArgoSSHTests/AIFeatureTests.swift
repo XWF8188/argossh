@@ -686,11 +686,18 @@ final class AIFeatureTests: XCTestCase {
                        "增量恰为阈值不触发")
         XCTAssertTrue(tracker.noteHeight(1009, allowed: true),
                       "累积增量超一行触发贴底")
-        // 触发后基线推进，后续小增量重新累积
-        XCTAssertFalse(tracker.noteHeight(1012, allowed: true))
-        XCTAssertTrue(tracker.noteHeight(1018, allowed: true))
+        // 触发不推进基线：执行被按住守卫挡下时下一次
+        // 高度变化仍触发，不把增长吞掉停半空（互审 P1）
+        XCTAssertTrue(tracker.noteHeight(1012, allowed: true),
+                      "执行未成功基线不推进，仍触发补滚")
+        // 执行成功后调用方 rebase，后续小增量重新累积
+        tracker.rebase(to: 1012)
+        XCTAssertFalse(tracker.noteHeight(1018, allowed: true))
+        XCTAssertTrue(tracker.noteHeight(1021, allowed: true))
+        tracker.rebase(to: 1021)
         // 突发大块（正文一帧长高超一屏）立即触发
         XCTAssertTrue(tracker.noteHeight(2200, allowed: true))
+        tracker.rebase(to: 2200)
         // 不放行（手动位移/按住停看）不触发也不推进基线：
         // 滑回恢复跟随后下一次小增长按累积增量补贴底
         XCTAssertFalse(tracker.noteHeight(2600, allowed: false))
@@ -1624,6 +1631,52 @@ final class AIFeatureTests: XCTestCase {
         }
         XCTAssertEqual(AIStore(defaults: defaults).openChatIDs,
                        [conversation.id])
+    }
+
+    @MainActor
+    func testRestoreInvalidatesInFlightSaveAndDeferredDirtyWins() {
+        let suite = "restore-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var old = AIConversation()
+        old.messages = [AIMessage(role: .user, content: "旧值")]
+        store.upsertConversation(old)
+        store.flushPendingSave()
+        XCTAssertTrue(store.hasPendingSave
+                      || !AIStore(defaults: defaults)
+                        .conversations.isEmpty)
+        // 恢复前作废在途旧写并排空，再写恢复数据重读：
+        // 旧快照不覆盖恢复值（互审 P0）
+        store.prepareForRestore()
+        var restored = AIConversation()
+        restored.messages = [AIMessage(role: .user, content: "恢复值")]
+        defaults.set(try! JSONEncoder().encode([restored]),
+                     forKey: "ai.conversations.v1")
+        store.reloadFromDefaults()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(store.conversations.first?.id, restored.id)
+        XCTAssertEqual(AIStore(defaults: defaults)
+            .conversations.first?.id, restored.id)
+        // pending 快照之后 deferred 变更：flush 写最新
+        // 状态，不写旧快照清脏丢变更（互审 P1）
+        var newer = AIConversation()
+        newer.messages = [AIMessage(role: .user, content: "更新值")]
+        store.beginDeferredSave()
+        store.upsertConversation(newer)
+        store.flushPendingSave()
+        store.endDeferredSave()
+        let deadline2 = Date().addingTimeInterval(5)
+        while Date() < deadline2,
+              !AIStore(defaults: defaults).conversations
+                .contains(where: { $0.id == newer.id }) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(AIStore(defaults: defaults).conversations
+            .contains(where: { $0.id == newer.id }))
     }
 
     func testHistoryGroupingByServer() {

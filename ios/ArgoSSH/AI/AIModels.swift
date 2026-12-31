@@ -242,6 +242,10 @@ enum AIProcessGroupLogic {
     static func segmentStartIndex(messages: [AIMessage],
                                   windowStart: Int) -> Int {
         var index = min(max(windowStart, 0), messages.count)
+        // 窗口首行就是用户消息：段首即它本身，不回退上一段
+        if index < messages.count, messages[index].role == .user {
+            return index
+        }
         while index > 0 {
             if messages[index - 1].role == .user { break }
             index -= 1
@@ -459,7 +463,9 @@ struct AIScrollFollowHeightTracker {
               height - baseline
                 > AIScrollBottomLogic.followHeightThreshold
         else { return false }
-        baselineHeight = height
+        // 不在此推进基线：贴底执行可能被按住/停稳守卫
+        // 挡下，基线先推进会把这段增长吞掉永不补滚。
+        // 执行成功后调用方 rebase 对齐（见执行器）。
         return true
     }
 

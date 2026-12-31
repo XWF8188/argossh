@@ -121,6 +121,7 @@ enum AIAttachmentContentError: LocalizedError {
     case videoFramesFailed(String)
     case fileUnreadable(String)
     case fileTooLarge(String, Int, Int)
+    case parseTimedOut(Int)
 
     var errorDescription: String? {
         switch self {
@@ -131,6 +132,8 @@ enum AIAttachmentContentError: LocalizedError {
         case .fileTooLarge(let name, let size, let limit):
             return L10n.cf("chat.attach.tooLarge", name,
                            size / 1_000_000, limit / 1_000_000)
+        case .parseTimedOut(let seconds):
+            return "附件解析超时（超过 \(seconds) 秒）：内容未发送给 AI；请重新添加附件发送。"
         }
     }
 }

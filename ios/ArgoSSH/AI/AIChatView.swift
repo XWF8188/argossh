@@ -209,7 +209,7 @@ final class AIChatEngine: ObservableObject {
                                   settings: ai.settings, socks5Password: ai.socks5Password)
             // 压缩转录是全历史脱敏扫描，密钥收集+转录放后台，
             // 不阻塞主线程整屏冻结。
-            await prepareTurnSecrets(ai: ai, server: lastContext?.server)
+            await prepareTurnSecrets(ai: ai, server: lastContext?.server, generation: gen)
             guard isCurrentGeneration(gen) else { return }
             let secrets = knownSecrets(ai: ai, server: lastContext?.server)
             let transcript = await Task.detached(
@@ -303,16 +303,21 @@ final class AIChatEngine: ObservableObject {
     /// 本轮开始后台收集凭据并缓存：发送首屏不被钥匙串/
     /// 预设扫描阻塞，后续脱敏全部复用同一份。
     private func prepareTurnSecrets(ai: AIStore,
-                                    server: ServerProfile?) async {
-        turnSecrets = nil
+                                    server: ServerProfile?,
+                                    generation gen: Int? = nil) async {
         let providerIDs = ai.providers.map(\.id)
         let mcpServerIDs = ai.mcpServers.map(\.id)
         let serverID = server?.id
-        turnSecrets = await Task.detached(priority: .userInitiated) {
+        let collected = await Task.detached(priority: .userInitiated) {
             Self.collectKnownSecrets(
                 providerIDs: providerIDs,
                 mcpServerIDs: mcpServerIDs, serverID: serverID)
         }.value
+        // 旧代次收集结果不覆盖新一轮缓存（互审 P1）；
+        // 新旧合并：轮中新建密钥补入，轮换掉的旧值
+        // 本轮内仍打码。
+        if let gen, gen != generation { return }
+        turnSecrets = Array(Set((turnSecrets ?? []) + collected))
     }
 
     private func retryInternal() {
@@ -375,10 +380,12 @@ final class AIChatEngine: ObservableObject {
         // 这里是引擎层硬边界，斜杠技能等入口同样受约束）
         guard !isStreaming, !isCompacting else {
             errorMessage = L10n.c("chat.generatingSwitchNote")
+            discardRejectedParses(attachmentParseTasks, ai: ai)
             return
         }
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
             errorMessage = L10n.c("chat.noModel")
+            discardRejectedParses(attachmentParseTasks, ai: ai)
             return
         }
         var removedPaths: Set<String> = []
@@ -424,6 +431,25 @@ final class AIChatEngine: ObservableObject {
     /// 返回组装发送请求。用户中途停止（代次变化）也照常
     /// 写回附件内容，只是不再发送请求（调用方代次守卫）。
     /// 消息已被截断/清屏时解析出的原文件无引用即清理。
+    /// 发送被拒（生成中/无模型）时接管解析任务：取消
+    /// 解析，解析出的原文件无引用清理，不留永久解析中
+    /// 占位无人接收（互审 P1）。
+    private func discardRejectedParses(
+        _ tasks: [UUID: Task<AIAttachment, Error>], ai: AIStore) {
+        guard !tasks.isEmpty else { return }
+        for task in tasks.values { task.cancel() }
+        Task { @MainActor in
+            for task in tasks.values {
+                if let parsed = try? await task.value {
+                    deleteStoredFiles(
+                        candidates: AIAttachmentFileStore
+                            .storedPaths(in: [parsed]),
+                        ai: ai, retainedAttachments: [])
+                }
+            }
+        }
+    }
+
     private func resolveAttachmentParses(
         _ tasks: [UUID: Task<AIAttachment, Error>], ai: AIStore) async {
         guard !tasks.isEmpty else { return }
@@ -434,12 +460,42 @@ final class AIChatEngine: ObservableObject {
         for id in orderedIDs {
             guard let task = tasks[id] else { continue }
             do {
-                let parsed = try await task.value
+                // 停止（streamTask 取消）同步取消解析；
+                // 解析超时明说失败，不无限等待请求
+                let parsed = try await withTaskCancellationHandler {
+                    try await Self.parseWithTimeout(task)
+                } onCancel: {
+                    task.cancel()
+                }
                 applyParsedAttachment(id: id, parsed: parsed, ai: ai)
             } catch {
                 applyFailedAttachment(
                     id: id, reason: error.localizedDescription, ai: ai)
             }
+        }
+    }
+
+    /// 解析超时上限（秒）：大文档/视频抽帧转写给足时间，
+    /// 超时取消解析并明说失败，请求不无限等待。
+    private static let attachmentParseTimeoutSeconds: UInt64 = 180
+
+    private static func parseWithTimeout(
+        _ task: Task<AIAttachment, Error>) async throws -> AIAttachment {
+        try await withThrowingTaskGroup(of: AIAttachment.self) { group in
+            group.addTask { try await task.value }
+            group.addTask {
+                try await Task.sleep(
+                    nanoseconds: attachmentParseTimeoutSeconds
+                        * 1_000_000_000)
+                task.cancel()
+                throw AIAttachmentContentError.parseTimedOut(
+                    Int(attachmentParseTimeoutSeconds))
+            }
+            guard let result = try await group.next() else {
+                throw CancellationError()
+            }
+            group.cancelAll()
+            return result
         }
     }
 
@@ -502,6 +558,7 @@ final class AIChatEngine: ObservableObject {
                                   invokesMCPSkill: invokesMCPSkill)
         generation += 1
         let gen = generation
+        turnSecrets = nil
         let maxRounds = ai.settings.effectiveMaxToolRounds
         isStreaming = true
         isCompacting = false
@@ -537,7 +594,7 @@ final class AIChatEngine: ObservableObject {
             // 发出并把失败说明带给模型，不假装内容已发送。
             await resolveAttachmentParses(attachmentParseTasks, ai: ai)
             guard isCurrentGeneration(gen) else { return }
-            await prepareTurnSecrets(ai: ai, server: server)
+            await prepareTurnSecrets(ai: ai, server: server, generation: gen)
             guard isCurrentGeneration(gen) else { return }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
@@ -802,6 +859,10 @@ final class AIChatEngine: ObservableObject {
     private func runTool(_ call: AIToolCall, ai: AIStore, server: ServerProfile?,
                          mcpTools: [AIMCPResolvedTool] = []) async -> String {
         let raw = await runToolRaw(call, ai: ai, server: server, mcpTools: mcpTools)
+        // 工具执行中可能新建服务器/密钥/预设：脱敏前
+        // 刷新凭据缓存，新密钥不漏打码（互审 P1）
+        await prepareTurnSecrets(ai: ai, server: server,
+                                 generation: generation)
         let secrets = knownSecrets(ai: ai, server: server)
         // 工具输出脱敏是多正则全文扫描，放后台不冻主线程
         let result = await Task.detached(priority: .userInitiated) {
@@ -1094,6 +1155,11 @@ final class AIChatScrollFollowState {
     /// 跟随贴底全部让路，松手停稳判定或滑回底部清除。
     /// 只由用户真实位移置位。
     var userHeldAway = false
+    /// 待执行强制贴底：按住/停稳判定期间离散 force
+    /// （生成结束/新消息）被守卫挡下时记下，松手停稳
+    /// 或回 idle 时补纠正，不停半空无通道（互审 P1）。
+    /// 用户明确上滑停稳闩锁时清除，不强拉停看。
+    var pendingForceScroll = false
     /// 内容是否一屏放得下（状态盒镜像）：几何回调读实时值，
     /// 不读捕获的 View 副本 @State。
     var contentFits = true
@@ -1221,6 +1287,7 @@ struct AIChatView: View {
         scrollFollow.userPhase = .idle
         scrollFollow.userDisplacedSinceSettle = false
         scrollFollow.settlePending = false
+        scrollFollow.pendingForceScroll = false
         setSettledAway(false)
         setUserHeldAway(false)
         scrollFollow.lastDistanceFromBottom = 0
@@ -1297,7 +1364,15 @@ struct AIChatView: View {
               !scrollFollow.settlePending,
               !scrollFollow.userDisplacedSinceSettle,
               !scrollFollow.userHeldAway,
-              !scrollFollow.settledAway else { return }
+              !scrollFollow.settledAway else {
+            // force 被按住/停稳守卫挡下：记待执行，
+            // 松手回 idle 补纠正；已闩锁停看不记。
+            if force, scrollFollow.followBottom,
+               !scrollFollow.settledAway {
+                scrollFollow.pendingForceScroll = true
+            }
+            return
+        }
         guard scrollFollow.coalescer.request(force: force) else { return }
         let generation = scrollFollow.generation
         DispatchQueue.main.async { [self] in
@@ -1316,10 +1391,15 @@ struct AIChatView: View {
                 } else {
                     proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
                 }
-                if force {
-                    scrollFollow.heightTracker.rebase(
-                        to: scrollFollow.lastContentHeight)
-                }
+                // 执行成功才推进高度基线（触发时不推进，
+                // 被挡下的增长不被吞掉）
+                scrollFollow.heightTracker.rebase(
+                    to: scrollFollow.lastContentHeight)
+                scrollFollow.pendingForceScroll = false
+            } else if force || trailing.force,
+                      scrollFollow.followBottom,
+                      !scrollFollow.settledAway {
+                scrollFollow.pendingForceScroll = true
             }
             if trailing.needsTrailing {
                 scrollToBottomImmediate(proxy, force: trailing.force)
@@ -1595,6 +1675,16 @@ struct AIChatView: View {
                     case .idle:
                         scrollFollow.userPhase = .idle
                         scrollFollow.userScrolling = false
+                        // 按住期间生成结束的 force 被挡：松手
+                        // 回 idle 且未位移停看时补纠正贴底，
+                        // 不停半空（互审 P1）
+                        if scrollFollow.pendingForceScroll,
+                           !scrollFollow.userDisplacedSinceSettle,
+                           scrollFollow.followBottom,
+                           !scrollFollow.settledAway {
+                            scrollFollow.pendingForceScroll = false
+                            scrollToBottomImmediate(proxy, force: true)
+                        }
                         if scrollFollow.userDisplacedSinceSettle {
                             // 用户滚动停稳：几何回调与阶段回调顺序无
                             // 保证，延后一帧再读最新距底判定（停稳距底
@@ -1628,6 +1718,11 @@ struct AIChatView: View {
                                 setSettledAway(AIScrollBottomLogic
                                     .settledAwayAfterSettle(
                                         distanceFromBottom: distance))
+                                if scrollFollow.settledAway {
+                                    // 用户停稳停看：待执行 force
+                                    // 作废，不强拉
+                                    scrollFollow.pendingForceScroll = false
+                                }
                                 setFollowBottom(settledFollow)
                                 // 停稳距底小阈值内才补滚到底；微滑停更远
                                 // 处是手动上滑看历史，不强拉。
@@ -2427,6 +2522,9 @@ struct AIChatView: View {
                                 attachment: att, language: language,
                                 onPreview: { previewAttachment = att },
                                 onRemove: {
+                                    attachmentParseTasks
+                                        .removeValue(forKey: att.id)?
+                                        .cancel()
                                     attachments.removeAll { $0.id == att.id }
                                     deletePendingStoredFiles(
                                         candidates: [att],
@@ -2548,6 +2646,10 @@ struct AIChatView: View {
 
     private func discardPendingAttachments() {
         let candidates = attachments
+        for att in candidates {
+            attachmentParseTasks.removeValue(forKey: att.id)?
+                .cancel()
+        }
         attachments = []
         deletePendingStoredFiles(candidates: candidates,
                                  retainedPending: [])
@@ -2754,6 +2856,24 @@ struct AIChatView: View {
     private func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
+        // 无模型/生成中拒绝发送时不清空输入与附件、
+        // 不转移解析任务：占位附件继续解析原地更新，
+        // 不永久解析中无人接收（互审 P1）
+        if engine.isStreaming || engine.isCompacting {
+            engine.errorMessage = L10n.c("chat.generatingSwitchNote")
+            return
+        }
+        if ai.activeProvider?.selectedModel.isEmpty != false,
+           attachments.isEmpty,
+           AISlashCommand.parse(text) == nil {
+            engine.errorMessage = L10n.c("chat.noModel")
+            return
+        }
+        if ai.activeProvider?.selectedModel.isEmpty != false,
+           !attachments.isEmpty {
+            engine.errorMessage = L10n.c("chat.noModel")
+            return
+        }
         // 发出新消息即恢复跟随并清闩锁，回复流式期间保持贴底
         resumeFollowBottom()
         input = ""

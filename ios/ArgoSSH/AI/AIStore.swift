@@ -52,9 +52,26 @@ final class AIStore: ObservableObject {
     /// 后台写进行中：期间新快照只留最新一份等写完再写，
     /// 不逐份排队全量编码，也不阻塞主线程等待。
     private var saveWriteInFlight = false
-    /// 是否有待写快照（进后台 flush / 测试判定）。
+    /// 落盘代次：备份恢复前递增作废在途旧快照写。写线程
+    /// 逐键写前校验代次，旧代次立即停写，不覆盖恢复数据。
+    private let saveGeneration = SaveGenerationBox()
+    /// flush 保活：进后台时若最新份还在排队等在途写完，
+    /// 保活撑到续写完成才结束，不只保当前一份。
+    private var flushKeeper: BackgroundTaskKeeper?
+    /// 是否有待写/在途快照（进后台 flush / 测试判定）：
+    /// 在途写未落完也算有待写，不假阴性。
     var hasPendingSave: Bool {
         pendingSaveSnapshot != nil || deferredSaveDirty
+            || saveWriteInFlight
+    }
+
+    /// 线程安全代次盒：主线程递增、写队列逐键校验。
+    private final class SaveGenerationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var current: Int { lock.lock(); defer { lock.unlock() }; return value }
+        func bump() { lock.lock(); value += 1; lock.unlock() }
+        func isCurrent(_ generation: Int) -> Bool { current == generation }
     }
 
     /// 发送等关键路径批量落盘：期间 save() 只记脏，结束时
@@ -84,7 +101,29 @@ final class AIStore: ObservableObject {
     func flushPendingSave() {
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
+        // 最新份可能排在在途写之后：保活撑到全部写完，
+        // 进后台后系统不挂起丢掉排队的那份。
+        if hasPendingSave, flushKeeper == nil {
+            let keeper = BackgroundTaskKeeper()
+            keeper.begin(name: "argossh.ai.save.flushAll")
+            flushKeeper = keeper
+        }
         startPendingSaveWrite()
+        if !hasPendingSave {
+            flushKeeper?.end()
+            flushKeeper = nil
+        }
+    }
+
+    /// 备份恢复前调用：作废全部待写/在途旧快照并排空写
+    /// 队列，之后恢复写入 defaults 不会被旧快照覆盖回去。
+    func prepareForRestore() {
+        saveGeneration.bump()
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        pendingSaveSnapshot = nil
+        deferredSaveDirty = false
+        saveQueue.sync {}
     }
 
     /// 后台写最新待写快照：主线程只交快照不等编码完成。
@@ -93,10 +132,12 @@ final class AIStore: ObservableObject {
     private func startPendingSaveWrite() {
         guard !saveWriteInFlight else { return }
         let snapshot: SaveSnapshot
-        if let pending = pendingSaveSnapshot {
-            snapshot = pending
-        } else if deferredSaveDirty {
+        if deferredSaveDirty {
+            // deferred 变更比待写快照新：现取最新状态，
+            // 不能写旧快照再清脏标记把新变更丢掉。
             snapshot = makeSaveSnapshot()
+        } else if let pending = pendingSaveSnapshot {
+            snapshot = pending
         } else {
             return
         }
@@ -104,12 +145,14 @@ final class AIStore: ObservableObject {
         deferredSaveDirty = false
         saveWriteInFlight = true
         let defaults = self.defaults
+        let generation = self.saveGeneration
         // 每份写各自保活：并发 flush 不共用 keeper，
         // 先写完的一份 end 不误杀后一份的后台时间。
         let keeper = BackgroundTaskKeeper()
         keeper.begin(name: "argossh.ai.save.flush")
         saveQueue.async {
-            Self.writeSaveSnapshot(snapshot, to: defaults)
+            Self.writeSaveSnapshot(snapshot, to: defaults,
+                                   generation: generation)
             keeper.end()
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -118,6 +161,10 @@ final class AIStore: ObservableObject {
                 if self.pendingSaveSnapshot != nil
                     || self.deferredSaveDirty {
                     self.startPendingSaveWrite()
+                }
+                if !self.hasPendingSave {
+                    self.flushKeeper?.end()
+                    self.flushKeeper = nil
                 }
             }
         }
@@ -691,13 +738,9 @@ final class AIStore: ObservableObject {
         // 恢复数据为准：待写旧快照作废，不在恢复后覆盖回去；
         // 后台写进行中则等它落完再读，避免读到写一半的旧值
         // 后又被在途写覆盖（恢复是显式操作，只此一处等待）。
-        pendingSaveTask?.cancel()
-        pendingSaveTask = nil
-        pendingSaveSnapshot = nil
-        deferredSaveDirty = false
-        if saveWriteInFlight {
-            saveQueue.sync {}
-        }
+        // 代次递增作废在途旧写（逐键校验停写），再排空
+        // 队列后读恢复数据；在途写不会落完覆盖恢复值。
+        prepareForRestore()
         let candidates = AIAttachmentFileStore.storedPaths(
             in: conversations)
         load()
@@ -816,6 +859,7 @@ final class AIStore: ObservableObject {
     }
 
     private struct SaveSnapshot {
+        var generation: Int
         var providers: [AIProviderConfig]
         var activeProviderID: UUID?
         var settings: AIChatSettings
@@ -831,7 +875,8 @@ final class AIStore: ObservableObject {
     }
 
     private func makeSaveSnapshot() -> SaveSnapshot {
-        SaveSnapshot(providers: providers,
+        SaveSnapshot(generation: saveGeneration.current,
+                     providers: providers,
                      activeProviderID: activeProviderID,
                      settings: settings, conversations: conversations,
                      skills: skills, sentMessages: sentMessages,
@@ -843,39 +888,58 @@ final class AIStore: ObservableObject {
     }
 
     private nonisolated static func writeSaveSnapshot(
-        _ snapshot: SaveSnapshot, to defaults: UserDefaults) {
+        _ snapshot: SaveSnapshot, to defaults: UserDefaults,
+        generation: SaveGenerationBox) {
+        // 备份恢复已递增代次：旧快照逐键写前校验，
+        // 任一键写前发现过期立即停写，不覆盖恢复数据。
+        func current() -> Bool {
+            generation.isCurrent(snapshot.generation)
+        }
+        guard current() else { return }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.providers) {
             defaults.set(data, forKey: "ai.providers.v1")
         }
+        guard current() else { return }
         defaults.set(snapshot.activeProviderID?.uuidString,
                      forKey: "ai.activeProviderID")
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.settings) {
             defaults.set(data, forKey: "ai.settings.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.conversations) {
             defaults.set(data, forKey: "ai.conversations.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.skills) {
             defaults.set(data, forKey: "ai.skills.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.sentMessages) {
             defaults.set(data, forKey: "ai.sentMessages.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.memories) {
             defaults.set(data, forKey: "ai.memories.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.contextFiles) {
             defaults.set(data, forKey: "ai.contextFiles.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.profiles) {
             defaults.set(data, forKey: "ai.profiles.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.mcpServers) {
             defaults.set(data, forKey: "ai.mcpServers.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.openChatIDs) {
             defaults.set(data, forKey: "ai.openChatIDs.v1")
         }
+        guard current() else { return }
         if let data = try? JSONEncoder().encode(snapshot.modelUsageStats) {
             defaults.set(data, forKey: "ai.usageStats.v1")
         }
