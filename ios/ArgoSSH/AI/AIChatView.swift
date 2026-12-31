@@ -2350,9 +2350,19 @@ struct AIHistoryView: View {
                 .frame(width: 28, height: 44)
                 .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { toggleCollapsed(group) }
+        .padding(.horizontal, GlassTheme.cardPadding)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
+        // 整块分类标题都是感应区：透明覆盖层铺满玻璃面，
+        // 不只文字和箭头可点。
+        .overlay {
+            Color.clear
+                .contentShape(RoundedRectangle(
+                    cornerRadius: GlassTheme.cardRadius, style: .continuous))
+                .onTapGesture { toggleCollapsed(group) }
+                .accessibilityHidden(true)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(group.title)
