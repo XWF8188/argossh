@@ -217,33 +217,39 @@ enum AIScrollBottomLogic {
         return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
     }
 
-    /// 用户滚动阶段（跟随判定用）：interacting=手指拖动中，
-    /// decelerating=松手惯性中，settled=用户滚动刚停稳（一次性事件），
-    /// idle=无用户滚动（程序滚动/内容长高都归这里）。
+    /// 用户滚动阶段（跟随判定用）：tracking=手指按住未移动（长按菜单/
+    /// 按住阅读），interacting=手指拖动中，decelerating=松手惯性中，
+    /// settled=用户滚动刚停稳（一次性事件），idle=无用户滚动
+    /// （程序滚动/内容长高都归这里）。
     enum UserPhase {
-        case idle, interacting, decelerating, settled
+        case idle, tracking, interacting, decelerating, settled
     }
 
     /// 流式跟随开关：只认用户真实上滑——拖动中离底超过 hideThreshold
     /// 即停跟随（查看历史不被新内容强拉），滑回 hideThreshold 以内
     /// 恢复；惯性阶段不关跟随（流式长高本身会拉大距底，与惯性重叠
-    /// 时旧判定按距底关跟随会被误判，关后镜头再也跟不上输出），
-    /// 只在停稳后距底超过 showThreshold 才关。程序滚动、内容长高
-    /// （idle）不改变跟随。
+    /// 时按距底关跟随会被误判，关后镜头再也跟不上输出），停稳后
+    /// 距底超过 hideThreshold 即关（轻 flick 靠惯性停在距底 31-90
+    /// 也是手动上滑，不再滞回保持跟随被强拉回底部）。tracking
+    /// 按住未移动不改变跟随，长按菜单/按住阅读时内容长高不误关。
+    /// 程序滚动、内容长高（idle）不改变跟随。
     static func followBottom(current: Bool, distanceFromBottom: Double,
                              phase: UserPhase) -> Bool {
         switch phase {
-        case .interacting:
+        case .interacting, .settled:
             return distanceFromBottom <= hideThreshold
         case .decelerating:
             return distanceFromBottom <= hideThreshold ? true : current
-        case .settled:
-            if distanceFromBottom <= hideThreshold { return true }
-            if distanceFromBottom > showThreshold { return false }
-            return current
-        case .idle:
+        case .tracking, .idle:
             return current
         }
+    }
+
+    /// 用户滚动停稳后是否补滚到底：只在距底 hideThreshold 以内
+    /// （跟随判定同阈值）才补，停在更远处是手动上滑看历史，
+    /// 不强拉回底部。
+    static func shouldScrollAfterSettle(distanceFromBottom: Double) -> Bool {
+        distanceFromBottom <= hideThreshold
     }
 
     /// 是否应自动滚到底：跟随开且用户不在滚动中（滚动中不与手势抢位置，
@@ -252,13 +258,33 @@ enum AIScrollBottomLogic {
         followBottom && !userScrolling
     }
 
-    /// 内容长高时是否用系统 sizeChanges 锚底连续锁底：跟随开且内容
-    /// 超出一屏才锚底，镜头随输出一起往下走；跟随关（手动上滑看
-    /// 历史）或内容一屏放得下（欢迎区顶锚）不锚底，避免强拉/跳位。
+    /// 内容长高时是否用系统 sizeChanges 锚底连续锁底：只在生成中
+    /// （streaming/compacting）启用，跟随开且内容超出一屏才锚底，
+    /// 镜头随输出一起往下走；跟随关（手动上滑看历史）、内容一屏
+    /// 放得下（欢迎区顶锚）、用户实际位移滚动中（拖动/惯性，
+    /// userScrollActive 只含这两者，tracking 按住未移动不算）或
+    /// 非生成时（展开过程卡/附件加载长高）不锚底，避免强拉/跳位。
+    /// 生成结束的落点由落点校验补滚兜底。
     static func anchorsBottomOnSizeChange(followBottom: Bool,
                                           contentFits: Bool,
+                                          isGenerating: Bool,
                                           userScrollActive: Bool = false) -> Bool {
-        followBottom && !contentFits && !userScrollActive
+        followBottom && !contentFits && isGenerating && !userScrollActive
+    }
+
+    /// 手动滚底通道执行判定：跟随开、用户未滚动、且镜头确实落后
+    /// （距底超过小阈值）才补滚；已贴底时跳过，不与 sizeChanges
+    /// 锚底双通道逐 token 抢同一目标造成抖动。离散事件（新消息/
+    /// 生成开始结束/报错）传 force 绕过距底检查，避免距底读数
+    /// 尚未更新（新内容高度未测）时误跳过。
+    static let manualScrollSkipDistance: Double = 8
+    static func shouldManualScrollToBottom(followBottom: Bool,
+                                           userScrolling: Bool,
+                                           distanceFromBottom: Double,
+                                           force: Bool = false) -> Bool {
+        guard shouldAutoScroll(followBottom: followBottom,
+                               userScrolling: userScrolling) else { return false }
+        return force || distanceFromBottom > manualScrollSkipDistance
     }
 
     /// 滚底落点校验：跟随仍开、用户未滚动、实际距底仍超过容差，
@@ -267,38 +293,53 @@ enum AIScrollBottomLogic {
                                    distanceFromBottom: Double) -> Bool {
         followBottom && !userScrolling && distanceFromBottom > 2
     }
+
+    /// 落点校验是否继续下一次复查：首查（约 120ms）不通过——距底
+    /// 已贴底但高度可能还没测准、或用户正滚动条件暂不满足——只要
+    /// 跟随仍开就继续约 350ms 复查，不提前放弃；只有跟随被关
+    /// （用户上滑看历史）或已是最后一次才停。
+    static func shouldContinueLandingChecks(followBottom: Bool,
+                                            isLastCheck: Bool) -> Bool {
+        followBottom && !isLastCheck
+    }
 }
 
-/// 滚底请求合并器（纯逻辑，可单测）：高频 token 下不反复取消待执行
-/// 的滚底（旧实现每次签名变化 cancel 上一个延后任务，token 间隔
-/// 小于延后时长时滚底永远执行不了，镜头停住跟不上输出）。
-/// 已排队时只记尾随请求，执行后若有尾随再排一次，保证持续跟随。
+/// 滚底请求合并器（纯逻辑，可单测）：runloop 合并+尾随，不是时间
+/// 节流——同一 runloop 内的多次请求合并为下一次 runloop 执行一次，
+/// 执行期间再来的请求记尾随、执行后再排一次。高频 token 下不反复
+/// 取消待执行的滚底（旧实现每次签名变化 cancel 上一个延后任务，
+/// token 间隔小于延后时长时滚底永远执行不了，镜头停住跟不上
+/// 输出）。force 标记随尾随传递，离散事件的强制滚底不被合并吞掉。
 struct AIScrollCoalescer {
     private(set) var queued = false
     private var trailing = false
+    private var trailingForce = false
 
     /// 请求一次滚底：返回 true 表示调用方应排队执行；
-    /// 已有排队时返回 false 并记住尾随需求。
-    mutating func request() -> Bool {
+    /// 已有排队时返回 false 并记住尾随需求（含 force）。
+    mutating func request(force: Bool = false) -> Bool {
         if queued {
             trailing = true
+            trailingForce = trailingForce || force
             return false
         }
         queued = true
         return true
     }
 
-    /// 排队的滚底已执行：返回是否有尾随请求需要再排一次。
-    mutating func consume() -> Bool {
+    /// 排队的滚底已执行：返回尾随需求与尾随是否强制。
+    mutating func consume() -> (needsTrailing: Bool, force: Bool) {
         queued = false
-        let needsTrailing = trailing
+        let result = (needsTrailing: trailing, force: trailingForce)
         trailing = false
-        return needsTrailing
+        trailingForce = false
+        return result
     }
 
     mutating func reset() {
         queued = false
         trailing = false
+        trailingForce = false
     }
 }
 

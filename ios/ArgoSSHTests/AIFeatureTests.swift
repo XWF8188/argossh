@@ -600,15 +600,29 @@ final class AIFeatureTests: XCTestCase {
         // 惯性滑回底部附近：恢复跟随
         XCTAssertTrue(AIScrollBottomLogic.followBottom(
             current: false, distanceFromBottom: 10, phase: .decelerating))
-        // 停稳后明显离底才关；滞回区保持原状态；停在底部恢复
+        // 停稳后距底超 30 即关：轻 flick 靠惯性停在距底 60 也是
+        // 手动上滑，不滞回保持跟随被强拉回底部；停在 30 内恢复
         XCTAssertFalse(AIScrollBottomLogic.followBottom(
             current: true, distanceFromBottom: 91, phase: .settled))
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
             current: true, distanceFromBottom: 60, phase: .settled))
         XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 60, phase: .settled))
+            current: true, distanceFromBottom: 31, phase: .settled))
         XCTAssertTrue(AIScrollBottomLogic.followBottom(
             current: false, distanceFromBottom: 30, phase: .settled))
+        // tracking 按住未移动（长按菜单/按住阅读）不改变跟随，
+        // 内容长高拉大距底不误关，也不擅自恢复
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 500, phase: .tracking))
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 0, phase: .tracking))
+        // 停稳补滚只在距底 30 以内，停更远不强拉
+        XCTAssertTrue(AIScrollBottomLogic.shouldScrollAfterSettle(
+            distanceFromBottom: 30))
+        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
+            distanceFromBottom: 31))
+        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
+            distanceFromBottom: 60))
         // 自动滚底：跟随开且用户不在滚动中才滚，滚动中不抢位置
         XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: true, userScrolling: false))
@@ -616,18 +630,42 @@ final class AIFeatureTests: XCTestCase {
             followBottom: true, userScrolling: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: false, userScrolling: false))
-        // sizeChanges 锚底：跟随开+超出一屏+用户未滚动才连续锁底
+        // sizeChanges 锚底：只在生成中、跟随开、超出一屏、用户未
+        // 实际位移滚动才连续锁底（tracking 按住不算位移，锚定保持）
         XCTAssertTrue(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: false))
+            followBottom: true, contentFits: false, isGenerating: true))
         XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: false, contentFits: false),
+            followBottom: true, contentFits: false, isGenerating: false),
+            "非生成时展开过程卡/附件长高不锚底推走阅读位置")
+        XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
+            followBottom: false, contentFits: false, isGenerating: true),
             "手动上滑看历史不锚底强拉")
         XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: true),
+            followBottom: true, contentFits: true, isGenerating: true),
             "欢迎区一屏放得下保持顶锚")
         XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: false, userScrollActive: true),
-            "用户滚动中不与手势抢位置")
+            followBottom: true, contentFits: false, isGenerating: true,
+            userScrollActive: true),
+            "用户拖动/惯性位移中不与手势抢位置")
+        // 手动滚底通道：已贴底跳过不与锚底双通道抢目标，
+        // 镜头确实落后才补滚；force 离散事件绕过距底检查
+        XCTAssertFalse(AIScrollBottomLogic.shouldManualScrollToBottom(
+            followBottom: true, userScrolling: false, distanceFromBottom: 0))
+        XCTAssertFalse(AIScrollBottomLogic.shouldManualScrollToBottom(
+            followBottom: true, userScrolling: false,
+            distanceFromBottom: AIScrollBottomLogic.manualScrollSkipDistance))
+        XCTAssertTrue(AIScrollBottomLogic.shouldManualScrollToBottom(
+            followBottom: true, userScrolling: false, distanceFromBottom: 60))
+        XCTAssertTrue(AIScrollBottomLogic.shouldManualScrollToBottom(
+            followBottom: true, userScrolling: false, distanceFromBottom: 0,
+            force: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldManualScrollToBottom(
+            followBottom: true, userScrolling: true, distanceFromBottom: 60,
+            force: true),
+            "用户滚动中 force 也不抢位置")
+        XCTAssertFalse(AIScrollBottomLogic.shouldManualScrollToBottom(
+            followBottom: false, userScrolling: false, distanceFromBottom: 60,
+            force: true))
         // 落点校验：没真落底才补滚，用户滚动/跟随关不补
         XCTAssertTrue(AIScrollBottomLogic.shouldRetryLanding(
             followBottom: true, userScrolling: false, distanceFromBottom: 120))
@@ -637,6 +675,15 @@ final class AIFeatureTests: XCTestCase {
             followBottom: true, userScrolling: true, distanceFromBottom: 120))
         XCTAssertFalse(AIScrollBottomLogic.shouldRetryLanding(
             followBottom: false, userScrolling: false, distanceFromBottom: 120))
+        // 落点校验首查不通过不提前放弃：跟随仍开就继续第二次复查，
+        // 跟随被关或已是最后一次才停
+        XCTAssertTrue(AIScrollBottomLogic.shouldContinueLandingChecks(
+            followBottom: true, isLastCheck: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldContinueLandingChecks(
+            followBottom: false, isLastCheck: false),
+            "用户上滑关跟随后放弃后续校验")
+        XCTAssertFalse(AIScrollBottomLogic.shouldContinueLandingChecks(
+            followBottom: true, isLastCheck: true))
     }
 
     func testScrollCoalescer() {
@@ -647,13 +694,28 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertFalse(coalescer.request())
         XCTAssertFalse(coalescer.request())
         // 执行后有尾随需求，再排一次持续跟随
-        XCTAssertTrue(coalescer.consume())
+        var trailing = coalescer.consume()
+        XCTAssertTrue(trailing.needsTrailing)
+        XCTAssertFalse(trailing.force)
         XCTAssertTrue(coalescer.request())
         // 无尾随时执行完即空闲
-        XCTAssertFalse(coalescer.consume())
+        trailing = coalescer.consume()
+        XCTAssertFalse(trailing.needsTrailing)
+        // 尾随中的 force 不被合并吞掉
         XCTAssertTrue(coalescer.request())
+        XCTAssertFalse(coalescer.request(force: true))
+        XCTAssertFalse(coalescer.request())
+        trailing = coalescer.consume()
+        XCTAssertTrue(trailing.needsTrailing)
+        XCTAssertTrue(trailing.force)
+        // reset 清 pending/尾随/force，新会话不被旧请求污染
+        XCTAssertTrue(coalescer.request(force: true))
+        XCTAssertFalse(coalescer.request(force: true))
         coalescer.reset()
-        XCTAssertFalse(coalescer.consume())
+        trailing = coalescer.consume()
+        XCTAssertFalse(trailing.needsTrailing)
+        XCTAssertFalse(trailing.force)
+        XCTAssertTrue(coalescer.request())
     }
 
     // MARK: - 设置名实一致审计
