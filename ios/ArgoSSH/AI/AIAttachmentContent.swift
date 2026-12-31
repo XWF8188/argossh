@@ -469,8 +469,9 @@ extension AIAttachmentLoader {
         var joined = ""
         var truncated = false
         for index in 0..<doc.pageCount {
-            guard let pageText = doc.page(at: index)?.string,
-                  !pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard let page = doc.page(at: index) else { continue }
+            let pageText = PDFTextLayout.pageText(page)
+            guard !pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { continue }
             let piece = "[第 \(index + 1) 页]\n\(pageText)"
             if joined.count + piece.count > AIAttachmentLimits.maxTextChars {
@@ -522,7 +523,132 @@ extension AIAttachmentLoader {
             storedRelativePath: storedRelativePath)
     }
 
-    // MARK: Office（docx/xlsx/pptx = zip + XML）
+    // MARK: PDF 版面重排
+
+/// PDF 文本按版面重排：page.string 常把逐字定位的标签拆成竖排单字，
+/// 改用字符 bounds 按行聚类、行内按 x 排序；bounds 不可用时回退整理 page.string。
+enum PDFTextLayout {
+    struct CharBox: Equatable {
+        var character: Character
+        var x: Double
+        var y: Double       // PDF 坐标原点左下，y 向上
+        var width: Double
+        var height: Double
+        var midY: Double { y + height / 2 }
+        var maxX: Double { x + width }
+    }
+
+    /// 单页版面重排字符上限，超出回退 page.string 整理，避免大页逐字开销失控。
+    static let maxLayoutCharactersPerPage = 30_000
+
+    static func pageText(_ page: PDFPage) -> String {
+        let count = page.numberOfCharacters
+        if count > 0, count <= maxLayoutCharactersPerPage,
+           let raw = page.string, raw.count == count {
+            var boxes: [CharBox] = []
+            boxes.reserveCapacity(count)
+            var usable = true
+            for (index, character) in raw.enumerated() {
+                if character == "\n" || character == "\r" { continue }
+                let bounds = page.characterBounds(at: index)
+                if bounds.isNull || bounds.isInfinite {
+                    usable = false
+                    break
+                }
+                boxes.append(CharBox(character: character,
+                                     x: Double(bounds.origin.x),
+                                     y: Double(bounds.origin.y),
+                                     width: Double(bounds.width),
+                                     height: Double(bounds.height)))
+            }
+            if usable, boxes.contains(where: { $0.height > 0 }) {
+                return layoutText(boxes: boxes)
+            }
+        }
+        return tidy(page.string ?? "")
+    }
+
+    /// 纯函数：字符盒按行聚类（y 容差为行高比例）、行内 x 排序、
+    /// 字间距大插空格、列间大间距用双空格分隔。
+    static func layoutText(boxes: [CharBox]) -> String {
+        let glyphs = boxes.filter { !$0.character.isWhitespace }
+        guard !glyphs.isEmpty else { return "" }
+        // 自上而下（y 大在前），同行左到右
+        let sorted = glyphs.sorted {
+            if abs($0.midY - $1.midY) > 0.01 { return $0.midY > $1.midY }
+            return $0.x < $1.x
+        }
+        var lines: [[CharBox]] = []
+        for box in sorted {
+            if var last = lines.last, let anchor = last.first {
+                let tolerance = max(2.0, 0.5 * max(anchor.height, box.height))
+                if abs(box.midY - anchor.midY) <= tolerance {
+                    last.append(box)
+                    lines[lines.count - 1] = last
+                    continue
+                }
+            }
+            lines.append([box])
+        }
+        var output: [String] = []
+        for line in lines {
+            let row = line.sorted { $0.x < $1.x }
+            var text = ""
+            var previous: CharBox?
+            for box in row {
+                if let prev = previous {
+                    let gap = box.x - prev.maxX
+                    let unit = max(prev.height, box.height, 1)
+                    if gap > 2.2 * unit {
+                        text += "  "
+                    } else if gap > 0.35 * unit {
+                        text += " "
+                    }
+                }
+                text.append(box.character)
+                previous = box
+            }
+            let trimmed = text.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { output.append(trimmed) }
+        }
+        return output.joined(separator: "\n")
+    }
+
+    /// 回退整理：连续单字符行合并成词、行内多空格收敛、空行收敛为至多一个。
+    static func tidy(_ raw: String) -> String {
+        var output: [String] = []
+        var singleRun = ""
+        func flushSingles() {
+            if !singleRun.isEmpty {
+                output.append(singleRun)
+                singleRun = ""
+            }
+        }
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let line = rawLine
+                .components(separatedBy: .whitespaces)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            if line.isEmpty {
+                flushSingles()
+                if let last = output.last, !last.isEmpty { output.append("") }
+                continue
+            }
+            if line.count == 1 {
+                singleRun += line
+                continue
+            }
+            flushSingles()
+            output.append(line)
+        }
+        flushSingles()
+        while output.first?.isEmpty == true { output.removeFirst() }
+        while output.last?.isEmpty == true { output.removeLast() }
+        return output.joined(separator: "\n")
+    }
+}
+
+// MARK: Office（docx/xlsx/pptx = zip + XML）
 
     static func extractOfficeText(data: Data, ext: String) -> String? {
         guard let entries = AIZipReader.entries(in: data) else { return nil }
