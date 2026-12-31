@@ -947,6 +947,46 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
             followBottom: true, settledAway: true,
             userScrolling: false, userDisplacing: false))
+        // 互审 P1 短内容不绑哨兵：绑定推底与顶锚冲突
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: true, settledAway: false,
+            userScrolling: false, userDisplacing: false,
+            contentFits: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindAfterReset(
+            isGenerating: true, followBottom: true,
+            settledAway: false, userScrolling: false,
+            contentFits: true))
+        // 互审 P1 按住停看：已位移超 8 停距底 9-90，拖动/
+        // 惯性/位移后按住都算停看；纯按住未位移、长高不算
+        for phase in [AIScrollBottomLogic.UserPhase.interacting,
+                      .decelerating, .tracking] {
+            XCTAssertTrue(AIScrollBottomLogic.shouldHoldAway(
+                distanceFromBottom: 50, phase: phase,
+                userDisplaced: true))
+        }
+        XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
+            distanceFromBottom: 50, phase: .tracking,
+            userDisplaced: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
+            distanceFromBottom: 50, phase: .idle,
+            userDisplaced: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
+            distanceFromBottom: 8, phase: .interacting,
+            userDisplaced: true))
+        // 按住停看时锚底禁用、兜底不钉、重绑不抢
+        XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
+            isGenerating: true, followBottom: true,
+            settledAway: false, userHeldAway: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 50, signatureChanged: true,
+            userHeldAway: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 500, signatureChanged: true,
+            userHeldAway: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldBindBottomAnchor(
+            followBottom: true, settledAway: false,
+            userScrolling: false, userDisplacing: false,
+            userHeldAway: true))
     }
 
     func testScrollCoalescer() {

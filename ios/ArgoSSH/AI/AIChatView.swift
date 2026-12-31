@@ -942,6 +942,10 @@ final class AIChatScrollFollowState {
     /// 钉底/手动滚底都不拉回，直到滑回底部恢复跟随才清。
     /// 只由用户滚动停稳判定置位，生成中长高不置位。
     var settledAway = false
+    /// 按住停看：用户已位移超小阈值并按住停在距底 9-90，
+    /// 锚底/钉底/手动滚底全部让路，松手停稳判定或滑回
+    /// 底部清除。只由用户真实位移置位。
+    var userHeldAway = false
     /// 内容是否一屏放得下（状态盒镜像）：钉底闭包读实时值，
     /// 不读捕获的 View 副本 @State。
     var contentFits = true
@@ -1018,6 +1022,9 @@ struct AIChatView: View {
     /// 锚底修饰符读镜像保证条件新鲜，不靠陈旧值继续锚底。
     /// 一律经 setSettledAway 同步。
     @State private var settledAwayEnabled = false
+    /// userHeldAway 按住停看的视图镜像：锚底修饰符读镜像，
+    /// 只在翻转时写。一律经 setUserHeldAway 同步。
+    @State private var userHeldAwayEnabled = false
     /// 系统级底部锚定绑定：生成中跟随开时绑定底部哨兵 id +
     /// anchor .bottom，内容长高（含突发大块）由系统维持贴底。
     /// 用户手动上滑时系统把绑定更新到可见消息，借此判定停
@@ -1087,6 +1094,7 @@ struct AIChatView: View {
         scrollFollow.userDisplacedSinceSettle = false
         scrollFollow.settlePending = false
         setSettledAway(false)
+        setUserHeldAway(false)
         scrollFollow.lastDistanceFromBottom = 0
         scrolledID = nil
         setFollowBottom(true)
@@ -1095,18 +1103,19 @@ struct AIChatView: View {
         // 切入正在生成会话补绑底部哨兵：reset 只置 nil 时
         // 常驻视图不重现、生成标志无变化、token 不改消息数，
         // 无人 bind 只剩 sizeChanges 单通道。
+        scrollContentFits = engine.conversation.messages.isEmpty
+        scrollFollow.contentFits = scrollContentFits
         if AIScrollBottomLogic.shouldBindAfterReset(
             isGenerating: engine.isStreaming || engine.isCompacting,
             followBottom: scrollFollow.followBottom,
             settledAway: scrollFollow.settledAway,
-            userScrolling: scrollFollow.userScrolling) {
+            userScrolling: scrollFollow.userScrolling,
+            contentFits: scrollContentFits) {
             bindBottomAnchor()
         }
         scrollIdleTask?.cancel()
         isScrollActive = false
         isNearBottom = true
-        scrollContentFits = engine.conversation.messages.isEmpty
-        scrollFollow.contentFits = scrollContentFits
         scrollResetToken += 1
     }
 
@@ -1144,6 +1153,16 @@ struct AIChatView: View {
         }
     }
 
+    /// 同步按住停看到状态盒与视图镜像，只在翻转时写。
+    private func setUserHeldAway(_ value: Bool) {
+        if scrollFollow.userHeldAway != value {
+            scrollFollow.userHeldAway = value
+        }
+        if userHeldAwayEnabled != value {
+            userHeldAwayEnabled = value
+        }
+    }
+
     /// 重绑系统底部锚定（滑回底部/浮钮/新消息/生成开始/
     /// 进会话定位时调用）；跟随关、闩锁、或用户手动滚动中
     /// 不绑，重绑不抢手动滚动位置，停稳后再绑。
@@ -1152,7 +1171,9 @@ struct AIChatView: View {
             followBottom: scrollFollow.followBottom,
             settledAway: scrollFollow.settledAway,
             userScrolling: scrollFollow.userScrolling,
-            userDisplacing: userScrollDisplacing)
+            userDisplacing: userScrollDisplacing,
+            contentFits: scrollContentFits,
+            userHeldAway: scrollFollow.userHeldAway)
         else { return }
         if scrolledID != Self.bottomSentinelID {
             scrolledID = Self.bottomSentinelID
@@ -1163,6 +1184,7 @@ struct AIChatView: View {
     /// 浮钮与发新消息（submit/快捷提问/重试）。滑回底部清闩锁
     /// 走几何回调的 shouldClearSettledAwayOnScroll。
     private func resumeFollowBottom() {
+        setUserHeldAway(false)
         setSettledAway(false)
         setFollowBottom(true)
         bindBottomAnchor()
@@ -1182,6 +1204,7 @@ struct AIChatView: View {
         guard !scrollContentFits else { return }
         guard !scrollFollow.settlePending,
               !scrollFollow.userDisplacedSinceSettle,
+              !scrollFollow.userHeldAway,
               !scrollFollow.settledAway else { return }
         // 生成中单通道：钉底运行期间签名/高度滚底让路，不三通道叠加
         guard !AIScrollBottomLogic.shouldYieldToPin(
@@ -1264,7 +1287,8 @@ struct AIChatView: View {
                 guard AIScrollBottomLogic.shouldExecutePinFallback(
                     distanceFromBottom: state.lastDistanceFromBottom,
                     signatureChanged: signature
-                        != state.lastPinnedSignature)
+                        != state.lastPinnedSignature,
+                    userHeldAway: state.userHeldAway)
                 else { continue }
                 proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
                 state.lastPinnedSignature = signature
@@ -1304,12 +1328,13 @@ struct AIChatView: View {
                 let forceLanding = AIScrollBottomLogic
                     .shouldForceLanding(checkIndex: index)
                     && state.followBottom && !state.userScrolling
-                    && !state.settledAway
+                    && !state.settledAway && !state.userHeldAway
                     && !state.userDisplacedSinceSettle
-                if forceLanding || AIScrollBottomLogic.shouldRetryLanding(
+                if forceLanding || (!state.userHeldAway
+                    && AIScrollBottomLogic.shouldRetryLanding(
                     followBottom: state.followBottom,
                     userScrolling: state.userScrolling,
-                    distanceFromBottom: state.lastDistanceFromBottom) {
+                    distanceFromBottom: state.lastDistanceFromBottom)) {
                     proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
                 }
                 guard AIScrollBottomLogic.shouldContinueLandingChecks(
@@ -1410,7 +1435,8 @@ struct AIChatView: View {
                             || engine.isCompacting,
                         followBottom: followBottomEnabled,
                         settledAway: settledAwayEnabled,
-                        userDisplacing: userScrollDisplacing)
+                        userDisplacing: userScrollDisplacing,
+                        userHeldAway: userHeldAwayEnabled)
                         ? .bottom : nil,
                     for: .sizeChanges)
                 .scrollPosition(id: $scrolledID, anchor: .bottom)
@@ -1433,6 +1459,15 @@ struct AIChatView: View {
                 } action: { _, fits in
                     scrollFollow.contentFits = fits
                     if fits != scrollContentFits { scrollContentFits = fits }
+                    // 短内容不绑哨兵（绑定推底与顶锚冲突）：
+                    // 变短解绑，变长超一屏再绑（bind 内守卫）。
+                    if fits {
+                        if scrolledID == Self.bottomSentinelID {
+                            scrolledID = nil
+                        }
+                    } else {
+                        bindBottomAnchor()
+                    }
                 }
                 .offset(x: swipeHomeOffset)
                 .opacity(1 - min(Double(swipeHomeOffset) / 600, 0.35))
@@ -1474,6 +1509,19 @@ struct AIChatView: View {
                     // 只在状态真正变化时写 @State：逐帧写会让整页每帧重绘
                     //（Markdown 重解析+全部 UITextView 重测），是拖影主因
                     scrollFollow.lastDistanceFromBottom = distance
+                    // 按住停看：已位移超小阈值停在距底 9-90
+                    // 时锚底/钉底让路不拉回；滑回小阈值内清除
+                    // 恢复跟随。只在翻转时写镜像。
+                    if AIScrollBottomLogic.shouldHoldAway(
+                        distanceFromBottom: distance,
+                        phase: scrollFollow.userPhase,
+                        userDisplaced:
+                            scrollFollow.userDisplacedSinceSettle) {
+                        setUserHeldAway(true)
+                    } else if distance
+                        <= AIScrollBottomLogic.manualScrollSkipDistance {
+                        setUserHeldAway(false)
+                    }
                     // 滑回距底 30 内显式清闩锁恢复钉底；生成长高/
                     // 程序滚动（idle/tracking）不清，闩锁不被误清
                     if AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
@@ -1581,6 +1629,7 @@ struct AIChatView: View {
                                       scrollFollow.userPhase == .idle
                                 else { return }
                                 scrollFollow.settlePending = false
+                                setUserHeldAway(false)
                                 if userScrollDisplacing {
                                     userScrollDisplacing = false
                                 }

@@ -449,6 +449,70 @@ final class AIAttachmentContentTests: XCTestCase {
             "shared/ch.xhtml")
     }
 
+    func testEPUBMultilineBlocksPartialCountAndDedup() {
+        // 多行 head/script/style 整块去除不漏入正文
+        let multiline = """
+        <html><head>
+        <title>多行标题不应出现</title>
+        <style>
+        p { color: red; }
+        </style>
+        </head><body>
+        <script>
+        var leaked = 1;
+        console.log(leaked);
+        </script>
+        <p>正文保留</p>
+        </body></html>
+        """
+        let converted = AIAttachmentLoader.htmlToText(multiline)
+        XCTAssertTrue(converted.contains("正文保留"))
+        XCTAssertFalse(converted.contains("多行标题"))
+        XCTAssertFalse(converted.contains("color"))
+        XCTAssertFalse(converted.contains("leaked"))
+        // 大章输入截断：输出受 limit 约束，未闭合 script 尾不漏
+        let huge = "<p>" + String(repeating: "字", count: 500_000)
+            + "</p><script>" + String(repeating: "x", count: 500_000)
+        let capped = AIAttachmentLoader.htmlToText(huge, limit: 1_000)
+        XCTAssertLessThanOrEqual(capped.count, 1_001)
+        XCTAssertFalse(capped.contains("x"))
+        // 部分抽取计数：spine 重复去重、缺失章计数、note 明说
+        let container = """
+        <?xml version="1.0"?><container><rootfiles>
+        <rootfile full-path="content.opf"/>
+        </rootfiles></container>
+        """
+        let opf = """
+        <package><manifest>
+        <item id="c1" href="ch1.xhtml"/>
+        <item id="gone" href="gone.xhtml"/>
+        </manifest><spine>
+        <itemref idref="c1"/><itemref idref="c1"/>
+        <itemref idref="gone"/>
+        </spine></package>
+        """
+        let epub = Self.makeZip(entries: [
+            (name: "META-INF/container.xml",
+             data: Data(container.utf8), deflate: true),
+            (name: "content.opf", data: Data(opf.utf8), deflate: true),
+            (name: "ch1.xhtml",
+             data: Data("<p>唯一章节</p>".utf8), deflate: true),
+        ])
+        let extraction = AIAttachmentLoader.extractEPUB(data: epub)
+        XCTAssertEqual(extraction?.extractedChapters, 1)
+        XCTAssertEqual(extraction?.totalChapters, 2)
+        XCTAssertEqual(extraction?.skippedMissing, 1)
+        XCTAssertEqual(extraction?.text, "唯一章节")
+        let att = AIAttachmentLoader.epubAttachment(
+            data: epub, name: "partial.epub")
+        XCTAssertTrue(att.note?.contains("1/2 章") == true)
+        XCTAssertTrue(att.note?.contains("跳过 1 章") == true)
+        XCTAssertTrue(att.note?.contains("缺失 1") == true)
+        // 去重保序纯函数
+        XCTAssertEqual(AIAttachmentLoader.dedupedChapterPaths(
+            ["a", "b", "a", "c", "b"]), ["a", "b", "c"])
+    }
+
     // MARK: 视频海报保底 / 进度 / 转写失败分类
 
     func testVideoPosterAndProgressLogic() {
@@ -468,6 +532,30 @@ final class AIAttachmentContentTests: XCTestCase {
             domain: "AssistantErrorDomain", code: 1110), "未识别到语音内容")
         XCTAssertTrue(AIAttachmentLoader.transcriptionFailureReason(
             domain: "kLSRErrorDomain", code: 203).contains("203"))
+        // seek 海报守卫：未就绪未播放开头才 seek；已播放/
+        // 已就绪不拉回开头
+        XCTAssertTrue(AIAttachmentDisplayLogic.shouldSeekForPoster(
+            isReady: false, isPlaying: false, currentSeconds: 0))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldSeekForPoster(
+            isReady: false, isPlaying: true, currentSeconds: 0))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldSeekForPoster(
+            isReady: false, isPlaying: false, currentSeconds: 5))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldSeekForPoster(
+            isReady: true, isPlaying: false, currentSeconds: 0))
+        // 撤海报守卫：seek 成功+代次未变+同一播放器才撤；
+        // 失败保留海报，旧 completion 不串扰
+        XCTAssertTrue(AIAttachmentDisplayLogic.shouldRevealPoster(
+            seekFinished: true, generationMatches: true,
+            samePlayer: true))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldRevealPoster(
+            seekFinished: false, generationMatches: true,
+            samePlayer: true))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldRevealPoster(
+            seekFinished: true, generationMatches: false,
+            samePlayer: true))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldRevealPoster(
+            seekFinished: true, generationMatches: true,
+            samePlayer: false))
     }
 
     // MARK: 测试用最小 zip 构造（CRC 置 0，读取器不校验 CRC）
@@ -583,6 +671,31 @@ final class AIAttachmentContentTests: XCTestCase {
     func testPDFTidyKeepsNormalParagraph() {
         let raw = "第一段文字内容。\n第二行继续。\n\n新段落。"
         XCTAssertEqual(PDFTextLayout.tidy(raw), raw)
+    }
+
+    func testPDFTwoColumnDetectionFallsBack() {
+        // 双栏：多行左右各长文本段，逐行重排会交错
+        var boxes: [PDFTextLayout.CharBox] = []
+        for row in 0..<6 {
+            let y = 700 - Double(row) * 20
+            for index in 0..<12 {
+                boxes.append(box("左", x: Double(index) * 10, y: y))
+                boxes.append(box("右", x: 300 + Double(index) * 10, y: y))
+            }
+        }
+        XCTAssertTrue(PDFTextLayout.isTwoColumn(boxes: boxes))
+        XCTAssertNil(PDFTextLayout.layoutTextIfSingleColumn(boxes: boxes))
+        // 表格短单元格不算双栏，版面重排保留
+        let table = [
+            box("额", x: 210, y: 660), box("金", x: 200, y: 660),
+            box("称", x: 20, y: 660), box("名", x: 10, y: 660),
+            box("0", x: 200, y: 640), box("品", x: 10, y: 640),
+            box("1", x: 200, y: 620), box("类", x: 10, y: 620),
+            box("2", x: 200, y: 600), box("项", x: 10, y: 600),
+        ]
+        XCTAssertFalse(PDFTextLayout.isTwoColumn(boxes: table))
+        XCTAssertNotNil(PDFTextLayout.layoutTextIfSingleColumn(
+            boxes: table))
     }
 
 }

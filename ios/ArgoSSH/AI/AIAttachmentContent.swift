@@ -523,7 +523,9 @@ extension AIAttachmentLoader {
             storedRelativePath: storedRelativePath)
     }
 
-    // MARK: PDF 版面重排
+}
+
+// MARK: PDF 版面重排
 
 /// PDF 文本按版面重排：page.string 常把逐字定位的标签拆成竖排单字，
 /// 改用字符 bounds 按行聚类、行内按 x 排序；bounds 不可用时回退整理 page.string。
@@ -542,6 +544,11 @@ enum PDFTextLayout {
     static let maxLayoutCharactersPerPage = 30_000
 
     static func pageText(_ page: PDFPage) -> String {
+        // 旋转页字符 bounds 坐标系与阅读方向不一致，
+        // 版面重排会错序，回退 page.string 整理版。
+        guard page.rotation == 0 else {
+            return tidy(page.string ?? "")
+        }
         let count = page.numberOfCharacters
         if count > 0, count <= maxLayoutCharactersPerPage,
            let raw = page.string, raw.count == count {
@@ -561,19 +568,19 @@ enum PDFTextLayout {
                                      width: Double(bounds.width),
                                      height: Double(bounds.height)))
             }
-            if usable, boxes.contains(where: { $0.height > 0 }) {
-                return layoutText(boxes: boxes)
+            if usable, boxes.contains(where: { $0.height > 0 }),
+               let laidOut = layoutTextIfSingleColumn(boxes: boxes) {
+                return laidOut
             }
+            // 双栏版面逐行重排会左右交错，落到下方回退
+            // page.string 整理版（其顺序通常按栏）。
         }
         return tidy(page.string ?? "")
     }
 
-    /// 纯函数：字符盒按行聚类（y 容差为行高比例）、行内 x 排序、
-    /// 字间距大插空格、列间大间距用双空格分隔。
-    static func layoutText(boxes: [CharBox]) -> String {
+    /// 字符盒按行聚类：自上而下（y 大在前），y 容差行高比例。
+    static func clusterLines(boxes: [CharBox]) -> [[CharBox]] {
         let glyphs = boxes.filter { !$0.character.isWhitespace }
-        guard !glyphs.isEmpty else { return "" }
-        // 自上而下（y 大在前），同行左到右
         let sorted = glyphs.sorted {
             if abs($0.midY - $1.midY) > 0.01 { return $0.midY > $1.midY }
             return $0.x < $1.x
@@ -590,6 +597,59 @@ enum PDFTextLayout {
             }
             lines.append([box])
         }
+        return lines
+    }
+
+    /// 双栏检测：多行同时有左右两段长文本（各 ≥8 字）且
+    /// 段间大间距、分隔位置大致一致，逐行重排会左右栏
+    /// 交错。表格短单元格（段长不足）不算双栏，行序正确。
+    static func isTwoColumn(boxes: [CharBox]) -> Bool {
+        let lines = clusterLines(boxes: boxes)
+        guard lines.count >= 4 else { return false }
+        var twoSegmentRows = 0
+        var gutterCenters: [Double] = []
+        for line in lines {
+            let row = line.sorted { $0.x < $1.x }
+            // 找行内最大间距作为候选栏间隔
+            var bestGap = 0.0
+            var bestIndex: Int?
+            for index in 1..<row.count {
+                let gap = row[index].x - row[index - 1].maxX
+                if gap > bestGap { bestGap = gap; bestIndex = index }
+            }
+            guard let split = bestIndex else { continue }
+            let unit = max(row.map(\.height).max() ?? 1, 1)
+            let leftCount = split
+            let rightCount = row.count - split
+            if bestGap > 2.2 * unit, leftCount >= 8, rightCount >= 8 {
+                twoSegmentRows += 1
+                gutterCenters.append(
+                    (row[split - 1].maxX + row[split].x) / 2)
+            }
+        }
+        guard twoSegmentRows >= 3,
+              Double(twoSegmentRows) >= Double(lines.count) * 0.4
+        else { return false }
+        // 栏间隔位置大致一致（散布不超过行宽两成）才算双栏，
+        // 避免参差表格误判。
+        guard let minCenter = gutterCenters.min(),
+              let maxCenter = gutterCenters.max() else { return false }
+        let span = (boxes.map(\.maxX).max() ?? 0)
+            - (boxes.map(\.x).min() ?? 0)
+        return span > 0 && maxCenter - minCenter <= span * 0.2
+    }
+
+    /// 单栏才版面重排；双栏返回 nil 由调用方回退整理版。
+    static func layoutTextIfSingleColumn(boxes: [CharBox]) -> String? {
+        guard !isTwoColumn(boxes: boxes) else { return nil }
+        return layoutText(boxes: boxes)
+    }
+
+    /// 纯函数：字符盒按行聚类（y 容差为行高比例）、行内 x 排序、
+    /// 字间距大插空格、列间大间距用双空格分隔。
+    static func layoutText(boxes: [CharBox]) -> String {
+        let lines = clusterLines(boxes: boxes)
+        guard !lines.isEmpty else { return "" }
         var output: [String] = []
         for line in lines {
             let row = line.sorted { $0.x < $1.x }
@@ -648,7 +708,9 @@ enum PDFTextLayout {
     }
 }
 
-// MARK: Office（docx/xlsx/pptx = zip + XML）
+extension AIAttachmentLoader {
+
+    // MARK: Office（docx/xlsx/pptx = zip + XML）
 
     static func extractOfficeText(data: Data, ext: String) -> String? {
         guard let entries = AIZipReader.entries(in: data) else { return nil }
@@ -760,55 +822,145 @@ enum PDFTextLayout {
                 reason: "EPUB 目录解析失败（可能损坏、加密或条目过多）",
                 storedRelativePath: storedRelativePath)
         }
-        guard let text = extractEPUBText(data: data), !text.isEmpty else {
+        guard let extraction = extractEPUB(data: data),
+              !extraction.text.isEmpty else {
             return unrecognizedAttachment(
                 name: name, ext: "epub", byteCount: data.count,
                 reason: "EPUB 未抽到正文（可能加密 DRM 或损坏）",
                 storedRelativePath: storedRelativePath)
         }
+        let text = extraction.text
         let truncated = text.count > AIAttachmentLimits.maxTextChars
+        // 名实一致：部分抽取明说抽了几章、跳过几章及原因，
+        // 不静默缺章还称按章节顺序抽取正文。
+        var note = "已解析 EPUB，按章节顺序抽取正文 "
+            + "\(extraction.extractedChapters)/\(extraction.totalChapters) 章"
+            + "随消息发送\(truncated ? "（超长已截断）" : "")。"
+        if extraction.skippedChapters > 0 {
+            note += "跳过 \(extraction.skippedChapters) 章（"
+                + extraction.skipSummary + "）。"
+        }
         return AIAttachment(
             kind: .file, name: name, mimeType: mimeType(for: "epub"),
             textContent: cappedText(text, byteCount: data.count),
-            note: "已解析 EPUB 并按章节顺序抽取正文随消息发送\(truncated ? "（超长已截断）" : "")。",
+            note: note,
             storedRelativePath: storedRelativePath,
             byteCount: data.count)
     }
 
+    /// EPUB 抽取结果：正文 + 章节计数，跳过原因分类计数，
+    /// note 据此明说部分抽取，不静默缺章。
+    struct EPUBExtraction {
+        var text: String
+        var extractedChapters: Int
+        var totalChapters: Int
+        var skippedMissing = 0        // spine 指向条目不存在
+        var skippedSensitive = 0      // 敏感文件名只列名不抽
+        var skippedOverLimit = 0      // 累计抽取上限
+        var skippedUnreadable = 0     // 解压失败/DRM
+        var skippedEmpty = 0          // 空章
+        var skippedTruncated = 0      // 文本上限已满未抽
+        var skippedChapters: Int {
+            skippedMissing + skippedSensitive + skippedOverLimit
+                + skippedUnreadable + skippedEmpty + skippedTruncated
+        }
+        var skipSummary: String {
+            var parts: [String] = []
+            if skippedMissing > 0 { parts.append("缺失 \(skippedMissing)") }
+            if skippedSensitive > 0 {
+                parts.append("敏感文件未抽 \(skippedSensitive)")
+            }
+            if skippedOverLimit > 0 {
+                parts.append("超抽取上限 \(skippedOverLimit)")
+            }
+            if skippedUnreadable > 0 {
+                parts.append("无法解压/DRM \(skippedUnreadable)")
+            }
+            if skippedEmpty > 0 { parts.append("空章 \(skippedEmpty)") }
+            if skippedTruncated > 0 {
+                parts.append("超文本上限未抽 \(skippedTruncated)")
+            }
+            return parts.joined(separator: "、")
+        }
+    }
+
+    /// 章节路径去重保序：spine 重复 itemref 不重复抽正文。
+    static func dedupedChapterPaths(_ paths: [String]) -> [String] {
+        var seen: Set<String> = []
+        return paths.filter { seen.insert($0).inserted }
+    }
+
     /// 按 OPF spine 顺序抽章节 XHTML 文本；抽不到 spine 时
-    /// 按文件名序抽 xhtml/html。累计抽取与文本上限沿用既有口径。
-    static func extractEPUBText(data: Data) -> String? {
+    /// 按文件名序抽 xhtml/html。累计抽取与文本上限沿用既有
+    /// 口径，跳过逐章计数。
+    static func extractEPUB(data: Data) -> EPUBExtraction? {
         guard let entries = AIZipReader.entries(in: data) else { return nil }
         let byName = Dictionary(entries.map { ($0.name, $0) },
                                 uniquingKeysWith: { first, _ in first })
-        var chapterPaths = epubSpinePaths(data: data, byName: byName)
+        let spine = epubSpinePaths(data: data, byName: byName)
+        var chapterPaths = spine.paths
+        var totalChapters = spine.total
+        var skippedMissing = spine.missing
         if chapterPaths.isEmpty {
             chapterPaths = entries.map(\.name)
                 .filter { isEPUBContentPath($0) }
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            totalChapters = chapterPaths.count
+            skippedMissing = 0
         }
+        chapterPaths = dedupedChapterPaths(chapterPaths)
+        // 去重后总数按实际唯一章节计，缺失章另计入总数
+        totalChapters = chapterPaths.count + skippedMissing
+        var result = EPUBExtraction(
+            text: "", extractedChapters: 0,
+            totalChapters: totalChapters,
+            skippedMissing: skippedMissing)
         var joined = ""
         var extractedBytes = 0
-        for path in chapterPaths {
-            if joined.count >= AIAttachmentLimits.maxTextChars { break }
-            guard !isSensitiveZipEntry(path),
-                  let entry = byName[path],
-                  extractedBytes + entry.uncompressedSize
-                    <= AIAttachmentLimits.maxExtractedBytes,
-                  let chapterData = AIZipReader.extract(entry, from: data)
-            else { continue }
+        for (index, path) in chapterPaths.enumerated() {
+            if joined.count >= AIAttachmentLimits.maxTextChars {
+                result.skippedTruncated += chapterPaths.count - index
+                break
+            }
+            if isSensitiveZipEntry(path) {
+                result.skippedSensitive += 1
+                continue
+            }
+            guard let entry = byName[path] else {
+                result.skippedMissing += 1
+                continue
+            }
+            guard extractedBytes + entry.uncompressedSize
+                    <= AIAttachmentLimits.maxExtractedBytes else {
+                result.skippedOverLimit += 1
+                continue
+            }
+            guard let chapterData = AIZipReader.extract(entry, from: data)
+            else {
+                result.skippedUnreadable += 1
+                continue
+            }
             extractedBytes += entry.uncompressedSize
             let html = String(data: chapterData, encoding: .utf8)
                 ?? decodeText(chapterData) ?? ""
             let text = htmlToText(
                 html, limit: AIAttachmentLimits.maxTextChars - joined.count)
-            if !text.isEmpty {
-                if !joined.isEmpty { joined += "\n\n" }
-                joined += text
+            if text.isEmpty {
+                result.skippedEmpty += 1
+                continue
             }
+            if !joined.isEmpty { joined += "\n\n" }
+            joined += text
+            result.extractedChapters += 1
         }
         let trimmed = joined.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard !trimmed.isEmpty else { return nil }
+        result.text = trimmed
+        return result
+    }
+
+    static func extractEPUBText(data: Data) -> String? {
+        extractEPUB(data: data)?.text
     }
 
     private static func isEPUBContentPath(_ path: String) -> Bool {
@@ -817,8 +969,11 @@ enum PDFTextLayout {
     }
 
     /// container.xml 找 OPF，OPF manifest 建 id→href，spine 定顺序。
+    /// total 为 spine 内容章总数，missing 为指向条目不存在数，
+    /// 供 note 明说部分抽取。
     private static func epubSpinePaths(
-        data: Data, byName: [String: AIZipEntry]) -> [String] {
+        data: Data, byName: [String: AIZipEntry])
+        -> (paths: [String], total: Int, missing: Int) {
         func xmlText(_ path: String) -> String? {
             guard let entry = byName[path],
                   entry.uncompressedSize <= AIAttachmentLimits.maxExtractedBytes,
@@ -836,7 +991,9 @@ enum PDFTextLayout {
                 ($0 as NSString).pathExtension.lowercased() == "opf"
             }
         }
-        guard let opfPath, let opf = xmlText(opfPath) else { return [] }
+        guard let opfPath, let opf = xmlText(opfPath) else {
+            return ([], 0, 0)
+        }
         // manifest: <item id=".." href=".." media-type=".."/>
         var manifest: [String: String] = [:]
         for tag in xmlTags(named: "item", in: opf) {
@@ -847,15 +1004,21 @@ enum PDFTextLayout {
         }
         // spine: <itemref idref=".."/> 顺序即阅读顺序
         var paths: [String] = []
+        var total = 0
+        var missing = 0
         for tag in xmlTags(named: "itemref", in: opf) {
             guard let idref = xmlAttribute("idref", in: tag),
                   let href = manifest[idref] else { continue }
             let resolved = epubResolvedPath(opfPath: opfPath, href: href)
-            if isEPUBContentPath(resolved), byName[resolved] != nil {
+            guard isEPUBContentPath(resolved) else { continue }
+            total += 1
+            if byName[resolved] != nil {
                 paths.append(resolved)
+            } else {
+                missing += 1
             }
         }
-        return paths
+        return (paths, total, missing)
     }
 
     /// href 相对 OPF 目录解析：去锚点、百分号解码、消 . 与 .. 段。
@@ -903,10 +1066,21 @@ enum PDFTextLayout {
     /// 其余标签剥除，实体解码，连续空行收敛。边转边截断到 limit。
     static func htmlToText(_ html: String,
                            limit: Int = AIAttachmentLimits.maxTextChars) -> String {
-        var text = html
+        // 转换前截断输入：大章全量正则内存耗时不受 limit
+        // 约束。输入上限与输出 limit 成比例（标签开销预留），
+        // 超出部分正文反正会被 limit 截断。
+        let inputCap = max(limit, 0) * 6 + 10_000
+        var text = html.count > inputCap
+            ? String(html.prefix(inputCap)) : html
         for block in ["script", "style", "head"] {
+            // (?s) 跨行匹配：多行 head/script/style 整块去除，
+            // 不漏入正文污染并耗抽取上限。
             text = text.replacingOccurrences(
-                of: "<\(block)\\b[^>]*>.*?</\(block)>",
+                of: "(?s)<\(block)\\b[^>]*>.*?</\(block)>",
+                with: " ", options: [.regularExpression, .caseInsensitive])
+            // 输入截断可能切掉闭合标签，未闭合块尾部整段去除
+            text = text.replacingOccurrences(
+                of: "(?s)<\(block)\\b[^>]*>.*$",
                 with: " ", options: [.regularExpression, .caseInsensitive])
         }
         text = text.replacingOccurrences(

@@ -62,6 +62,23 @@ enum AIAttachmentDisplayLogic {
         hasPoster && !isReady
     }
 
+    /// 是否需要 seek 到首帧附近出图再撤海报：未就绪、未在
+    /// 播放、进度还在开头才 seek；已播放/已seek 过不拉回
+    /// 开头，画面已在显示可直接撤海报。
+    static func shouldSeekForPoster(isReady: Bool, isPlaying: Bool,
+                                    currentSeconds: Double) -> Bool {
+        !isReady && !isPlaying && currentSeconds < 0.1
+    }
+
+    /// seek 完成是否可撤海报：必须 seek 成功、代次未变
+    /// （未切视频/未 teardown）、且仍是同一播放器；失败
+    /// 保留海报不露黑屏，旧 completion 不串扰新视频。
+    static func shouldRevealPoster(seekFinished: Bool,
+                                   generationMatches: Bool,
+                                   samePlayer: Bool) -> Bool {
+        seekFinished && generationMatches && samePlayer
+    }
+
     /// 视频进度比例（0...1），时长未知或非法时为 0。
     static func videoProgress(currentSeconds: Double,
                               durationSeconds: Double) -> Double {
@@ -856,10 +873,9 @@ struct AIPlayerLayerView: UIViewRepresentable {
     final class PlayerLayerUIView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            playerLayer.frame = bounds
-        }
+        // backing layer 由 UIKit 管理 frame：手动设为 bounds
+        // 会移位（bounds 原点非零时）致画面偏移/黑屏，只设
+        // player/gravity/背景，不碰 frame。
     }
 
     func makeUIView(context: Context) -> PlayerLayerUIView {
@@ -875,7 +891,6 @@ struct AIPlayerLayerView: UIViewRepresentable {
         if uiView.playerLayer.player !== player {
             uiView.playerLayer.player = player
         }
-        uiView.playerLayer.frame = uiView.bounds
     }
 }
 
@@ -902,6 +917,9 @@ struct AIAttachmentVideoView: View {
     @State private var isPlaying = false
     @State private var currentSeconds: Double = 0
     @State private var timeObserver: Any?
+    /// 播放器代次：teardown/切视频递增，旧 seek completion
+    /// 凭代次作废，不串扰新视频撤海报。
+    @State private var playerGeneration = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -932,17 +950,18 @@ struct AIAttachmentVideoView: View {
             }
         }
         .onDisappear {
-            player?.pause()
-            isPlaying = false
-            AIAttachmentPlaybackCoordinator.shared.unregister(id: playbackID)
+            // 统一 teardown：观察者/订阅/协调注册全拆除，
+            // 不只 pause 留 timeObserver 泄漏与崩溃风险；
+            // 回到可见区 task 按路径重建播放器。
+            teardownPlayer()
         }
         .onChange(of: url?.path) { _, newPath in
-            if newPath == nil { player?.pause() }
+            // task(id:) 可能已先为新路径建好播放器，此时
+            // playerPath 已是新路径，不 teardown 误杀新播放器。
+            if playerPath != newPath {
+                teardownPlayer()
+            }
             playbackFailed = false
-            playerPath = nil
-            isReady = false
-            isPlaying = false
-            currentSeconds = 0
         }
     }
 
@@ -988,6 +1007,7 @@ struct AIAttachmentVideoView: View {
                 newPlayer.actionAtItemEnd = .pause
                 player = newPlayer
                 playerPath = url.path
+                let generation = playerGeneration
                 let id = playbackID
                 AIAttachmentPlaybackCoordinator.shared.register(id: id) {
                     [weak newPlayer] in newPlayer?.pause()
@@ -1000,13 +1020,35 @@ struct AIAttachmentVideoView: View {
                                 newPlayer.pause()
                                 playbackFailed = true
                             } else if status == .readyToPlay {
-                                // 先定位到首帧附近让画面层出图，再撤海报
-                                newPlayer.seek(
-                                    to: CMTime(seconds: 0.05,
-                                               preferredTimescale: 600),
-                                    toleranceBefore: .zero,
-                                    toleranceAfter: .zero) { _ in
-                                    Task { @MainActor in isReady = true }
+                                if AIAttachmentDisplayLogic
+                                    .shouldSeekForPoster(
+                                        isReady: isReady,
+                                        isPlaying: isPlaying,
+                                        currentSeconds: currentSeconds) {
+                                    // 先定位到首帧附近让画面层出图，
+                                    // seek 成功且代次/播放器未变才
+                                    // 撤海报；失败保留海报不露黑屏，
+                                    // 已播放不拉回开头。
+                                    newPlayer.seek(
+                                        to: CMTime(seconds: 0.05,
+                                                   preferredTimescale: 600),
+                                        toleranceBefore: .zero,
+                                        toleranceAfter: .zero) { finished in
+                                        Task { @MainActor in
+                                            if AIAttachmentDisplayLogic
+                                                .shouldRevealPoster(
+                                                    seekFinished: finished,
+                                                    generationMatches:
+                                                        generation
+                                                        == playerGeneration,
+                                                    samePlayer:
+                                                        player === newPlayer) {
+                                                isReady = true
+                                            }
+                                        }
+                                    }
+                                } else if !isReady {
+                                    isReady = true
                                 }
                             }
                         }
@@ -1086,7 +1128,12 @@ struct AIAttachmentVideoView: View {
         isPlaying = true
     }
 
+    /// 统一 teardown：切视频/离屏/路径变化都走这里——
+    /// 代次递增作废旧 seek completion，timeObserver 在
+    /// 释放播放器前拆除，订阅与协调注册一并注销，
+    /// 播放器引用释放防解码器泄漏。
     private func teardownPlayer() {
+        playerGeneration += 1
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
         }
@@ -1094,7 +1141,12 @@ struct AIAttachmentVideoView: View {
         player?.pause()
         statusCancellable = nil
         rateCancellable = nil
+        AIAttachmentPlaybackCoordinator.shared.unregister(id: playbackID)
+        player = nil
+        playerPath = nil
+        isReady = false
         isPlaying = false
+        currentSeconds = 0
     }
 
     private var playerHeight: CGFloat {

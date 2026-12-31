@@ -393,8 +393,30 @@ enum AIScrollBottomLogic {
     /// 位移，锚定保持。手动上滑关跟随或停稳闩锁后亦禁用。
     static func shouldAnchorBottom(isGenerating: Bool, followBottom: Bool,
                                    settledAway: Bool,
-                                   userDisplacing: Bool = false) -> Bool {
+                                   userDisplacing: Bool = false,
+                                   userHeldAway: Bool = false) -> Bool {
+        // userHeldAway：用户已上滑位移超小阈值并按住停看
+        // （距底 9-90），手动上滑停含按住，锚底禁用不拉回，
+        // 松手停稳判定或滑回底部才恢复。
         isGenerating && followBottom && !settledAway && !userDisplacing
+            && !userHeldAway
+    }
+
+    /// 按住停看判定：用户真实位移过且距底超小阈值
+    /// （manualScrollSkipDistance），拖动/惯性/位移后按住
+    /// （tracking）都算停看，锚底与钉底兜底让路；纯按住
+    /// 未位移（长按菜单）不算，生成长高（idle）不算。
+    /// 距底回到小阈值内由调用方清除。
+    static func shouldHoldAway(distanceFromBottom: Double,
+                               phase: UserPhase,
+                               userDisplaced: Bool) -> Bool {
+        guard userDisplaced,
+              distanceFromBottom > manualScrollSkipDistance
+        else { return false }
+        switch phase {
+        case .interacting, .decelerating, .tracking: return true
+        case .idle, .settled: return false
+        }
     }
 
     /// 用户真实位移逃逸：拖动/惯性中距底超 hideThreshold
@@ -436,9 +458,13 @@ enum AIScrollBottomLogic {
     /// 阈值内）不滚，不与锚定逐拍抢同一目标。
     static let pinFallbackDistance: Double = 90
     static func shouldExecutePinFallback(distanceFromBottom: Double,
-                                         signatureChanged: Bool = false)
+                                         signatureChanged: Bool = false,
+                                         userHeldAway: Bool = false)
         -> Bool {
-        distanceFromBottom > pinFallbackDistance
+        // 按住停看（已位移超小阈值）不钉：距底 9-90 按住
+        // 阅读时兜底补滚会把镜头从手指下拉回底部。
+        guard !userHeldAway else { return false }
+        return distanceFromBottom > pinFallbackDistance
             || (signatureChanged
                 && distanceFromBottom > manualScrollSkipDistance)
     }
@@ -457,18 +483,24 @@ enum AIScrollBottomLogic {
     static func shouldBindAfterReset(isGenerating: Bool,
                                      followBottom: Bool,
                                      settledAway: Bool,
-                                     userScrolling: Bool) -> Bool {
+                                     userScrolling: Bool,
+                                     contentFits: Bool = false) -> Bool {
         isGenerating && followBottom && !settledAway && !userScrolling
+            && !contentFits
     }
 
-    /// 重绑底部哨兵是否放行：跟随开、未闩锁、且用户未在
-    /// 手动滚动中——重绑不抢手动滚动位置，停稳/滑回后再绑。
+    /// 重绑底部哨兵是否放行：跟随开、未闩锁、用户未在
+    /// 手动滚动/按住停看中——重绑不抢手动位置，停稳/滑回
+    /// 后再绑。短内容一屏放得下不绑：绑定哨兵 anchor
+    /// .bottom 会把短会话推到底部留白，与顶锚布局冲突。
     static func shouldBindBottomAnchor(followBottom: Bool,
                                        settledAway: Bool,
                                        userScrolling: Bool,
-                                       userDisplacing: Bool) -> Bool {
+                                       userDisplacing: Bool,
+                                       contentFits: Bool = false,
+                                       userHeldAway: Bool = false) -> Bool {
         followBottom && !settledAway && !userScrolling
-            && !userDisplacing
+            && !userDisplacing && !contentFits && !userHeldAway
     }
 }
 
