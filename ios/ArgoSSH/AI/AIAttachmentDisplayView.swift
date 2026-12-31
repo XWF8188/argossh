@@ -55,6 +55,21 @@ enum AIAttachmentDisplayLogic {
         }
     }
 
+    /// 视频海报保底：播放器 item 未就绪前海报盖住黑底，
+    /// 就绪后撤海报露真实画面；无海报帧时不盖。
+    static func shouldShowVideoPoster(isReady: Bool,
+                                      hasPoster: Bool) -> Bool {
+        hasPoster && !isReady
+    }
+
+    /// 视频进度比例（0...1），时长未知或非法时为 0。
+    static func videoProgress(currentSeconds: Double,
+                              durationSeconds: Double) -> Double {
+        guard durationSeconds.isFinite, durationSeconds > 0,
+              currentSeconds.isFinite, currentSeconds > 0 else { return 0 }
+        return min(currentSeconds / durationSeconds, 1)
+    }
+
     static func formattedByteCount(_ byteCount: Int?) -> String? {
         guard let byteCount, byteCount > 0 else { return nil }
         return ByteCountFormatter.string(fromByteCount: Int64(byteCount),
@@ -832,6 +847,38 @@ struct AIAttachmentAudioPlayerView: View {
     }
 }
 
+// MARK: - AVPlayerLayer 直渲染
+
+/// 播放器画面层直渲染：显式 frame 跟随布局，resizeAspect 保比例。
+struct AIPlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class PlayerLayerUIView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            playerLayer.frame = bounds
+        }
+    }
+
+    func makeUIView(context: Context) -> PlayerLayerUIView {
+        let view = PlayerLayerUIView()
+        view.backgroundColor = .black
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.backgroundColor = UIColor.black.cgColor
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerLayerUIView, context: Context) {
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
+        }
+        uiView.playerLayer.frame = uiView.bounds
+    }
+}
+
 // MARK: - 视频内嵌播放 / 帧图降级
 
 struct AIAttachmentVideoView: View {
@@ -851,6 +898,10 @@ struct AIAttachmentVideoView: View {
     @State private var playbackID = UUID()
     @State private var statusCancellable: AnyCancellable?
     @State private var rateCancellable: AnyCancellable?
+    @State private var isReady = false
+    @State private var isPlaying = false
+    @State private var currentSeconds: Double = 0
+    @State private var timeObserver: Any?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -882,44 +933,59 @@ struct AIAttachmentVideoView: View {
         }
         .onDisappear {
             player?.pause()
+            isPlaying = false
             AIAttachmentPlaybackCoordinator.shared.unregister(id: playbackID)
         }
         .onChange(of: url?.path) { _, newPath in
             if newPath == nil { player?.pause() }
             playbackFailed = false
             playerPath = nil
+            isReady = false
+            isPlaying = false
+            currentSeconds = 0
         }
     }
 
     private func playerView(url: URL) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            Group {
-                if let player {
-                    VideoPlayer(player: player)
-                } else {
-                    posterOrPlaceholder
-                }
+        ZStack(alignment: .bottom) {
+            Color.black
+            if let player {
+                // AVPlayerLayer 直渲染：SwiftUI VideoPlayer 在懒加载
+                // 滚动+玻璃层下出现过能播但画面黑，层直渲染绕开。
+                AIPlayerLayerView(player: player)
             }
-            .frame(width: maxWidth, height: playerHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            if let duration = AIAttachmentDisplayLogic.formattedDuration(
-                attachment.durationSeconds) {
-                Text(duration)
-                    .font(.caption2.monospacedDigit().bold())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(Color.black.opacity(0.55)))
-                    .padding(8)
+            // item 就绪前海报盖住黑底，就绪后撤海报露真实画面
+            if AIAttachmentDisplayLogic.shouldShowVideoPoster(
+                isReady: isReady,
+                hasPoster: !attachment.frameBase64s.isEmpty) {
+                posterOrPlaceholder
             }
+            if !isPlaying {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 52))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .shadow(radius: 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            videoControlBar
         }
+        .frame(width: maxWidth, height: playerHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { togglePlayback() }
+        .accessibilityLabel(L10n.t(isPlaying ? "chat.attach.pause"
+                                             : "chat.attach.play", language))
         .task(id: url.path) {
             if playerPath != url.path {
-                player?.pause()
-                statusCancellable = nil
-                rateCancellable = nil
+                teardownPlayer()
                 playbackFailed = false
+                isReady = false
+                currentSeconds = 0
                 let item = AVPlayerItem(url: url)
+                // HDR/杜比视界等高动态源在小窗按 SDR 呈现，避免黑画面
+                item.preferredForwardBufferDuration = 2
                 let newPlayer = AVPlayer(playerItem: item)
+                newPlayer.actionAtItemEnd = .pause
                 player = newPlayer
                 playerPath = url.path
                 let id = playbackID
@@ -933,22 +999,40 @@ struct AIAttachmentVideoView: View {
                             if status == .failed {
                                 newPlayer.pause()
                                 playbackFailed = true
+                            } else if status == .readyToPlay {
+                                // 先定位到首帧附近让画面层出图，再撤海报
+                                newPlayer.seek(
+                                    to: CMTime(seconds: 0.05,
+                                               preferredTimescale: 600),
+                                    toleranceBefore: .zero,
+                                    toleranceAfter: .zero) { _ in
+                                    Task { @MainActor in isReady = true }
+                                }
                             }
                         }
                     }
-                // 原生播放按钮开始播放时切播放音频会话并暂停其它音视频。
                 rateCancellable = newPlayer.publisher(
                     for: \.timeControlStatus)
                     .receive(on: DispatchQueue.main)
                     .sink { status in
                         MainActor.assumeIsolated {
-                            if status == .playing
-                                || status == .waitingToPlayAtSpecifiedRate {
+                            isPlaying = status == .playing
+                                || status == .waitingToPlayAtSpecifiedRate
+                            if isPlaying {
                                 AIAttachmentPlaybackCoordinator.shared
                                     .activate(id: id)
                             }
                         }
                     }
+                timeObserver = newPlayer.addPeriodicTimeObserver(
+                    forInterval: CMTime(seconds: 0.25,
+                                        preferredTimescale: 600),
+                    queue: .main) { time in
+                    MainActor.assumeIsolated {
+                        let seconds = CMTimeGetSeconds(time)
+                        if seconds.isFinite { currentSeconds = seconds }
+                    }
+                }
             } else if let player {
                 let id = playbackID
                 AIAttachmentPlaybackCoordinator.shared.register(id: id) {
@@ -957,6 +1041,60 @@ struct AIAttachmentVideoView: View {
             }
             await loadAspectRatio(url: url)
         }
+    }
+
+    private var videoControlBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.caption.bold())
+                .foregroundStyle(.white)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.35))
+                    Capsule().fill(Color.white)
+                        .frame(width: geo.size.width
+                               * AIAttachmentDisplayLogic.videoProgress(
+                                   currentSeconds: currentSeconds,
+                                   durationSeconds:
+                                       attachment.durationSeconds ?? 0))
+                }
+            }
+            .frame(height: 4)
+            Text("\(AIAttachmentDisplayLogic.formattedDuration(max(currentSeconds, 0.1)) ?? "0:00") / \(AIAttachmentDisplayLogic.formattedDuration(attachment.durationSeconds) ?? "--:--")")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.45))
+    }
+
+    private func togglePlayback() {
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+            return
+        }
+        let duration = attachment.durationSeconds ?? 0
+        if duration > 0, currentSeconds >= duration - 0.1 {
+            player.seek(to: .zero)
+            currentSeconds = 0
+        }
+        AIAttachmentPlaybackCoordinator.shared.activate(id: playbackID)
+        player.play()
+        isPlaying = true
+    }
+
+    private func teardownPlayer() {
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        player?.pause()
+        statusCancellable = nil
+        rateCancellable = nil
+        isPlaying = false
     }
 
     private var playerHeight: CGFloat {

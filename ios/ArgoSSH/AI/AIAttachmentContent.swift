@@ -221,9 +221,12 @@ extension AIAttachmentLoader {
                         gate.resume(continuation, returning: AITranscriptionResult(
                             text: text.isEmpty ? nil : cappedTranscript(text),
                             failureReason: text.isEmpty ? "未识别到语音内容" : nil))
-                    } else if error != nil {
+                    } else if let error {
+                        let nsError = error as NSError
                         gate.resume(continuation, returning: AITranscriptionResult(
-                            text: nil, failureReason: "本机转写失败"))
+                            text: nil,
+                            failureReason: transcriptionFailureReason(
+                                domain: nsError.domain, code: nsError.code)))
                     }
                 }
                 taskBox.task = task
@@ -238,6 +241,13 @@ extension AIAttachmentLoader {
             taskBox.task?.cancel()
         }
         return result
+    }
+
+    /// 转写失败原因分类：无语音与其它错误分开写，不笼统报失败。
+    static func transcriptionFailureReason(domain: String, code: Int) -> String {
+        // AssistantErrorDomain 1110：未检测到语音（纯音乐/环境声常见）
+        if code == 1110 { return "未识别到语音内容" }
+        return "本机转写失败（\(domain) \(code)）"
     }
 
     static func cappedTranscript(_ text: String) -> String {
@@ -357,6 +367,10 @@ extension AIAttachmentLoader {
                 reason: "文档解析未抽到文本（可能加密或损坏）",
                 storedRelativePath: stored?.relativePath)
         }
+        if ext == "epub" {
+            return epubAttachment(data: data, name: name,
+                                  storedRelativePath: stored?.relativePath)
+        }
         if ext == "zip" {
             return zipAttachment(data: data, name: name,
                                  storedRelativePath: stored?.relativePath)
@@ -426,6 +440,7 @@ extension AIAttachmentLoader {
         case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        case "epub": return "application/epub+zip"
         case "zip": return "application/zip"
         case "mp3": return "audio/mpeg"
         case "m4a": return "audio/mp4"
@@ -606,6 +621,195 @@ extension AIAttachmentLoader {
             out = result
         }
         return out.replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+
+    // MARK: EPUB（zip + XHTML，按 OPF spine 章节顺序抽正文）
+
+    static func epubAttachment(data: Data, name: String,
+                               storedRelativePath: String? = nil) -> AIAttachment {
+        guard AIZipReader.entries(in: data) != nil else {
+            return unrecognizedAttachment(
+                name: name, ext: "epub", byteCount: data.count,
+                reason: "EPUB 目录解析失败（可能损坏、加密或条目过多）",
+                storedRelativePath: storedRelativePath)
+        }
+        guard let text = extractEPUBText(data: data), !text.isEmpty else {
+            return unrecognizedAttachment(
+                name: name, ext: "epub", byteCount: data.count,
+                reason: "EPUB 未抽到正文（可能加密 DRM 或损坏）",
+                storedRelativePath: storedRelativePath)
+        }
+        let truncated = text.count > AIAttachmentLimits.maxTextChars
+        return AIAttachment(
+            kind: .file, name: name, mimeType: mimeType(for: "epub"),
+            textContent: cappedText(text, byteCount: data.count),
+            note: "已解析 EPUB 并按章节顺序抽取正文随消息发送\(truncated ? "（超长已截断）" : "")。",
+            storedRelativePath: storedRelativePath,
+            byteCount: data.count)
+    }
+
+    /// 按 OPF spine 顺序抽章节 XHTML 文本；抽不到 spine 时
+    /// 按文件名序抽 xhtml/html。累计抽取与文本上限沿用既有口径。
+    static func extractEPUBText(data: Data) -> String? {
+        guard let entries = AIZipReader.entries(in: data) else { return nil }
+        let byName = Dictionary(entries.map { ($0.name, $0) },
+                                uniquingKeysWith: { first, _ in first })
+        var chapterPaths = epubSpinePaths(data: data, byName: byName)
+        if chapterPaths.isEmpty {
+            chapterPaths = entries.map(\.name)
+                .filter { isEPUBContentPath($0) }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+        var joined = ""
+        var extractedBytes = 0
+        for path in chapterPaths {
+            if joined.count >= AIAttachmentLimits.maxTextChars { break }
+            guard !isSensitiveZipEntry(path),
+                  let entry = byName[path],
+                  extractedBytes + entry.uncompressedSize
+                    <= AIAttachmentLimits.maxExtractedBytes,
+                  let chapterData = AIZipReader.extract(entry, from: data)
+            else { continue }
+            extractedBytes += entry.uncompressedSize
+            let html = String(data: chapterData, encoding: .utf8)
+                ?? decodeText(chapterData) ?? ""
+            let text = htmlToText(
+                html, limit: AIAttachmentLimits.maxTextChars - joined.count)
+            if !text.isEmpty {
+                if !joined.isEmpty { joined += "\n\n" }
+                joined += text
+            }
+        }
+        let trimmed = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func isEPUBContentPath(_ path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        return ["xhtml", "html", "htm"].contains(ext)
+    }
+
+    /// container.xml 找 OPF，OPF manifest 建 id→href，spine 定顺序。
+    private static func epubSpinePaths(
+        data: Data, byName: [String: AIZipEntry]) -> [String] {
+        func xmlText(_ path: String) -> String? {
+            guard let entry = byName[path],
+                  entry.uncompressedSize <= AIAttachmentLimits.maxExtractedBytes,
+                  let entryData = AIZipReader.extract(entry, from: data)
+            else { return nil }
+            return String(data: entryData, encoding: .utf8)
+                ?? decodeText(entryData)
+        }
+        var opfPath: String?
+        if let container = xmlText("META-INF/container.xml") {
+            opfPath = xmlAttribute("full-path", in: container)
+        }
+        if opfPath == nil || byName[opfPath!] == nil {
+            opfPath = byName.keys.first {
+                ($0 as NSString).pathExtension.lowercased() == "opf"
+            }
+        }
+        guard let opfPath, let opf = xmlText(opfPath) else { return [] }
+        // manifest: <item id=".." href=".." media-type=".."/>
+        var manifest: [String: String] = [:]
+        for tag in xmlTags(named: "item", in: opf) {
+            if let id = xmlAttribute("id", in: tag),
+               let href = xmlAttribute("href", in: tag) {
+                manifest[id] = href
+            }
+        }
+        // spine: <itemref idref=".."/> 顺序即阅读顺序
+        var paths: [String] = []
+        for tag in xmlTags(named: "itemref", in: opf) {
+            guard let idref = xmlAttribute("idref", in: tag),
+                  let href = manifest[idref] else { continue }
+            let resolved = epubResolvedPath(opfPath: opfPath, href: href)
+            if isEPUBContentPath(resolved), byName[resolved] != nil {
+                paths.append(resolved)
+            }
+        }
+        return paths
+    }
+
+    /// href 相对 OPF 目录解析：去锚点、百分号解码、消 . 与 .. 段。
+    static func epubResolvedPath(opfPath: String, href: String) -> String {
+        let noFragment = href.split(separator: "#").first.map(String.init) ?? href
+        let decoded = noFragment.removingPercentEncoding ?? noFragment
+        let baseDir = (opfPath as NSString).deletingLastPathComponent
+        let joined = baseDir.isEmpty ? decoded : baseDir + "/" + decoded
+        var parts: [String] = []
+        for part in joined.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                if !parts.isEmpty { parts.removeLast() }
+                continue
+            }
+            parts.append(String(part))
+        }
+        return parts.joined(separator: "/")
+    }
+
+    private static func xmlTags(named name: String, in xml: String) -> [String] {
+        let pattern = "<(?:[A-Za-z0-9_]+:)?\(name)\\b[^>]*>"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return []
+        }
+        let ns = xml as NSString
+        return regex.matches(in: xml, range: NSRange(location: 0, length: ns.length))
+            .map { ns.substring(with: $0.range) }
+    }
+
+    private static func xmlAttribute(_ name: String, in tag: String) -> String? {
+        let pattern = "\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(
+                in: tag, range: NSRange(location: 0, length: (tag as NSString).length))
+        else { return nil }
+        let ns = tag as NSString
+        for group in 1...2 where match.range(at: group).location != NSNotFound {
+            return unescapeXML(ns.substring(with: match.range(at: group)))
+        }
+        return nil
+    }
+
+    /// XHTML 转纯文本：去 script/style/head，块级标签转换行，
+    /// 其余标签剥除，实体解码，连续空行收敛。边转边截断到 limit。
+    static func htmlToText(_ html: String,
+                           limit: Int = AIAttachmentLimits.maxTextChars) -> String {
+        var text = html
+        for block in ["script", "style", "head"] {
+            text = text.replacingOccurrences(
+                of: "<\(block)\\b[^>]*>.*?</\(block)>",
+                with: " ", options: [.regularExpression, .caseInsensitive])
+        }
+        text = text.replacingOccurrences(
+            of: "<br\\s*/?>|</(?:p|div|h[1-6]|li|tr|section|article|blockquote)>",
+            with: "\n", options: [.regularExpression, .caseInsensitive])
+        text = text.replacingOccurrences(
+            of: "<[^>]+>", with: "",
+            options: [.regularExpression])
+        text = unescapeXML(text.replacingOccurrences(of: "&nbsp;", with: " "))
+        var lines: [String] = []
+        var total = 0
+        for rawLine in text.components(separatedBy: "\n") {
+            let line = rawLine
+                .replacingOccurrences(of: "[ \\t]+", with: " ",
+                                      options: [.regularExpression])
+                .trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                if let last = lines.last, !last.isEmpty { lines.append("") }
+                continue
+            }
+            if total + line.count > limit {
+                lines.append(String(line.prefix(max(0, limit - total))))
+                break
+            }
+            lines.append(line)
+            total += line.count + 1
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: zip

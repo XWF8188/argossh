@@ -373,6 +373,103 @@ final class AIAttachmentContentTests: XCTestCase {
         XCTAssertTrue(first < second && second < tenth)
     }
 
+    // MARK: EPUB spine 顺序 / 实体标签 / 截断 / 损坏
+
+    func testEPUBSpineOrderEntitiesAndTags() {
+        let container = """
+        <?xml version="1.0"?><container><rootfiles>
+        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles></container>
+        """
+        let opf = """
+        <package><manifest>
+        <item id="c2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+        <item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+        <item id="css" href="style.css" media-type="text/css"/>
+        </manifest><spine>
+        <itemref idref="c1"/><itemref idref="c2"/>
+        </spine></package>
+        """
+        let ch1 = """
+        <html><head><title>标题不应出现</title><style>p{}</style></head>
+        <body><h1>第一章</h1><p>斗气 &amp; 大陆&nbsp;开始</p>
+        <script>var x=1;</script><p>第二段&#12290;</p></body></html>
+        """
+        let ch2 = "<html><body><p>第二章内容</p></body></html>"
+        // zip 内故意 ch2 在 ch1 前，spine 顺序应纠正
+        let epub = Self.makeZip(entries: [
+            (name: "mimetype", data: Data("application/epub+zip".utf8), deflate: false),
+            (name: "OEBPS/Text/ch2.xhtml", data: Data(ch2.utf8), deflate: true),
+            (name: "META-INF/container.xml", data: Data(container.utf8), deflate: true),
+            (name: "OEBPS/content.opf", data: Data(opf.utf8), deflate: true),
+            (name: "OEBPS/Text/ch1.xhtml", data: Data(ch1.utf8), deflate: true),
+        ])
+        let text = AIAttachmentLoader.extractEPUBText(data: epub) ?? ""
+        let first = text.range(of: "第一章")!.lowerBound
+        let second = text.range(of: "第二章内容")!.lowerBound
+        XCTAssertTrue(first < second)
+        XCTAssertTrue(text.contains("斗气 & 大陆 开始"))
+        XCTAssertTrue(text.contains("第二段。"))
+        XCTAssertFalse(text.contains("标题不应出现"))
+        XCTAssertFalse(text.contains("var x"))
+        let att = AIAttachmentLoader.epubAttachment(data: epub, name: "book.epub")
+        XCTAssertTrue(att.textContent?.contains("第一章") == true)
+        XCTAssertTrue(att.note?.contains("章节顺序") == true)
+    }
+
+    func testEPUBFallbackTruncationAndCorrupt() {
+        // 无 container/OPF：按文件名序抽 xhtml
+        let noSpine = Self.makeZip(entries: [
+            (name: "b.xhtml", data: Data("<p>乙章</p>".utf8), deflate: false),
+            (name: "a.xhtml", data: Data("<p>甲章</p>".utf8), deflate: false),
+        ])
+        let fallback = AIAttachmentLoader.extractEPUBText(data: noSpine) ?? ""
+        XCTAssertTrue(fallback.range(of: "甲章")!.lowerBound
+                      < fallback.range(of: "乙章")!.lowerBound)
+        // 超长截断到文本上限
+        let longChapter = "<p>" + String(repeating: "字",
+            count: AIAttachmentLimits.maxTextChars + 5_000) + "</p>"
+        let longEPUB = Self.makeZip(entries: [
+            (name: "a.xhtml", data: Data(longChapter.utf8), deflate: true),
+        ])
+        let longText = AIAttachmentLoader.extractEPUBText(data: longEPUB) ?? ""
+        XCTAssertLessThanOrEqual(longText.count,
+                                 AIAttachmentLimits.maxTextChars)
+        // 损坏包明说不伪造
+        let corrupt = AIAttachmentLoader.epubAttachment(
+            data: Data([0x00, 0x01, 0x02]), name: "broken.epub")
+        XCTAssertNil(corrupt.textContent)
+        XCTAssertTrue(corrupt.note?.contains("无法识别") == true)
+        // href 解析：相对目录、锚点、百分号、.. 段
+        XCTAssertEqual(AIAttachmentLoader.epubResolvedPath(
+            opfPath: "OEBPS/content.opf", href: "Text/ch%201.xhtml#top"),
+            "OEBPS/Text/ch 1.xhtml")
+        XCTAssertEqual(AIAttachmentLoader.epubResolvedPath(
+            opfPath: "OEBPS/content.opf", href: "../shared/ch.xhtml"),
+            "shared/ch.xhtml")
+    }
+
+    // MARK: 视频海报保底 / 进度 / 转写失败分类
+
+    func testVideoPosterAndProgressLogic() {
+        XCTAssertTrue(AIAttachmentDisplayLogic.shouldShowVideoPoster(
+            isReady: false, hasPoster: true))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldShowVideoPoster(
+            isReady: true, hasPoster: true))
+        XCTAssertFalse(AIAttachmentDisplayLogic.shouldShowVideoPoster(
+            isReady: false, hasPoster: false))
+        XCTAssertEqual(AIAttachmentDisplayLogic.videoProgress(
+            currentSeconds: 5, durationSeconds: 20), 0.25)
+        XCTAssertEqual(AIAttachmentDisplayLogic.videoProgress(
+            currentSeconds: 30, durationSeconds: 20), 1)
+        XCTAssertEqual(AIAttachmentDisplayLogic.videoProgress(
+            currentSeconds: 5, durationSeconds: 0), 0)
+        XCTAssertEqual(AIAttachmentLoader.transcriptionFailureReason(
+            domain: "AssistantErrorDomain", code: 1110), "未识别到语音内容")
+        XCTAssertTrue(AIAttachmentLoader.transcriptionFailureReason(
+            domain: "kLSRErrorDomain", code: 203).contains("203"))
+    }
+
     // MARK: 测试用最小 zip 构造（CRC 置 0，读取器不校验 CRC）
 
     private static func makeZip(
