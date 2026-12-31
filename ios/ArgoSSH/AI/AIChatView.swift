@@ -1562,12 +1562,15 @@ struct AIChatView: View {
         let generation = scrollFollow.generation
         DispatchQueue.main.asyncAfter(
             deadline: .now() + delay) { [self] in
+            // 代次守卫必须在 consume/取排队项之前：reset
+            // 后旧闭包迟到时，排队项与合并器已属新会话，
+            // 先 consume 会吃掉新会话的排队滚动并污染节流。
+            guard generation == scrollFollow.generation
+            else { return }
             let trailing = scrollFollow.coalescer
                 .consume(now: uptime)
             let queued = scrollFollow.queuedScroll
             scrollFollow.queuedScroll = nil
-            guard generation == scrollFollow.generation
-            else { return }
             if let queued {
                 if queued.requiresFollowing {
                     finalizePendingAwayDisplacement()

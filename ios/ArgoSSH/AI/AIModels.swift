@@ -425,7 +425,11 @@ struct AIScrollCoalescer {
 
     /// 排队的滚底已执行：记执行时刻供节流，返回是否有
     /// 尾随需求（尾随经 request 重新按节流排队）。
+    /// 无排队时 consume 是空操作：不记执行时刻——reset
+    /// 后旧排队闭包迟到调用 consume 若记时刻，会污染
+    /// 新会话节流、首个请求被无故延后一个间隔。
     mutating func consume(now: TimeInterval) -> Bool {
+        guard queued else { return false }
         queued = false
         lastExecutedAt = now
         let result = trailing

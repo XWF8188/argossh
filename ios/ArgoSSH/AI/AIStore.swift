@@ -40,8 +40,11 @@ final class AIStore: ObservableObject {
     private var deletedConversationIDs: Set<UUID> = []
     /// 落盘串行队列：全量 JSON 编码（含附件全文/base64）放后台，
     /// 发送路径不再主线程连调三次 save() 整屏空白数秒。
+    /// QoS 用 userInitiated 不用 utility：落盘是用户数据时效
+    /// 路径，utility 在系统繁忙/模拟器上可被降级饿死数秒，
+    /// flush 后在途标记迟迟不清、续写迟迟不启动（CI 实测）。
     private let saveQueue = DispatchQueue(label: "argossh.ai.save",
-                                          qos: .utility)
+                                          qos: .userInitiated)
     private var deferredSaveDepth = 0
     private var deferredSaveDirty = false
     /// 待写快照只留最新一份：流式 upsert 高频触发时逐份
@@ -51,7 +54,10 @@ final class AIStore: ObservableObject {
     private var pendingSaveTask: Task<Void, Never>?
     /// 后台写进行中：期间新快照只留最新一份等写完再写，
     /// 不逐份排队全量编码，也不阻塞主线程等待。
-    private var saveWriteInFlight = false
+    /// 线程安全盒：写线程写完立即清，不等 MainActor 完成
+    /// 回调——回调被主线程繁忙/同步自旋饿住时，数据已
+    /// 落达而 hasPendingSave 仍假阳性、续写也不启动。
+    private let saveWriteInFlight = SaveInFlightBox()
     /// 落盘代次：备份恢复前递增作废在途旧快照写。写线程
     /// 逐键写前校验代次，旧代次立即停写，不覆盖恢复数据。
     private let saveGeneration = SaveGenerationBox()
@@ -65,7 +71,17 @@ final class AIStore: ObservableObject {
     /// 在途写未落完也算有待写，不假阴性。
     var hasPendingSave: Bool {
         pendingSaveSnapshot != nil || deferredSaveDirty
-            || saveWriteInFlight
+            || saveWriteInFlight.value
+    }
+
+    /// 线程安全在途标记盒：主线程置位、写线程写完清位。
+    private final class SaveInFlightBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+        func set(_ newValue: Bool) {
+            lock.lock(); flag = newValue; lock.unlock()
+        }
     }
 
     /// 线程安全代次盒：主线程递增、写队列逐键校验。
@@ -150,7 +166,7 @@ final class AIStore: ObservableObject {
     /// 写进行中又来新快照时只留最新，写完自动续写，
     /// 顺序由串行队列 + 单飞保证，旧快照不覆盖新数据。
     private func startPendingSaveWrite() {
-        guard !saveWriteInFlight else { return }
+        guard !saveWriteInFlight.value else { return }
         let snapshot: SaveSnapshot
         if deferredSaveDirty {
             // deferred 变更比待写快照新：现取最新状态，
@@ -163,10 +179,11 @@ final class AIStore: ObservableObject {
         }
         pendingSaveSnapshot = nil
         deferredSaveDirty = false
-        saveWriteInFlight = true
+        saveWriteInFlight.set(true)
         let defaults = self.defaults
         let generation = self.saveGeneration
         let writeLock = self.saveWriteLock
+        let inFlight = self.saveWriteInFlight
         // 每份写各自保活：并发 flush 不共用 keeper，
         // 先写完的一份 end 不误杀后一份的后台时间。
         let keeper = BackgroundTaskKeeper()
@@ -175,11 +192,19 @@ final class AIStore: ObservableObject {
             Self.writeSaveSnapshot(snapshot, to: defaults,
                                    generation: generation,
                                    writeLock: writeLock)
-            keeper.end()
+            // 写完立即清在途标记，不等主线程回调、也不被
+            // keeper.end()（UIKit 调用）挡在前面：标记只
+            // 表示写本身在途，数据落达即清，名实一致。
+            inFlight.set(false)
             Task { @MainActor [weak self] in
+                // keeper 在主线程 end，不占用串行写队列，
+                // 续写不被 UIKit 调用堵在队列后面。
+                keeper.end()
                 guard let self else { return }
-                self.saveWriteInFlight = false
+                // 不在此清在途标记：写线程已清；期间主线程
+                // 可能已启动下一份写，清标记会误清新写。
                 // 写期间又有新快照/脏标记：续写最新一份
+                // （startPendingSaveWrite 内单飞守卫防重复）。
                 if self.pendingSaveSnapshot != nil
                     || self.deferredSaveDirty {
                     self.startPendingSaveWrite()

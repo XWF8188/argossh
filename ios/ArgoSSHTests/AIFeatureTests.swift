@@ -1402,7 +1402,7 @@ final class AIFeatureTests: XCTestCase {
     }
 
     @MainActor
-    func testOrdinarySaveIsAsyncAndEventuallyPersists() {
+    func testOrdinarySaveIsAsyncAndEventuallyPersists() async {
         let suite = "async-save-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1414,15 +1414,25 @@ final class AIFeatureTests: XCTestCase {
         store.endDeferredSave()
         store.flushPendingSave()
         // 普通路径（markOpen 等）不再主线程同步等全量编码，
-        // 后台写最终落达
+        // 后台写最终落达。markOpen 的快照排在 flush 在途
+        // 写之后，靠写完的 MainActor 回调续写；必须异步
+        // 让出主 actor 等待——同步自旋 RunLoop 占住主
+        // actor，续写回调永不执行、openChatIDs 永不落盘
+        // （CI 实测 5 秒超时，与 coalesced 测试同因）。
         store.markOpen(conversation.id)
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline,
               AIStore(defaults: defaults).openChatIDs.isEmpty {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(AIStore(defaults: defaults).openChatIDs,
                        [conversation.id])
+        // 落达后在途标记必须真清，不假阳性残留
+        let clearDeadline = Date().addingTimeInterval(5)
+        while Date() < clearDeadline, store.hasPendingSave {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
     }
 
     @MainActor
