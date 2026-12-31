@@ -1306,12 +1306,20 @@ struct AIChatView: View {
                         Label(L10n.t("settings.model", language), systemImage: "cpu")
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(ai.activeProvider?.selectedModel.isEmpty == false
-                             ? ai.activeProvider!.selectedModel : L10n.t("tab.ai", language))
-                            .font(.headline).lineLimit(1).truncationMode(.middle)
-                            .minimumScaleFactor(0.85)
-                        Image(systemName: "chevron.down").font(.caption.bold())
+                    VStack(spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(ai.activeProvider?.selectedModel.isEmpty == false
+                                 ? ai.activeProvider!.selectedModel : L10n.t("tab.ai", language))
+                                .font(.headline).lineLimit(1).truncationMode(.middle)
+                                .minimumScaleFactor(0.85)
+                            Image(systemName: "chevron.down").font(.caption.bold())
+                        }
+                        // 当前聊天标题，与历史列表中的标题一致
+                        Text(engine.conversation.title)
+                            .font(.caption)
+                            .foregroundStyle(GlassTheme.readableSecondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 220)
                     }
                     .foregroundStyle(.primary)
                 }
