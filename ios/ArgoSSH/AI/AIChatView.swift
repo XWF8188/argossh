@@ -1052,7 +1052,7 @@ struct AIChatView: View {
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
                 .id("\(sessions.currentID)-\(scrollResetToken)")
-                .defaultScrollAnchor(engine.conversation.messages.isEmpty ? .top : .bottom)
+                .defaultScrollAnchor(.top)
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     geo.contentSize.height <= geo.containerSize.height + 1
                 } action: { _, fits in
@@ -1112,7 +1112,11 @@ struct AIChatView: View {
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.contentSize.height)
                 } action: { oldHeight, newHeight in
-                    if newHeight != oldHeight {
+                    // 只在生成中补滚底：进历史会话后懒加载实测高度
+                    // 变化也会触发这里，非生成时补滚会把用户上滑
+                    // 强拉回底部，表现为上下都滑不动。
+                    if newHeight != oldHeight,
+                       engine.isStreaming || engine.isCompacting {
                         scrollToBottomDeferred(proxy)
                     }
                 }
@@ -1130,9 +1134,11 @@ struct AIChatView: View {
                         scrollIdleTask?.cancel()
                         if !isScrollActive { isScrollActive = true }
                     } else {
-                        // 停稳：用户滑回底部恢复了跟随（或惯性结束时仍在
-                        // 跟随）就补滚到底，流式期间不留半截
-                        scrollToBottomDeferred(proxy)
+                        // 停稳且已在底部附近才补滚到底；停在历史中间
+                        // 不强拉回底部。
+                        if isNearBottom {
+                            scrollToBottomDeferred(proxy)
+                        }
                         if isScrollActive {
                             // 停滚约 1 秒后淡出
                             scrollIdleTask?.cancel()
