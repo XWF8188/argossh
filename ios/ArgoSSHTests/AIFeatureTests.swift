@@ -1781,7 +1781,7 @@ final class AIFeatureTests: XCTestCase {
     }
 
     @MainActor
-    func testCoalescedSaveKeepsLatestAndFlushWrites() {
+    func testCoalescedSaveKeepsLatestAndFlushWrites() async {
         let suite = "coalesced-save-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1799,16 +1799,18 @@ final class AIFeatureTests: XCTestCase {
         // 进后台 flush：立即写最新一份并保活
         store.flushPendingSave()
         // flush 立即启动写，在途写完成前 hasPendingSave
-        // 为真不假阴性；等写完才清
+        // 为真不假阴性；等写完才清。必须异步让出主 actor：
+        // 同步自旋 RunLoop 不执行 MainActor 完成回调，
+        // 在途标记永远不清（CI 实测 5 秒超时）。
         let flushDeadline = Date().addingTimeInterval(5)
         while Date() < flushDeadline, store.hasPendingSave {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertFalse(store.hasPendingSave)
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline,
               AIStore(defaults: defaults).conversations.count < 20 {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(AIStore(defaults: defaults).conversations.count, 20)
     }
