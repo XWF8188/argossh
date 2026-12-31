@@ -1314,12 +1314,16 @@ struct AIChatView: View {
                                 .minimumScaleFactor(0.85)
                             Image(systemName: "chevron.down").font(.caption.bold())
                         }
-                        // 当前聊天标题，与历史列表中的标题一致
-                        Text(engine.conversation.title)
-                            .font(.caption)
-                            .foregroundStyle(GlassTheme.readableSecondary)
-                            .lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: 220)
+                        // 当前聊天标题，与历史列表中的标题一致；空标题不占高
+                        let chatTitle = engine.conversation.title
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !chatTitle.isEmpty {
+                            Text(chatTitle)
+                                .font(.caption)
+                                .foregroundStyle(GlassTheme.readableSecondary)
+                                .lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: 220)
+                        }
                     }
                     .foregroundStyle(.primary)
                 }
