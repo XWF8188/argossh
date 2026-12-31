@@ -905,10 +905,17 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: 89, signatureChanged: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 60, signatureChanged: false))
-        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+        // 思考签名变化无条件补滚：距底读数陈旧偏小也不漏跟
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 8, signatureChanged: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
             distanceFromBottom: 0, signatureChanged: true))
+        // 历史分页窗口：只渲染最近 N 条，逐页展开
+        XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 26, limit: 12), 14)
+        XCTAssertEqual(AIHistoryWindowLogic.hiddenCount(total: 26, limit: 12), 14)
+        XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 5, limit: 12), 0)
+        XCTAssertEqual(AIHistoryWindowLogic.expandedLimit(current: 12, total: 26), 26)
+        XCTAssertEqual(AIHistoryWindowLogic.expandedLimit(current: 12, total: 100), 28)
         // 短会话/欢迎区顶锚不推底留白；超一屏底锚
         XCTAssertTrue(AIScrollBottomLogic.shouldUseTopInitialAnchor(
             contentFits: true))

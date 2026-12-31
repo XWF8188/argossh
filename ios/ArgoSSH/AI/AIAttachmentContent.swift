@@ -26,8 +26,13 @@ enum AIAttachmentLimits {
     static let maxTextChars = 60_000
     /// 转写文本上限
     static let maxTranscriptChars = 20_000
-    /// zip 条目数上限
-    static let maxZipEntries = 2_000
+    /// zip 条目数上限：大部头 EPUB 小说章节+图片可达数千条，
+    /// 2000 会整本判失败；20000 仍防异常目录撑爆内存
+    /// （每条目仅目录元数据，正文抽取另有上限）。
+    static let maxZipEntries = 20_000
+    /// EPUB 累计扫描解压上限：只扫 spine 章节、逐章释放，
+    /// 触发时保留已抽章节部分发送，不整本失败。
+    static let maxEPUBScannedBytes = 120_000_000
     /// zip/Office 累计解压抽取上限
     static let maxExtractedBytes = 5_000_000
 
@@ -816,10 +821,10 @@ extension AIAttachmentLoader {
 
     static func epubAttachment(data: Data, name: String,
                                storedRelativePath: String? = nil) -> AIAttachment {
-        guard AIZipReader.entries(in: data) != nil else {
+        if case .failure(let failure) = AIZipReader.entriesResult(in: data) {
             return unrecognizedAttachment(
                 name: name, ext: "epub", byteCount: data.count,
-                reason: "EPUB 目录解析失败（可能损坏、加密或条目过多）",
+                reason: "EPUB 目录解析失败（\(failure.reasonText)）",
                 storedRelativePath: storedRelativePath)
         }
         guard let extraction = extractEPUB(data: data),
@@ -930,10 +935,12 @@ extension AIAttachmentLoader {
                 result.skippedMissing += 1
                 continue
             }
+            // 大书不整本失败：累计扫描上限只跳过后续章节，
+            // 已抽章节保留部分发送并在 note 明说 N/M 章。
             guard extractedBytes + entry.uncompressedSize
-                    <= AIAttachmentLimits.maxExtractedBytes else {
-                result.skippedOverLimit += 1
-                continue
+                    <= AIAttachmentLimits.maxEPUBScannedBytes else {
+                result.skippedOverLimit += chapterPaths.count - index
+                break
             }
             guard let chapterData = AIZipReader.extract(entry, from: data)
             else {
@@ -976,7 +983,7 @@ extension AIAttachmentLoader {
         -> (paths: [String], total: Int, missing: Int) {
         func xmlText(_ path: String) -> String? {
             guard let entry = byName[path],
-                  entry.uncompressedSize <= AIAttachmentLimits.maxExtractedBytes,
+                  entry.uncompressedSize <= 20_000_000,
                   let entryData = AIZipReader.extract(entry, from: data)
             else { return nil }
             return String(data: entryData, encoding: .utf8)
@@ -1213,9 +1220,38 @@ struct AIZipEntry: Equatable {
 enum AIZipReader {
     private static let maxEntryBytes = 20_000_000
 
+    /// 目录解析失败原因细分，note 明说不笼统。
+    enum EntriesFailure {
+        case notZip          // 无中央目录签名：损坏或不是 zip
+        case tooManyEntries  // 条目数超上限
+        case encrypted       // 条目带加密标志
+        case corrupt         // 目录结构损坏/截断
+        var reasonText: String {
+            switch self {
+            case .notZip: return "文件损坏或不是有效的 EPUB 包"
+            case .tooManyEntries:
+                return "条目过多，超过 \(AIAttachmentLimits.maxZipEntries) 条上限"
+            case .encrypted: return "内容已加密"
+            case .corrupt: return "目录结构损坏"
+            }
+        }
+    }
+
+    enum EntriesResult {
+        case success([AIZipEntry])
+        case failure(EntriesFailure)
+    }
+
     static func entries(in data: Data) -> [AIZipEntry]? {
+        if case .success(let entries) = entriesResult(in: data) {
+            return entries
+        }
+        return nil
+    }
+
+    static func entriesResult(in data: Data) -> EntriesResult {
         // 找 End Of Central Directory（签名 0x06054b50），从尾部向前扫
-        guard data.count >= 22 else { return nil }
+        guard data.count >= 22 else { return .failure(.notZip) }
         let scanStart = max(0, data.count - 65_557)
         var eocdOffset: Int?
         var index = data.count - 22
@@ -1226,16 +1262,24 @@ enum AIZipReader {
             }
             index -= 1
         }
-        guard let eocd = eocdOffset else { return nil }
+        guard let eocd = eocdOffset else { return .failure(.notZip) }
         let total = Int(readUInt16(data, eocd + 10))
         // 条目数上限：防恶意/异常 zip 撑爆内存
-        guard total <= AIAttachmentLimits.maxZipEntries else { return nil }
+        guard total <= AIAttachmentLimits.maxZipEntries else {
+            return .failure(.tooManyEntries)
+        }
         var offset = Int(readUInt32(data, eocd + 16))
         var result: [AIZipEntry] = []
         result.reserveCapacity(total)
         for _ in 0..<total {
             guard offset + 46 <= data.count,
-                  readUInt32(data, offset) == 0x0201_4b50 else { return nil }
+                  readUInt32(data, offset) == 0x0201_4b50 else {
+                return .failure(.corrupt)
+            }
+            // 通用标志 bit0 = 条目加密，细分明说
+            if readUInt16(data, offset + 8) & 0x0001 != 0 {
+                return .failure(.encrypted)
+            }
             let method = readUInt16(data, offset + 10)
             let compressed = Int(readUInt32(data, offset + 20))
             let uncompressed = Int(readUInt32(data, offset + 24))
@@ -1244,7 +1288,9 @@ enum AIZipReader {
             let commentLength = Int(readUInt16(data, offset + 32))
             let localOffset = Int(readUInt32(data, offset + 42))
             let nameStart = offset + 46
-            guard nameStart + nameLength <= data.count else { return nil }
+            guard nameStart + nameLength <= data.count else {
+                return .failure(.corrupt)
+            }
             let nameData = data.subdata(in: nameStart..<(nameStart + nameLength))
             let name = String(data: nameData, encoding: .utf8)
                 ?? String(decoding: nameData, as: UTF8.self)
@@ -1254,7 +1300,7 @@ enum AIZipReader {
                                      localHeaderOffset: localOffset))
             offset = nameStart + nameLength + extraLength + commentLength
         }
-        return result
+        return .success(result)
     }
 
     static func extract(_ entry: AIZipEntry, from data: Data) -> Data? {

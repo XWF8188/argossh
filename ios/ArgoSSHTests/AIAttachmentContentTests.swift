@@ -513,6 +513,35 @@ final class AIAttachmentContentTests: XCTestCase {
             ["a", "b", "a", "c", "b"]), ["a", "b", "c"])
     }
 
+    func testEPUBManyEntriesAndFailureReasons() {
+        // 大部头小说：条目超旧上限 2000 不整本失败，
+        // 图片等非文本条目不影响 spine 正文抽取
+        var entries: [(name: String, data: Data, deflate: Bool)] = [
+            (name: "META-INF/container.xml",
+             data: Data("<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>".utf8),
+             deflate: true),
+            (name: "content.opf",
+             data: Data("<package><manifest><item id=\"c1\" href=\"ch1.xhtml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>".utf8),
+             deflate: true),
+            (name: "ch1.xhtml",
+             data: Data("<p>大书正文</p>".utf8), deflate: true),
+        ]
+        for i in 0..<3_000 {
+            entries.append((name: "images/\(i).jpg",
+                            data: Data([0xFF, 0xD8]), deflate: false))
+        }
+        let epub = Self.makeZip(entries: entries)
+        let att = AIAttachmentLoader.epubAttachment(
+            data: epub, name: "novel.epub")
+        XCTAssertTrue(att.textContent?.contains("大书正文") == true)
+        XCTAssertTrue(att.note?.contains("1/1 章") == true)
+        // 失败原因细分：非 zip 明说损坏，不笼统
+        let broken = AIAttachmentLoader.epubAttachment(
+            data: Data(repeating: 0x41, count: 100), name: "x.epub")
+        XCTAssertTrue(broken.note?.contains("不是有效的 EPUB") == true)
+        XCTAssertEqual(AIAttachmentLimits.maxZipEntries, 20_000)
+    }
+
     // MARK: 视频海报保底 / 进度 / 转写失败分类
 
     func testVideoPosterAndProgressLogic() {

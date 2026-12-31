@@ -200,6 +200,23 @@ enum AIConfirmPolicy {
 /// （含停滚后约 1 秒的淡出窗口）才显示；思考/压缩运行中、屏幕静止
 /// 时一律隐藏。距底部判定带滞回：离底超过 90 才算不在底部，
 /// 回到 30 以内才算到底，中间距离保持原状态防闪烁。
+/// 历史长会话分页窗口：打开只渲染最近 N 条，向上加载更早，
+/// 避免全量 Markdown/附件同步渲染整屏空白数秒。
+enum AIHistoryWindowLogic {
+    static let initialLimit = 8
+    static let pageSize = 16
+    /// 当前窗口起始下标（suffix 窗口）
+    static func startIndex(total: Int, limit: Int) -> Int {
+        max(0, total - max(limit, 0))
+    }
+    static func hiddenCount(total: Int, limit: Int) -> Int {
+        startIndex(total: total, limit: limit)
+    }
+    static func expandedLimit(current: Int, total: Int) -> Int {
+        min(total, current + pageSize)
+    }
+}
+
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
@@ -464,9 +481,11 @@ enum AIScrollBottomLogic {
         // 按住停看（已位移超小阈值）不钉：距底 9-90 按住
         // 阅读时兜底补滚会把镜头从手指下拉回底部。
         guard !userHeldAway else { return false }
-        return distanceFromBottom > pinFallbackDistance
-            || (signatureChanged
-                && distanceFromBottom > manualScrollSkipDistance)
+        // 签名变化（思考/正文新输出）无条件补滚：懒加载距底
+        // 读数在思考卡长高时可能陈旧偏小，按距底阈值判定会
+        // 整段思考不跟；已贴底时 scrollTo 同目标无副作用。
+        return signatureChanged
+            || distanceFromBottom > pinFallbackDistance
     }
 
     /// 初始定位锚：内容一屏放得下（短会话/欢迎区）顶锚，
@@ -720,11 +739,12 @@ struct AIMessage: Identifiable, Codable, Equatable {
 extension AIMessage {
     /// 正文是否有可见内容（纯空白不算：工具轮次模型常只回空白+工具调用）。
     var hasVisibleContent: Bool {
-        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // 长会话逐条判定不整串拷贝 trimming：扫到首个非空白即停
+        content.contains { !$0.isWhitespace }
     }
     /// 思考过程是否有可见内容。
     var hasVisibleReasoning: Bool {
-        !(reasoning?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        reasoning?.contains { !$0.isWhitespace } ?? false
     }
     /// 空助手占位：正文和思考都为空（工具轮次残留）。这种消息不渲染、
     /// 不落盘；只有思考、正文为空的保留思考卡，不算占位。

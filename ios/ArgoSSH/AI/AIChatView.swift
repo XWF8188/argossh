@@ -987,6 +987,10 @@ struct AIChatView: View {
     @State private var pendingEditMessage: AIMessage?
     @State private var pendingRetryMessageID: UUID?
     @State private var expandedProcessGroups: Set<UUID> = []
+    /// 历史长会话分页窗口：打开只渲染最近 N 条防空屏，
+    /// 点「加载更早」逐页展开；切会话重置。
+    @State private var visibleMessageLimit =
+        AIHistoryWindowLogic.initialLimit
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
     @State private var renameTarget: AIConversation?
@@ -1290,7 +1294,14 @@ struct AIChatView: View {
                         != state.lastPinnedSignature,
                     userHeldAway: state.userHeldAway)
                 else { continue }
-                proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
+                // 滚到末条消息（已实现化）而非底部哨兵：哨兵在
+                // 懒加载范围外时 scrollTo 落点失效，思考长高
+                // 整段不跟；末条底边即内容底附近。
+                if let lastID = engine.conversation.messages.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
+                } else {
+                    proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
+                }
                 state.lastPinnedSignature = signature
                 state.ticksSincePinExecute = 0
             }
@@ -1355,7 +1366,28 @@ struct AIChatView: View {
                             emptyState.id("chat-top")
                         }
                         let processGroups = processGroupByMessageID
-                        ForEach(engine.conversation.messages) { message in
+                        let allMessages = engine.conversation.messages
+                        let windowStart = AIHistoryWindowLogic.startIndex(
+                            total: allMessages.count,
+                            limit: visibleMessageLimit)
+                        if windowStart > 0 {
+                            Button {
+                                visibleMessageLimit =
+                                    AIHistoryWindowLogic.expandedLimit(
+                                        current: visibleMessageLimit,
+                                        total: allMessages.count)
+                            } label: {
+                                Label(
+                                    L10n.tf("chat.loadEarlier", language,
+                                            String(windowStart)),
+                                    systemImage: "arrow.up.circle")
+                                    .font(.caption)
+                                    .frame(maxWidth: .infinity,
+                                           minHeight: 36)
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        ForEach(Array(allMessages.dropFirst(windowStart))) { message in
                             messageRow(message, processGroups: processGroups)
                                 .id(message.id)
                         }
@@ -1753,6 +1785,8 @@ struct AIChatView: View {
                 }
                 .onChange(of: sessions.currentID) { _, _ in
                     editingMessageID = nil
+                    visibleMessageLimit =
+                        AIHistoryWindowLogic.initialLimit
                     resetScrollState()
                     // 切入正在生成的会话补启动钉底：reset 已停旧钉，
                     // 生成标志无变化、视图不重现，靠这里重启。
