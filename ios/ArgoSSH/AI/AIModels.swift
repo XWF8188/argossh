@@ -296,6 +296,9 @@ enum AIProcessGroupLogic {
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
+    /// 回到底部判定距离（pt）：用户真实滚动距底在此内
+    /// 视为已滑回底部，恢复贴底跟随。
+    static let bottomDistance: Double = 8
 
     static func isNearBottom(distanceFromBottom: Double, wasNearBottom: Bool) -> Bool {
         if distanceFromBottom <= hideThreshold { return true }
@@ -310,295 +313,112 @@ enum AIScrollBottomLogic {
         return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
     }
 
-    /// 用户滚动阶段（跟随判定用）：tracking=手指按住未移动（长按菜单/
-    /// 按住阅读），interacting=手指拖动中，decelerating=松手惯性中，
-    /// settled=用户滚动刚停稳（一次性事件），idle=无用户滚动
-    /// （程序滚动/内容长高都归这里）。
-    enum UserPhase {
-        case idle, tracking, interacting, decelerating, settled
-    }
-
-    /// 流式跟随开关：只认用户真实上滑——拖动中离底超过 hideThreshold
-    /// 即停跟随（查看历史不被新内容强拉），滑回 hideThreshold 以内
-    /// 恢复；惯性阶段不关跟随（流式长高本身会拉大距底，与惯性重叠
-    /// 时按距底关跟随会被误判，关后镜头再也跟不上输出），停稳后
-    /// 距底超过 hideThreshold 即关（轻 flick 靠惯性停在距底 31-90
-    /// 也是手动上滑，不再滞回保持跟随被强拉回底部）。tracking
-    /// 按住未移动不改变跟随，长按菜单/按住阅读时内容长高不误关。
-    /// 程序滚动、内容长高（idle）不改变跟随。
-    static func followBottom(current: Bool, distanceFromBottom: Double,
-                             phase: UserPhase) -> Bool {
-        switch phase {
-        case .interacting, .settled:
-            return distanceFromBottom <= hideThreshold
-        case .decelerating:
-            return distanceFromBottom <= hideThreshold ? true : current
-        case .tracking, .idle:
-            return current
-        }
-    }
-
-    /// 用户滚动停稳后是否补滚到底：只在生成中且距底小阈值
-    /// 以内才补（生成跟随落点纠正）。非生成一律不自动贴底
-    /// ——短内容滑到顶部距底可能只有几 pt，停稳补滚会把
-    /// 用户刚滑上去的内容拉回底部（真机时上时下）。微滑停
-    /// 在 9-30 是手动停看，生成中也不强拉。
-    static func shouldScrollAfterSettle(distanceFromBottom: Double,
-                                        isGenerating: Bool) -> Bool {
-        isGenerating
-            && distanceFromBottom <= manualScrollSkipDistance
-    }
-
-    /// 打开历史会话后的延迟定位/扩窗重新贴底是否放行：
-    /// 用户打开后已手动位移（短内容滑到顶部距底小、跟随
-    /// 开关可能仍为 true、停稳闩锁可能尚未判定）一律不
-    /// 放行——延迟贴底绕过执行器守卫正是约 0.5 秒后跳回
-    /// 底部的来源。正在滚动/停稳判定待执行/已闩锁/按住
-    /// 停看/跟随已关同样不放行。
-    static func shouldRepositionAfterOpening(
-        userDisplacedSinceOpen: Bool, userScrolling: Bool,
-        settlePending: Bool, settledAway: Bool,
-        userHeldAway: Bool, followBottom: Bool) -> Bool {
-        followBottom && !userDisplacedSinceOpen && !userScrolling
-            && !settlePending && !settledAway && !userHeldAway
-    }
-
-    /// 手动位移标记是否清除（恢复自动跟随）：只认用户真实
-    /// 滚动滑回底部——长内容距底小阈值内即算；短内容总
-    /// 溢出不超过 hideThreshold 时滑到顶部距底也小，须
-    /// 距底正在减小且已贴到 2pt 内（手动滑回底部方向）
-    /// 才清，不能把滑到顶部误判回到底部清标记，否则
-    /// 延迟贴底又把顶部内容拉回。发新消息/点浮钮清标记
-    /// 由调用方显式执行，不走这里。
-    static func shouldClearManualDisplacement(
-        distanceFromBottom: Double, previousDistance: Double,
-        contentOverflow: Double, phase: UserPhase) -> Bool {
-        switch phase {
-        case .interacting, .decelerating:
-            if distanceFromBottom <= manualScrollSkipDistance,
-               contentOverflow > hideThreshold {
-                return true
-            }
-            return distanceFromBottom <= heldAwayDistance
-                && previousDistance > distanceFromBottom
-        case .tracking, .idle, .settled:
-            return false
-        }
-    }
-
-    /// 停稳落点闩锁 settledAway：用户主动滚动停稳距底超
-    /// 小阈值置位（微滑停 9-30、轻 flick 停 31-90 都不被
-    /// 跟随贴底拉回），停在小阈值内清位。只由停稳判定
-    /// 调用，生成长高不置位。
-    static func settledAwayAfterSettle(distanceFromBottom: Double) -> Bool {
-        distanceFromBottom > manualScrollSkipDistance
-    }
-
-    /// 滚动中滑回距底小阈值内是否清闩锁：只认用户真实
-    /// 滚动（拖动/惯性/停稳），生成长高与程序滚动（idle）
-    /// 及按住未移动（tracking）不清，避免闩锁刚置位被误清。
-    /// 点浮钮/发新消息清闩锁由调用方显式执行，不走这里。
-    static func shouldClearSettledAwayOnScroll(
-        distanceFromBottom: Double, phase: UserPhase) -> Bool {
-        switch phase {
-        case .interacting, .decelerating, .settled:
-            return distanceFromBottom <= manualScrollSkipDistance
-        case .tracking, .idle:
-            return false
-        }
-    }
-
-    /// 手动停看小阈值（pt）：停稳/滑回距底在此内才算回到底部，
-    /// 按住停看清除、闩锁清除、停稳补滚共用同一口径。
-    static let manualScrollSkipDistance: Double = 8
-
-    // MARK: 高度增量单一跟随通道
-
-    /// 跟随触发高度增量阈值（pt，约一行）：生成中内容总高
-    /// 自上次贴底以来增长超过此值才贴底一次。小于一行的
-    /// 增量累积保留（基线不推进），同行 token 高度不增不
-    /// 滚，贴底选字/长按不被逐 token 滚动打断。
-    static let followHeightThreshold: Double = 8
-
-    /// 高度增量跟随是否放行（不含增量本身，增量由
-    /// AIScrollFollowHeightTracker 按基线判定）：只在生成中、
-    /// 跟随开、内容超一屏、且用户未手动位移时放行。手动
-    /// 上滑关跟随、停稳闩锁 settledAway、按住停看
-    /// userHeldAway、拖动/惯性/按住中、停稳判定待执行
-    /// （settlePending/settleAwaiting）一律不跟随，口径与
-    /// 旧手动位移状态机一致。不读距底距离、不依赖哨兵
-    /// 绑定：距底读数在懒加载估算高度下陈旧偏小，旧通道
-    /// （锚底/钉底/签名补滚）都曾被它或绑定状态静默关掉。
-    static func isFollowHeightGrowthAllowed(
-        isGenerating: Bool, followBottom: Bool,
-        userScrolling: Bool, settlePending: Bool,
-        settleAwaiting: Bool = false, settledAway: Bool = false,
-        userHeldAway: Bool = false,
-        contentFits: Bool = false,
-        userDisplacedSinceOpen: Bool = false) -> Bool {
-        isGenerating && followBottom && !userScrolling
-            && !settlePending && !settleAwaiting
-            && !settledAway && !userHeldAway && !contentFits
-            && !userDisplacedSinceOpen
-    }
-
-    /// 签名通道节流间隔（秒）：思考/正文签名变化补贴底的
-    /// 最小间隔，窗口内变化排尾随补一次。
-    static let signatureFollowThrottleSeconds: Double = 0.15
-
-    enum SignatureFollowAction {
-        case scrollNow
-        case scheduleTrailing
-    }
-
-    /// 签名通道决策：待贴底高度增长（pendingGrowth）绝不
-    /// 抑制签名贴底。旧版增长超阈值就让高度通道先行并
-    /// 直接返回、不排尾随；文件发送后附件卡高度大涨而
-    /// 高度通道被一屏放得下/回调顺序挡下时，待增长长期
-    /// 超阈值，签名通道整段思考静默、镜头锁不住底部。
-    /// 双通道重复由节流（距上次贴底不足间隔排尾随）与
-    /// 执行器合并器去重，不靠互相让路。
-    static func signatureFollowAction(
-        pendingGrowth: Double,
-        secondsSinceLastFollow: Double) -> SignatureFollowAction {
-        _ = pendingGrowth
-        return secondsSinceLastFollow
-            >= signatureFollowThrottleSeconds
-            ? .scrollNow : .scheduleTrailing
-    }
-
-    /// 按住停看判定：用户真实位移过且距底超 2pt（微滑数 pt
-    /// 按住也算停看，不被兜底拉回），拖动/惯性/位移后按住
-    /// （tracking）都算停看，跟随通道让路；纯按住
-    /// 未位移（长按菜单）不算，生成长高（idle）不算。
-    /// 距底回到小阈值内由调用方清除。
-    static let heldAwayDistance: Double = 2
-    static func shouldHoldAway(distanceFromBottom: Double,
-                               phase: UserPhase,
-                               userDisplaced: Bool) -> Bool {
-        guard userDisplaced,
-              distanceFromBottom > heldAwayDistance
-        else { return false }
-        switch phase {
-        case .interacting, .decelerating, .tracking: return true
-        case .idle, .settled: return false
-        }
-    }
-
-    /// 用户真实位移逃逸：拖动/惯性中距底超 hideThreshold
-    /// 即关跟随（调用方执行），保证快速输出时上滑一次
-    /// 即可停跟随。只认用户手势位移（displaced），
-    /// 生成长高/程序滚动（idle/tracking）不逃逸误关；滑回
-    /// 阈值内由 followBottom 恢复跟随。
-    static func shouldEscapeFollow(distanceFromBottom: Double,
-                                   phase: UserPhase,
-                                   userDisplaced: Bool) -> Bool {
-        guard userDisplaced, distanceFromBottom > hideThreshold
-        else { return false }
-        switch phase {
-        case .interacting, .decelerating: return true
-        case .idle, .tracking, .settled: return false
-        }
-    }
-
     /// 初始定位锚：内容一屏放得下（短会话/欢迎区）顶锚，
-    /// 与原布局一致、不被推到底部留白；超一屏才底锚，
-    /// 进历史会话定位最新消息。
+    /// 与原布局一致；超一屏才底锚，进历史定位最新消息。
     static func shouldUseTopInitialAnchor(contentFits: Bool) -> Bool {
         contentFits
     }
 }
 
-/// 内容高度基线追踪器（纯逻辑，可单测）：单一跟随通道的
-/// 触发判定。基线 = 上次贴底（或强制贴底/恢复跟随）时的
-/// 内容总高；生成中高度增长超过一行阈值才触发一次贴底
-/// 并推进基线，小增量累积不丢。放行条件不满足（手动
-/// 位移/按住停看/闩锁/非生成/一屏放得下）时不触发也不
-/// 推进基线——用户滑回底部恢复跟随后，下一次小增长即按
-/// 累积增量补贴底，不漏跟。高度收缩（折叠卡片/指示行
-/// 移除）把基线降到新高度，后续增长从收缩后高度量起，
-/// 不被旧高基线吞掉。首个高度只建基线不触发，进会话
-/// 定位由初始锚/离散贴底负责。
-struct AIScrollFollowHeightTracker {
-    private(set) var baselineHeight: Double?
-
-    /// 记录一次内容总高变化：返回 true 表示应立即贴底一次。
-    mutating func noteHeight(_ height: Double,
-                             allowed: Bool) -> Bool {
-        guard let baseline = baselineHeight else {
-            baselineHeight = height
-            return false
-        }
-        if height < baseline {
-            baselineHeight = height
-            return false
-        }
-        guard allowed,
-              height - baseline
-                > AIScrollBottomLogic.followHeightThreshold
-        else { return false }
-        // 不在此推进基线：贴底执行可能被按住/停稳守卫
-        // 挡下，基线先推进会把这段增长吞掉永不补滚。
-        // 执行成功后调用方 rebase 对齐（见执行器）。
-        return true
+/// 聊天屏幕跟随状态机（纯逻辑，可单测）：只有两态。
+/// - following：贴底跟随。生成中内容任何增长（思考/正文/
+///   工具/附件，高度变化或签名变化统一为 contentChanged
+///   事件）立即贴底；离散事件（新消息/生成开始结束/报错）
+///   同样贴底。
+/// - manualHold：手动停看。用户真实上滑（拖动/惯性位移）
+///   立即进入，此后任何内容增长与延迟任务都不拉回；
+///   只有滑回底部、发新消息、点回到底部浮钮才恢复。
+/// 旧实现高度/签名双通道加 pendingForce、停稳延迟判定、
+/// settledAway/userHeldAway/userDisplaced 三闩锁互相让路，
+/// 思考不跟、短内容跳回、历史空屏反复出现，故全部删除，
+/// 只保留这一台状态机加单一贴底执行器（合并器同帧合并）。
+struct AIScrollFollowMachine {
+    enum State: Equatable {
+        case following
+        case manualHold
     }
 
-    /// 强制贴底/恢复跟随后把基线对齐当前高度，后续只对
-    /// 新增长触发，不重复贴底。
-    mutating func rebase(to height: Double) {
-        baselineHeight = height
-    }
+    private(set) var state: State = .following
 
+    var isFollowing: Bool { state == .following }
+
+    /// 切会话/新聊天：回到贴底跟随，打开即定位底部。
     mutating func reset() {
-        baselineHeight = nil
+        state = .following
+    }
+
+    /// 发新消息/点回到底部浮钮/重试：显式恢复跟随。
+    mutating func resume() {
+        state = .following
+    }
+
+    /// 用户真实滚动位移（拖动 interacting 或惯性
+    /// decelerating，调用方只在这两阶段上报；程序滚动、
+    /// 内容长高、按住未移动都不上报，不误判）。
+    /// 滑回底部恢复跟随：长内容距底 <= bottomDistance
+    /// 即算；短内容总溢出小、滑到顶部距底也小，须距底
+    /// 正在减小且贴到 2pt 内才算滑回底部，滑到顶部
+    /// 进入停看并停留，不被任何延迟任务拉回。
+    /// 其余真实位移一律进入手动停看，立即生效不等停稳。
+    mutating func userScrolled(distanceFromBottom: Double,
+                               previousDistance: Double,
+                               contentOverflow: Double) {
+        let backAtBottom: Bool
+        if contentOverflow > AIScrollBottomLogic.hideThreshold {
+            backAtBottom = distanceFromBottom
+                <= AIScrollBottomLogic.bottomDistance
+        } else {
+            backAtBottom = distanceFromBottom <= 2
+                && previousDistance > distanceFromBottom
+        }
+        state = backAtBottom ? .following : .manualHold
+    }
+
+    /// 内容变化是否应贴底：跟随态且生成中，任何增长
+    /// （思考折叠卡行数涨高度不变、文件发送后附件卡
+    /// 高度大涨、工具卡追加）都贴底，不设增量阈值、
+    /// 不分通道。非生成的内容变化（懒加载高度修正）
+    /// 不贴底，进历史不强拉。
+    func shouldFollowContentChange(isGenerating: Bool) -> Bool {
+        isFollowing && isGenerating
+    }
+
+    /// 离散事件是否应贴底：跟随态才贴，停看态不拉回。
+    func shouldFollowDiscreteEvent() -> Bool {
+        isFollowing
     }
 }
 
-/// 滚底请求合并器（纯逻辑，可单测）：runloop 合并+尾随，不是时间
-/// 节流——同一 runloop 内的多次请求合并为下一次 runloop 执行一次，
-/// 执行期间再来的请求记尾随、执行后再排一次。高频 token 下不反复
-/// 取消待执行的滚底（旧实现每次签名变化 cancel 上一个延后任务，
-/// token 间隔小于延后时长时滚底永远执行不了，镜头停住跟不上
-/// 输出）。force 标记随尾随传递，离散事件的强制滚底不被合并吞掉。
+/// 滚底请求合并器（纯逻辑，可单测）：单一贴底执行器的
+/// 同帧合并——同一 runloop 内多次请求合并为下一次
+/// runloop 执行一次，执行期间再来的请求记尾随、执行后
+/// 再排一次。高频 token 下不反复取消待执行滚底。
 struct AIScrollCoalescer {
     private(set) var queued = false
     private var trailing = false
-    private var trailingForce = false
-    private var trailingAllowPending = false
 
     /// 请求一次滚底：返回 true 表示调用方应排队执行；
-    /// 已有排队时返回 false 并记住尾随需求（含 force 与
-    /// 被守卫挡下时是否允许记待执行补滚）。
-    mutating func request(force: Bool = false,
-                          allowPending: Bool = false) -> Bool {
+    /// 已有排队时返回 false 并记住尾随需求。
+    mutating func request() -> Bool {
         if queued {
             trailing = true
-            trailingForce = trailingForce || force
-            trailingAllowPending = trailingAllowPending || allowPending
             return false
         }
         queued = true
         return true
     }
 
-    /// 排队的滚底已执行：返回尾随需求、尾随是否强制、
-    /// 尾随被挡下时是否允许记待执行。
-    mutating func consume()
-        -> (needsTrailing: Bool, force: Bool, allowPending: Bool) {
+    /// 排队的滚底已执行：返回是否有尾随需求。
+    mutating func consume() -> Bool {
         queued = false
-        let result = (needsTrailing: trailing, force: trailingForce,
-                      allowPending: trailingAllowPending)
+        let result = trailing
         trailing = false
-        trailingForce = false
-        trailingAllowPending = false
         return result
     }
 
     mutating func reset() {
         queued = false
         trailing = false
-        trailingForce = false
-        trailingAllowPending = false
     }
 }
 

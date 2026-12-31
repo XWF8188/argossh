@@ -574,439 +574,71 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: AIScrollBottomLogic.showThreshold, wasNearBottom: true))
     }
 
-    func testStreamFollowBottomStateMachine() {
-        // 流式长高/程序滚动离底（idle）：跟随不被关，镜头继续跟输出
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 500, phase: .idle))
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 0, phase: .idle),
-            "非用户滚动也不擅自恢复跟随")
-        // 用户拖动上滑查看历史：离底超过阈值停跟随，不强拉
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 31, phase: .interacting))
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 500, phase: .interacting))
-        // 用户拖动滑回底部附近：恢复跟随
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 30, phase: .interacting))
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 0, phase: .interacting))
-        // 惯性阶段不关跟随：流式长高拉大距底与惯性重叠不误判
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 500, phase: .decelerating),
-            "生成中长高+惯性不关跟随")
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 500, phase: .decelerating))
-        // 惯性滑回底部附近：恢复跟随
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 10, phase: .decelerating))
-        // 停稳后距底超 30 即关：轻 flick 靠惯性停在距底 60 也是
-        // 手动上滑，不滞回保持跟随被强拉回底部；停在 30 内恢复
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 91, phase: .settled))
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 60, phase: .settled))
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 31, phase: .settled))
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 30, phase: .settled))
-        // tracking 按住未移动（长按菜单/按住阅读）不改变跟随，
-        // 内容长高拉大距底不误关，也不擅自恢复
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 500, phase: .tracking))
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 0, phase: .tracking))
-        // 停稳补滚只在生成中距底小阈值以内；非生成一律
-        // 不自动贴底（短内容滑到顶部距底小也不拉回），
-        // 微滑停 9-30 生成中也不强拉
-        XCTAssertTrue(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 8, isGenerating: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 8, isGenerating: false),
-            "非生成停稳不补滚，短内容顶部不被拉回")
-        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 0, isGenerating: false))
-        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 9, isGenerating: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 30, isGenerating: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldScrollAfterSettle(
-            distanceFromBottom: 60, isGenerating: true))
-        // 打开后延迟定位/扩窗贴底：用户已手动位移一律
-        // 不放行（短内容距底小、跟随未关、闩锁未判也挡）
-        XCTAssertTrue(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: false, userScrolling: false,
-            settlePending: false, settledAway: false,
-            userHeldAway: false, followBottom: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: true, userScrolling: false,
-            settlePending: false, settledAway: false,
-            userHeldAway: false, followBottom: true),
-            "已手动位移，延迟贴底不拉回顶部内容")
-        XCTAssertFalse(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: false, userScrolling: true,
-            settlePending: false, settledAway: false,
-            userHeldAway: false, followBottom: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: false, userScrolling: false,
-            settlePending: true, settledAway: false,
-            userHeldAway: false, followBottom: true),
-            "停稳判定待执行时不抢拉")
-        XCTAssertFalse(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: false, userScrolling: false,
-            settlePending: false, settledAway: true,
-            userHeldAway: false, followBottom: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: false, userScrolling: false,
-            settlePending: false, settledAway: false,
-            userHeldAway: true, followBottom: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldRepositionAfterOpening(
-            userDisplacedSinceOpen: false, userScrolling: false,
-            settlePending: false, settledAway: false,
-            userHeldAway: false, followBottom: false))
-        // 手动位移标记清除：滑回长内容底部才清；短内容
-        // 滑到顶部距底小但总溢出小，不误清
-        XCTAssertTrue(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 8, previousDistance: 40,
-                contentOverflow: 500,
-                phase: .interacting))
-        XCTAssertTrue(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 0, previousDistance: 20,
-                contentOverflow: 31,
-                phase: .decelerating))
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 20, previousDistance: 0,
-                contentOverflow: 20,
-                phase: .interacting),
-            "短内容顶部距底等于总溢出，不误判回到底部")
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 8, previousDistance: 0,
-                contentOverflow: 30,
-                phase: .interacting))
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 9, previousDistance: 40,
-                contentOverflow: 500,
-                phase: .interacting))
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 0, previousDistance: 20,
-                contentOverflow: 500, phase: .idle),
-            "程序滚动/长高不清手动位移标记")
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 0, previousDistance: 20,
-                contentOverflow: 500, phase: .tracking))
-        // 短内容手动滑回底部（距底减小贴到 2pt 内）清标记
-        XCTAssertTrue(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 0, previousDistance: 20,
-                contentOverflow: 20, phase: .interacting))
-        // 短内容滑到顶部（距底增大）不清标记
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldClearManualDisplacement(
-                distanceFromBottom: 2, previousDistance: 0,
-                contentOverflow: 2, phase: .interacting))
-        // 高度增量跟随放行：生成中+跟随开+未手动位移才放行，
-        // 不读距底、不依赖哨兵绑定
-        XCTAssertTrue(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false))
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: false, followBottom: true,
-            userScrolling: false, settlePending: false),
-            "非生成不跟随，进历史会话高度变化不强拉")
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: false,
-            userScrolling: false, settlePending: false),
-            "手动上滑关跟随后不跟随")
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: true, settlePending: false),
-            "手指滚动/按住中不抢位置")
+    func testScrollFollowMachineTwoStates() {
+        var machine = AIScrollFollowMachine()
+        XCTAssertTrue(machine.isFollowing)
+        // 生成中任何内容变化都跟随，非生成不跟
+        XCTAssertTrue(machine.shouldFollowContentChange(isGenerating: true))
+        XCTAssertFalse(machine.shouldFollowContentChange(isGenerating: false))
+        XCTAssertTrue(machine.shouldFollowDiscreteEvent())
+        // 长内容上滑立即停看，内容增长/离散事件都不拉回
+        machine.userScrolled(distanceFromBottom: 200,
+                             previousDistance: 0, contentOverflow: 2000)
+        XCTAssertEqual(machine.state, .manualHold)
+        XCTAssertFalse(machine.shouldFollowContentChange(isGenerating: true))
+        XCTAssertFalse(machine.shouldFollowDiscreteEvent())
+        // 滑回底部恢复跟随
+        machine.userScrolled(distanceFromBottom: 4,
+                             previousDistance: 200, contentOverflow: 2000)
+        XCTAssertTrue(machine.isFollowing)
+        // 微滑停在距底 20 也是停看，不被拉回
+        machine.userScrolled(distanceFromBottom: 20,
+                             previousDistance: 4, contentOverflow: 2000)
+        XCTAssertEqual(machine.state, .manualHold)
+        // 发消息/点浮钮显式恢复
+        machine.resume()
+        XCTAssertTrue(machine.isFollowing)
+        // 切会话重置回跟随
+        machine.userScrolled(distanceFromBottom: 500,
+                             previousDistance: 0, contentOverflow: 2000)
+        machine.reset()
+        XCTAssertTrue(machine.isFollowing)
     }
 
-    func testFollowHeightGrowthLogic() {
-        // 放行矩阵：停稳判定待执行/已位移待判定/闩锁/按住
-        // 停看/一屏放得下任一成立都不跟随，手动口径不变
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: true),
-            "停稳判定前跟随会把轻 flick 拉回")
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false,
-            settleAwaiting: true))
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false,
-            settledAway: true),
-            "停稳距底超小阈值闩锁后不跟随")
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false,
-            userHeldAway: true),
-            "按住停看不跟随")
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false,
-            contentFits: true),
-            "欢迎区一屏放得下不跟随，保持顶锚")
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false,
-            userDisplacedSinceOpen: true),
-            "打开后已手动位移，生成长高不拉回")
-        // 生成中长高不误关跟随：idle 阶段距底再大跟随不变，
-        // 闩锁只由用户停稳判定置位
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 900, phase: .idle))
-
-        // 基线追踪：首个高度只建基线不触发
-        var tracker = AIScrollFollowHeightTracker()
-        XCTAssertFalse(tracker.noteHeight(1000, allowed: true))
-        // 同行 token 高度不增不滚，贴底选字不打断
-        XCTAssertFalse(tracker.noteHeight(1000, allowed: true))
-        // 小于一行增量累积保留，累积超 8pt 才触发一次
-        XCTAssertFalse(tracker.noteHeight(1005, allowed: true))
-        XCTAssertFalse(tracker.noteHeight(1008, allowed: true),
-                       "增量恰为阈值不触发")
-        XCTAssertTrue(tracker.noteHeight(1009, allowed: true),
-                      "累积增量超一行触发贴底")
-        // 触发不推进基线：执行被按住守卫挡下时下一次
-        // 高度变化仍触发，不把增长吞掉停半空（互审 P1）
-        XCTAssertTrue(tracker.noteHeight(1012, allowed: true),
-                      "执行未成功基线不推进，仍触发补滚")
-        // 执行成功后调用方 rebase，后续小增量重新累积
-        tracker.rebase(to: 1012)
-        XCTAssertFalse(tracker.noteHeight(1018, allowed: true))
-        XCTAssertTrue(tracker.noteHeight(1021, allowed: true))
-        tracker.rebase(to: 1021)
-        // 突发大块（正文一帧长高超一屏）立即触发
-        XCTAssertTrue(tracker.noteHeight(2200, allowed: true))
-        tracker.rebase(to: 2200)
-        // 不放行（手动位移/按住停看）不触发也不推进基线：
-        // 滑回恢复跟随后下一次小增长按累积增量补贴底
-        XCTAssertFalse(tracker.noteHeight(2600, allowed: false))
-        XCTAssertFalse(tracker.noteHeight(3000, allowed: false))
-        XCTAssertTrue(tracker.noteHeight(3001, allowed: true),
-                      "恢复跟随后累积增量触发，不漏跟")
-        // 执行成功后调用方 rebase 对齐（新基线语义）
-        tracker.rebase(to: 3001)
-        // 高度收缩（折叠卡/指示行移除）基线降到新高度，
-        // 后续增长从收缩后量起不被旧高基线吞掉
-        XCTAssertFalse(tracker.noteHeight(2900, allowed: true))
-        XCTAssertFalse(tracker.noteHeight(2905, allowed: true))
-        XCTAssertTrue(tracker.noteHeight(2909, allowed: true))
-        // 强制贴底/恢复跟随 rebase 对齐，后续只对新增长触发
-        tracker.rebase(to: 5000)
-        XCTAssertFalse(tracker.noteHeight(5005, allowed: true))
-        XCTAssertTrue(tracker.noteHeight(5009, allowed: true))
-        // reset 后首个高度重新建基线
-        tracker.reset()
-        XCTAssertFalse(tracker.noteHeight(8000, allowed: true))
-        XCTAssertTrue(tracker.noteHeight(8020, allowed: true))
-    }
-
-    func testSignatureFollowNotSuppressedByPendingGrowth() {
-        // 文件发送后附件卡高度大涨、高度通道被挡时待增长
-        // 长期超阈值：签名通道仍须贴底，不整段思考静默
-        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
-            pendingGrowth: 600, secondsSinceLastFollow: 1),
-            .scrollNow)
-        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
-            pendingGrowth: 0, secondsSinceLastFollow: 1),
-            .scrollNow)
-        // 节流窗口内只排尾随，不重复 scrollTo 抖动
-        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
-            pendingGrowth: 600, secondsSinceLastFollow: 0.05),
-            .scheduleTrailing)
-        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
-            pendingGrowth: 0, secondsSinceLastFollow: 0.15),
-            .scrollNow)
-    }
-
-    /// 闩锁集成序列：按视图层真实顺序模拟停稳置闩锁 →
-    /// setFollowBottom 同步（不清闩锁）→ 下一拍跟随判定，
-    /// 及三条清闩锁路径与生成长高不置闩锁。
-    func testSettledAwayLatchSequence() {
-        func allowed(follow: Bool, settledAway: Bool) -> Bool {
-            AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-                isGenerating: true, followBottom: follow,
-                userScrolling: false, settlePending: false,
-                settledAway: settledAway)
-        }
-        // 轻 flick 停稳距底 60：置闩锁，跟随关，下一拍不跟随
-        var settledAway = AIScrollBottomLogic.settledAwayAfterSettle(
-            distanceFromBottom: 60)
-        var follow = AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 60, phase: .settled)
-        XCTAssertTrue(settledAway)
-        XCTAssertFalse(follow)
-        XCTAssertFalse(allowed(follow: follow, settledAway: settledAway),
-                       "停稳 60pt 闩锁仍真，下一拍不拉回")
-        // 即使跟随被其它路径置回 true，闩锁未清仍不跟随
-        XCTAssertFalse(allowed(follow: true, settledAway: settledAway),
-                       "通用 setFollowBottom(true) 不清闩锁")
-        // 生成长高（idle 距底拉大）不置闩锁、不清闩锁
-        XCTAssertFalse(AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
-            distanceFromBottom: 0, phase: .idle))
-        XCTAssertFalse(AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
-            distanceFromBottom: 0, phase: .tracking))
-        follow = AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 900, phase: .idle)
-        XCTAssertTrue(follow, "生成长高不关跟随")
-        // 滑回距底小阈值内（拖动/惯性/停稳）清闩锁恢复跟随，
-        // 微滑停 9-30 闩锁不清不拉回
-        for phase in [AIScrollBottomLogic.UserPhase.interacting,
-                      .decelerating, .settled] {
-            XCTAssertTrue(AIScrollBottomLogic
-                .shouldClearSettledAwayOnScroll(
-                    distanceFromBottom: 8, phase: phase))
-            XCTAssertFalse(AIScrollBottomLogic
-                .shouldClearSettledAwayOnScroll(
-                    distanceFromBottom: 20, phase: phase))
-        }
-        settledAway = false  // 几何回调滑回清位
-        follow = AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 10, phase: .decelerating)
-        XCTAssertTrue(allowed(follow: follow, settledAway: settledAway),
-                      "滑回小阈值内清闩锁后恢复跟随")
-        // 停稳小阈值内闩锁清位，微滑停 9-30 闩锁置位不拉回
-        XCTAssertFalse(AIScrollBottomLogic.settledAwayAfterSettle(
-            distanceFromBottom: 8))
-        XCTAssertTrue(AIScrollBottomLogic.settledAwayAfterSettle(
-            distanceFromBottom: 20))
-        XCTAssertTrue(AIScrollBottomLogic.settledAwayAfterSettle(
-            distanceFromBottom: 31))
-        // 点浮钮/发新消息：视图层 resumeFollowBottom 显式清
-        // 闩锁+开跟随（纯逻辑层以清位后判定跟随验证）
-        settledAway = AIScrollBottomLogic.settledAwayAfterSettle(
-            distanceFromBottom: 60)
-        settledAway = false  // resumeFollowBottom
-        XCTAssertTrue(allowed(follow: true, settledAway: settledAway),
-                      "浮钮/新消息清闩锁后恢复跟随")
-    }
-
-    func testManualDisplacementStateMachineLogic() {
-        // 逃逸判定：拖动/惯性位移超 30 关跟随；30 内不逃、
-        // 按住/长高不逃、非用户位移不逃。快速输出时上滑
-        // 一次即可停跟随，滑回阈值内 followBottom 恢复。
-        XCTAssertTrue(AIScrollBottomLogic.shouldEscapeFollow(
-            distanceFromBottom: 60, phase: .interacting,
-            userDisplaced: true))
-        XCTAssertTrue(AIScrollBottomLogic.shouldEscapeFollow(
-            distanceFromBottom: 60, phase: .decelerating,
-            userDisplaced: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
-            distanceFromBottom: 30, phase: .interacting,
-            userDisplaced: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
-            distanceFromBottom: 60, phase: .tracking,
-            userDisplaced: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
-            distanceFromBottom: 60, phase: .idle,
-            userDisplaced: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldEscapeFollow(
-            distanceFromBottom: 60, phase: .interacting,
-            userDisplaced: false))
-        // 历史分页窗口：只渲染最近 N 条，逐页展开
-        XCTAssertLessThan(AIHistoryWindowLogic.openingFirstFrameLimit,
-                          AIHistoryWindowLogic.initialLimit)
-        XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 26, limit: 12), 14)
-        XCTAssertEqual(AIHistoryWindowLogic.hiddenCount(total: 26, limit: 12), 14)
-        XCTAssertEqual(AIHistoryWindowLogic.startIndex(total: 5, limit: 12), 0)
-        XCTAssertEqual(AIHistoryWindowLogic.expandedLimit(current: 12, total: 26), 26)
-        XCTAssertEqual(AIHistoryWindowLogic.expandedLimit(current: 12, total: 100), 28)
-        // 生成中新消息同步扩窗口：起始下标不变，最旧可见不被顶出
-        XCTAssertEqual(AIHistoryWindowLogic.limitAfterCountChange(
-            currentLimit: 8, oldTotal: 26, newTotal: 27), 9)
-        XCTAssertEqual(AIHistoryWindowLogic.startIndex(
-            total: 27, limit: AIHistoryWindowLogic.limitAfterCountChange(
-                currentLimit: 8, oldTotal: 26, newTotal: 27)), 18)
-        // 未截断/条数减少 limit 不变
-        XCTAssertEqual(AIHistoryWindowLogic.limitAfterCountChange(
-            currentLimit: 8, oldTotal: 5, newTotal: 6), 8)
-        XCTAssertEqual(AIHistoryWindowLogic.limitAfterCountChange(
-            currentLimit: 8, oldTotal: 26, newTotal: 25), 8)
-        // 短会话/欢迎区顶锚不推底留白；超一屏底锚
-        XCTAssertTrue(AIScrollBottomLogic.shouldUseTopInitialAnchor(
-            contentFits: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldUseTopInitialAnchor(
-            contentFits: false))
-        // 按住停看：已位移超 2pt 停距底 9-90，拖动/惯性/
-        // 位移后按住都算停看；纯按住未位移、长高不算
-        for phase in [AIScrollBottomLogic.UserPhase.interacting,
-                      .decelerating, .tracking] {
-            XCTAssertTrue(AIScrollBottomLogic.shouldHoldAway(
-                distanceFromBottom: 50, phase: phase,
-                userDisplaced: true))
-        }
-        XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
-            distanceFromBottom: 50, phase: .tracking,
-            userDisplaced: false))
-        XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
-            distanceFromBottom: 50, phase: .idle,
-            userDisplaced: true))
-        // 微滑数 pt 按住也算停看；距底 2 内不算
-        XCTAssertTrue(AIScrollBottomLogic.shouldHoldAway(
-            distanceFromBottom: 5, phase: .tracking,
-            userDisplaced: true))
-        XCTAssertFalse(AIScrollBottomLogic.shouldHoldAway(
-            distanceFromBottom: 2, phase: .interacting,
-            userDisplaced: true))
-        // 按住停看时高度跟随不放行，松手停稳/滑回才恢复
-        XCTAssertFalse(AIScrollBottomLogic.isFollowHeightGrowthAllowed(
-            isGenerating: true, followBottom: true,
-            userScrolling: false, settlePending: false,
-            userHeldAway: true))
+    func testScrollFollowMachineShortContentStaysAtTop() {
+        var machine = AIScrollFollowMachine()
+        // 短内容总溢出 20，滑到顶部距底 20：停看停留
+        machine.userScrolled(distanceFromBottom: 20,
+                             previousDistance: 0, contentOverflow: 20)
+        XCTAssertEqual(machine.state, .manualHold)
+        // 顶部附近小幅移动距底减小但未贴到 2 内仍停看
+        machine.userScrolled(distanceFromBottom: 10,
+                             previousDistance: 20, contentOverflow: 20)
+        XCTAssertEqual(machine.state, .manualHold)
+        // 手动滑回底部方向贴到 2 内恢复跟随
+        machine.userScrolled(distanceFromBottom: 1,
+                             previousDistance: 10, contentOverflow: 20)
+        XCTAssertTrue(machine.isFollowing)
+        // 短内容在底部附近距底增大（上滑）立即停看
+        machine.userScrolled(distanceFromBottom: 15,
+                             previousDistance: 1, contentOverflow: 20)
+        XCTAssertEqual(machine.state, .manualHold)
     }
 
     func testScrollCoalescer() {
         var coalescer = AIScrollCoalescer()
-        // 首次请求排队执行
         XCTAssertTrue(coalescer.request())
-        // 高频 token 期间重复请求不取消已排队的，只记尾随
+        // 高频 token 重复请求不取消已排队的，只记尾随
         XCTAssertFalse(coalescer.request())
         XCTAssertFalse(coalescer.request())
-        // 执行后有尾随需求，再排一次持续跟随
-        var trailing = coalescer.consume()
-        XCTAssertTrue(trailing.needsTrailing)
-        XCTAssertFalse(trailing.force)
+        XCTAssertTrue(coalescer.consume())
         XCTAssertTrue(coalescer.request())
-        // 无尾随时执行完即空闲
-        trailing = coalescer.consume()
-        XCTAssertFalse(trailing.needsTrailing)
-        // 尾随中的 force 不被合并吞掉
+        XCTAssertFalse(coalescer.consume())
+        // reset 清排队/尾随，新会话不被旧请求污染
         XCTAssertTrue(coalescer.request())
-        XCTAssertFalse(coalescer.request(force: true))
         XCTAssertFalse(coalescer.request())
-        trailing = coalescer.consume()
-        XCTAssertTrue(trailing.needsTrailing)
-        XCTAssertTrue(trailing.force)
-        // 尾随 allowPending 不被合并吞掉（报错等不允许
-        // 待执行的请求不记补滚，新消息/生成允许）
-        XCTAssertTrue(coalescer.request())
-        XCTAssertFalse(coalescer.request(force: true))
-        trailing = coalescer.consume()
-        XCTAssertTrue(trailing.needsTrailing)
-        XCTAssertFalse(trailing.allowPending)
-        XCTAssertTrue(coalescer.request())
-        XCTAssertFalse(coalescer.request(
-            force: true, allowPending: true))
-        trailing = coalescer.consume()
-        XCTAssertTrue(trailing.allowPending)
-        // reset 清 pending/尾随/force，新会话不被旧请求污染
-        XCTAssertTrue(coalescer.request(force: true))
-        XCTAssertFalse(coalescer.request(force: true))
         coalescer.reset()
-        trailing = coalescer.consume()
-        XCTAssertFalse(trailing.needsTrailing)
-        XCTAssertFalse(trailing.force)
+        XCTAssertFalse(coalescer.consume())
         XCTAssertTrue(coalescer.request())
     }
 

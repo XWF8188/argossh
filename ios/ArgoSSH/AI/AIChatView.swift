@@ -1127,66 +1127,30 @@ final class AIChatSessionManager: ObservableObject {
 /// 用户刚上滑查看历史时待执行的滚底不会按旧状态强拉；
 /// 且状态变化不触发整页重绘。
 final class AIChatScrollFollowState {
-    var followBottom = true
-    var userScrolling = false
-    var userPhase: AIScrollBottomLogic.UserPhase = .idle
-    /// 最近一次距底距离（滚动几何回调写入，不触发重绘），
-    /// 只供手动位移状态机（跟随开关/闩锁/按住停看/逃逸）
-    /// 与停稳判定读实时值；跟随触发不读距底。
-    var lastDistanceFromBottom: Double = 0
+    /// 跟随状态机：贴底跟随/手动停看两态，全部跟随
+    /// 判定只读它（见 AIScrollFollowMachine）。
+    var machine = AIScrollFollowMachine()
+    /// 用户手势阶段：tracking/interacting/decelerating
+    /// 期间执行器不滚（不在手指下跳），松手回 idle 时
+    /// 若仍在跟随态补一次贴底；不记待执行队列。
+    var userPhase: ScrollPhase = .idle
     var coalescer = AIScrollCoalescer()
-    /// 内容高度基线追踪器：单一跟随通道的触发判定，
-    /// 生成中内容总高增长超一行且未手动位移才贴底。
-    var heightTracker = AIScrollFollowHeightTracker()
-    /// 最近内容总高（几何回调写入）：强制贴底/恢复跟随
-    /// 时对齐高度基线用。
+    var lastDistanceFromBottom: Double = 0
     var lastContentHeight: Double = 0
-    /// 本轮用户滚动是否实际位移过（拖动/惯性）：纯 tracking 按住
-    /// 未移动不算，停稳时不做跟随判定；拖动后按住再松手仍判定。
-    var userDisplacedSinceSettle = false
-    /// 停稳判定已排队待下一 runloop 执行：期间跟随贴底
-    /// 先让路，避免判定关跟随前先被补滚强拉回底部。
-    var settlePending = false
-    /// 停稳落点距底超阈值的闩锁：用户主动上滑停在远处后，
-    /// 跟随贴底不拉回，直到滑回底部恢复跟随才清。
-    /// 只由用户滚动停稳判定置位，生成中长高不置位。
-    var settledAway = false
-    /// 按住停看：用户已位移超小阈值并按住停在距底 9-90，
-    /// 跟随贴底全部让路，松手停稳判定或滑回底部清除。
-    /// 只由用户真实位移置位。
-    var userHeldAway = false
-    /// 待执行强制贴底：按住/停稳判定期间离散 force
-    /// （生成结束/新消息）被守卫挡下时记下，松手停稳
-    /// 或回 idle 时补纠正，不停半空无通道（互审 P1）。
-    /// 用户明确上滑停稳闩锁时清除，不强拉停看。
-    var pendingForceScroll = false
-    /// 上次贴底执行时刻（单调时钟秒）：签名通道节流与
-    /// 高度通道去重共用，150ms 内已贴过底不重复 scrollTo。
-    var lastFollowScrollAt: Double = 0
-    /// 签名通道尾随是否已排队：节流窗口内多次变化只排一次，
-    /// 到期按最新签名补滚，思考暂停在小增量也不停半空。
-    var signatureTrailingScheduled = false
-    /// 内容是否一屏放得下（状态盒镜像）：几何回调读实时值，
-    /// 不读捕获的 View 副本 @State。
-    var contentFits = true
-    /// 用户打开会话后是否手动位移过：短内容滑到顶部距底
-    /// 小、跟随开关可能仍为 true、停稳闩锁可能尚未判定，
-    /// 只靠那两项挡不住延迟贴底（约 0.5 秒后跳回底部）。
-    /// 置位后一切自动贴底/扩窗重新贴底/待执行补滚让路，
-    /// 直到滑回长内容底部、发新消息或点浮钮才清
-    /// （见 shouldClearManualDisplacement 与 resumeFollowBottom）。
-    var userDisplacedSinceOpen = false
-    /// 打开历史会话的几何定位是否已发出：首帧内容高度
-    /// 一上报就主动滚到哨兵实现最近内容，不等哨兵
-    /// onAppear（空屏时哨兵不在可视区、onAppear 不触发，
-    /// 内容要手滑动才呈现）也不等常驻视图 onAppear 重触发。
-    var openingScrollIssued = false
-    /// 滚动容器高度（几何回调写入）：算内容总溢出用，
-    /// 区分短内容滑到顶部与长内容滑回底部。
     var containerHeight: Double = 0
-    /// 代次标记：reset/用户重新滚动时递增，旧排队闭包（合并滚底/
-    /// 停稳判定）凭代次作废，不污染新会话。
+    var contentFits = true
+    /// 打开历史会话的几何定位是否已发出：首帧高度一
+    /// 上报就主动滚到哨兵实现最近内容，不等手滑动。
+    var openingScrollIssued = false
+    /// 代次：reset 时递增，旧排队闭包作废。
     var generation = 0
+
+    var fingerActive: Bool {
+        switch userPhase {
+        case .tracking, .interacting, .decelerating: return true
+        default: return false
+        }
+    }
 }
 
 /// 胶囊行自然尺寸 / 可用宽度上报（单行等比缩放用）
@@ -1267,7 +1231,7 @@ struct AIChatView: View {
     @State private var videoItem: PhotosPickerItem?
     @State private var selectedServerID: UUID?
     /// 自动滚动跟随状态：流式时跟到底；手动上滑后停，滑回底部/点浮钮
-    /// 恢复。只由用户真实上滑改变，见 AIScrollBottomLogic.followBottom
+    /// 恢复。只由用户真实上滑改变，见 AIScrollFollowMachine
     @State private var scrollFollow = AIChatScrollFollowState()
     /// 底部哨兵 id：只作离散贴底（进会话定位/回到底部
     /// 浮钮）的 scrollTo 目标，不做 scrollPosition 绑定——
@@ -1330,43 +1294,10 @@ struct AIChatView: View {
                 + (assistant?.content.utf8.count ?? 0))
     }
 
-    /// 签名通道贴底：150ms 节流+尾随，执行器合并器去重，
-    /// 不与高度通道互相让路。旧版待增长超阈值直接返回
-    /// 不排尾随，文件发送后附件卡高度大涨而高度通道被
-    /// 一屏放得下/几何回调顺序挡下时，签名整段思考静默、
-    /// 镜头锁不住底部（见 signatureFollowAction）。
-    private func followStreamingSignature(_ proxy: ScrollViewProxy) {
-        let pendingGrowth = scrollFollow.lastContentHeight
-            - (scrollFollow.heightTracker.baselineHeight
-               ?? scrollFollow.lastContentHeight)
-        let now = ProcessInfo.processInfo.systemUptime
-        if AIScrollBottomLogic.signatureFollowAction(
-            pendingGrowth: pendingGrowth,
-            secondsSinceLastFollow:
-                now - scrollFollow.lastFollowScrollAt) == .scrollNow {
-            scrollToBottomImmediate(proxy, allowPending: true)
-            return
-        }
-        guard !scrollFollow.signatureTrailingScheduled else { return }
-        scrollFollow.signatureTrailingScheduled = true
-        let generation = scrollFollow.generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [self] in
-            scrollFollow.signatureTrailingScheduled = false
-            guard generation == scrollFollow.generation,
-                  engine.isStreaming || engine.isCompacting
-            else { return }
-            followStreamingSignature(proxy)
-        }
-    }
-
-    /// 打开历史会话首帧已显示（底部哨兵 onAppear 或几何
-    /// 高度上报后的主动定位）：清加载指示，后台预解析待扩
-    /// 窗口几条的 Markdown（解析缓存线程安全），预解析完
-    /// 再无动画扩到 initialLimit 并重新贴底，用户不在首帧
-    /// 同步等全部解析排版。用户已手动位移则只清指示、
-    /// 不扩窗不贴底（扩窗前置插入会让阅读位跳动，延迟
-    /// 贴底会把短内容顶部拉回底部）；窗口保持首帧条数，
-    /// 滑回底部或点「加载更早」再扩（见几何回调）。
+    /// 打开历史会话首帧已显示：清加载指示，后台预解析
+    /// 待扩窗口几条 Markdown 再无动画扩到 initialLimit
+    /// 并贴底。用户已手动停看则只清指示不扩窗不贴底，
+    /// 阅读位不动；滑回底部恢复跟随后由几何回调扩窗。
     private func openingContentDisplayed(_ proxy: ScrollViewProxy) {
         guard isOpeningConversation,
               openingConversationID == sessions.currentID
@@ -1375,14 +1306,7 @@ struct AIChatView: View {
         openingConversationID = nil
         guard visibleMessageLimit
                 < AIHistoryWindowLogic.initialLimit,
-              AIScrollBottomLogic.shouldRepositionAfterOpening(
-                userDisplacedSinceOpen:
-                    scrollFollow.userDisplacedSinceOpen,
-                userScrolling: scrollFollow.userScrolling,
-                settlePending: scrollFollow.settlePending,
-                settledAway: scrollFollow.settledAway,
-                userHeldAway: scrollFollow.userHeldAway,
-                followBottom: scrollFollow.followBottom)
+              scrollFollow.machine.isFollowing
         else { return }
         let openingID = sessions.currentID
         let messages = engine.conversation.messages
@@ -1400,42 +1324,19 @@ struct AIChatView: View {
                 _ = AIMarkdownParser.parse(text)
             }
             await MainActor.run { [self] in
-                // 预解析期间用户已手动位移：不扩窗不贴底，
-                // 阅读位不动（短内容约 0.5 秒后跳回底部
-                // 正是此处只查 followBottom/userScrolling，
-                // 停稳闩锁未判定、距底小跟随未关时漏放）
                 guard sessions.currentID == openingID,
                       visibleMessageLimit
                         < AIHistoryWindowLogic.initialLimit,
-                      AIScrollBottomLogic.shouldRepositionAfterOpening(
-                        userDisplacedSinceOpen:
-                            scrollFollow.userDisplacedSinceOpen,
-                        userScrolling: scrollFollow.userScrolling,
-                        settlePending: scrollFollow.settlePending,
-                        settledAway: scrollFollow.settledAway,
-                        userHeldAway: scrollFollow.userHeldAway,
-                        followBottom: scrollFollow.followBottom)
+                      scrollFollow.machine.isFollowing,
+                      !scrollFollow.fingerActive
                 else { return }
                 withoutAnimation {
                     visibleMessageLimit =
                         AIHistoryWindowLogic.initialLimit
                 }
-                // 扩窗前置插入行后重新贴底，阅读位不跳；
-                // 异步执行前再复查手动位移，不按旧状态强拉
                 DispatchQueue.main.async { [self] in
                     guard sessions.currentID == openingID,
-                          AIScrollBottomLogic
-                            .shouldRepositionAfterOpening(
-                                userDisplacedSinceOpen:
-                                    scrollFollow.userDisplacedSinceOpen,
-                                userScrolling:
-                                    scrollFollow.userScrolling,
-                                settlePending:
-                                    scrollFollow.settlePending,
-                                settledAway: scrollFollow.settledAway,
-                                userHeldAway:
-                                    scrollFollow.userHeldAway,
-                                followBottom: scrollFollow.followBottom)
+                          scrollFollow.machine.isFollowing
                     else { return }
                     proxy.scrollTo(Self.bottomSentinelID,
                                    anchor: .bottom)
@@ -1462,25 +1363,16 @@ struct AIChatView: View {
         serverStore.servers.first { $0.id == selectedServerID }
     }
 
-    /// 切新聊天/回首页/清屏/切历史会话时重置滚动与贴底状态，
-    /// 并重建 ScrollView 清掉残留偏移；历史会话重建后由
-    /// onAppear/defaultScrollAnchor 定位到底部，空会话定位顶部。
+    /// 切会话/新聊天/清屏：状态机回跟随态，重建
+    /// ScrollView 清残留偏移，打开即定位底部。
     private func resetScrollState() {
         scrollFollow.generation += 1
         scrollFollow.coalescer.reset()
-        scrollFollow.heightTracker.reset()
+        scrollFollow.machine.reset()
         scrollFollow.userPhase = .idle
-        scrollFollow.userDisplacedSinceSettle = false
-        scrollFollow.settlePending = false
-        scrollFollow.pendingForceScroll = false
-        scrollFollow.userDisplacedSinceOpen = false
         scrollFollow.openingScrollIssued = false
-        setSettledAway(false)
-        setUserHeldAway(false)
         scrollFollow.lastDistanceFromBottom = 0
         scrollFollow.lastContentHeight = 0
-        setFollowBottom(true)
-        scrollFollow.userScrolling = false
         scrollContentFits = engine.conversation.messages.isEmpty
         scrollFollow.contentFits = scrollContentFits
         scrollIdleTask?.cancel()
@@ -1489,114 +1381,33 @@ struct AIChatView: View {
         scrollResetToken += 1
     }
 
-    /// 同步跟随开关到状态盒。通用同步不清 settledAway
-    /// 闩锁：闩锁只在滑回距底小阈值内、点回到底部浮钮、
-    /// 发新消息三处显式清（见 resumeFollowBottom 与几何
-    /// 回调），否则停稳刚置闩锁紧接 setFollowBottom 就会
-    /// 把闩锁清掉、下一拍拉回。
-    private func setFollowBottom(_ value: Bool) {
-        if scrollFollow.followBottom != value {
-            scrollFollow.followBottom = value
-        }
-    }
-
-    /// 同步 settledAway 闩锁到状态盒。
-    private func setSettledAway(_ value: Bool) {
-        if scrollFollow.settledAway != value {
-            scrollFollow.settledAway = value
-        }
-    }
-
-    /// 同步按住停看到状态盒。
-    private func setUserHeldAway(_ value: Bool) {
-        if scrollFollow.userHeldAway != value {
-            scrollFollow.userHeldAway = value
-        }
-    }
-
-    /// 显式恢复跟随并清 settledAway 闩锁：只用于点回到底部
-    /// 浮钮与发新消息（submit/快捷提问/重试）。高度基线
-    /// 对齐当前内容高，后续只对新增长跟随。滑回底部清
-    /// 闩锁走几何回调的 shouldClearSettledAwayOnScroll。
+    /// 发新消息/点浮钮/重试：显式恢复跟随。
     private func resumeFollowBottom() {
-        setUserHeldAway(false)
-        setSettledAway(false)
-        scrollFollow.userDisplacedSinceOpen = false
-        setFollowBottom(true)
-        scrollFollow.heightTracker.rebase(
-            to: scrollFollow.lastContentHeight)
+        scrollFollow.machine.resume()
     }
 
-    /// 单一贴底执行器：生成中跟随（内容高度增量触发）与
-    /// 离散事件（新消息/生成开始结束/报错/停稳回底）共用
-    /// 同一通道，无动画滚到末条消息底边（无消息时滚底部
-    /// 哨兵）。请求经合并器做同帧合并+尾随，高频触发不
-    /// 反复取消待执行贴底；执行前复查手动位移状态机，
-    /// 用户已上滑/按住停看/闩锁/停稳判定待执行时不强拉。
-    /// 不读距底读数、不依赖哨兵绑定——旧锚底/钉底/签名
-    /// 通道都曾被陈旧距底或绑定状态静默关掉（思考阶段
-    /// 折叠卡高度不增、距底落在盲区时整段不跟）。force
-    /// 为离散事件贴底，执行后高度基线对齐当前内容高。
-    /// 滚底不带动画，动画追赶会被输出甩开。allowPending
-    /// 只给新消息/发送与生成跟随：被按住守卫挡下时记
-    /// 待执行、松手补纠正；报错等非生成离散事件被挡下
-    /// 直接放弃，不在用户停看时事后拉回。用户打开后已
-    /// 手动位移一律不贴底也不记待执行（发新消息/点浮钮
-    /// 先 resumeFollowBottom 清标记再贴）。
-    private func scrollToBottomImmediate(_ proxy: ScrollViewProxy,
-                                         force: Bool = false,
-                                         allowPending: Bool = false) {
-        guard !scrollFollow.contentFits else {
-            if force {
-                scrollFollow.heightTracker.rebase(
-                    to: scrollFollow.lastContentHeight)
-            }
-            // 一屏放得下底部本就可见：记贴底时刻节流签名
-            // 通道，不逐签名变化空转执行器；内容超出一屏
-            // 由 fits 翻转回调补贴底。
-            scrollFollow.lastFollowScrollAt =
-                ProcessInfo.processInfo.systemUptime
-            return
-        }
-        guard scrollFollow.followBottom,
-              !scrollFollow.userDisplacedSinceOpen,
-              !scrollFollow.userScrolling,
-              !scrollFollow.settlePending,
-              !scrollFollow.userDisplacedSinceSettle,
-              !scrollFollow.userHeldAway,
-              !scrollFollow.settledAway else {
-            // 被按住/停稳守卫挡下且允许待执行（新消息/
-            // 生成跟随）：记待执行，松手回 idle 补纠正，
-            // 不停半空；已闩锁停看或已手动位移不记，
-            // 非生成离散事件（报错）不记。
-            if allowPending,
-               scrollFollow.followBottom,
-               !scrollFollow.userDisplacedSinceOpen,
-               !scrollFollow.settledAway {
-                scrollFollow.pendingForceScroll = true
-            }
-            return
-        }
-        guard scrollFollow.coalescer.request(
-            force: force, allowPending: allowPending) else { return }
+    /// 单一贴底执行器：全部跟随触发（生成中内容变化、
+    /// 新消息、生成开始结束、报错、松手补位）只走这里。
+    /// 状态机停看态、手指按住/拖动/惯性中、一屏放得下
+    /// 一律不滚且不记待执行——停看不被延迟任务拉回，
+    /// 按住阅读松手回 idle 时由阶段回调补一次。请求经
+    /// 合并器同帧合并，执行前复查状态机实时值。生成中
+    /// 贴思考指示行（真实行已实测高度），否则贴末条
+    /// 消息/底部哨兵。无动画，动画追赶会被输出甩开。
+    private func requestFollowBottom(_ proxy: ScrollViewProxy) {
+        guard scrollFollow.machine.isFollowing,
+              !scrollFollow.fingerActive,
+              !scrollFollow.contentFits
+        else { return }
+        guard scrollFollow.coalescer.request() else { return }
         let generation = scrollFollow.generation
         DispatchQueue.main.async { [self] in
             let trailing = scrollFollow.coalescer.consume()
-            // reset 后旧排队闭包作废，不滚新会话
             guard generation == scrollFollow.generation else { return }
-            if scrollFollow.followBottom,
-               !scrollFollow.userDisplacedSinceOpen,
-               !scrollFollow.userScrolling,
-               !scrollFollow.settlePending,
-               !scrollFollow.userDisplacedSinceSettle,
-               !scrollFollow.userHeldAway,
-               !scrollFollow.settledAway,
+            if scrollFollow.machine.isFollowing,
+               !scrollFollow.fingerActive,
                !scrollFollow.contentFits {
                 if engine.isStreaming || engine.isCompacting {
-                    // 生成中贴到思考指示行本身（真实行、已实测
-                    // 高度）：只贴末条底边会把指示行留在可视区
-                    // 外；贴 1pt 哨兵则落点靠懒加载估算高度，
-                    // 估算修正时跳位。指示行底边即生成落点。
                     proxy.scrollTo(Self.streamingIndicatorID,
                                    anchor: .bottom)
                 } else if let lastID = engine.conversation.messages.last?.id {
@@ -1604,23 +1415,9 @@ struct AIChatView: View {
                 } else {
                     proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
                 }
-                // 执行成功才推进高度基线（触发时不推进，
-                // 被挡下的增长不被吞掉）
-                scrollFollow.heightTracker.rebase(
-                    to: scrollFollow.lastContentHeight)
-                scrollFollow.pendingForceScroll = false
-                scrollFollow.lastFollowScrollAt =
-                    ProcessInfo.processInfo.systemUptime
-            } else if allowPending || trailing.allowPending,
-                      scrollFollow.followBottom,
-                      !scrollFollow.userDisplacedSinceOpen,
-                      !scrollFollow.settledAway {
-                scrollFollow.pendingForceScroll = true
             }
-            if trailing.needsTrailing {
-                scrollToBottomImmediate(
-                    proxy, force: trailing.force,
-                    allowPending: trailing.allowPending)
+            if trailing {
+                requestFollowBottom(proxy)
             }
         }
     }
@@ -1754,8 +1551,7 @@ struct AIChatView: View {
                     // 就停在半空。执行器守卫保手动停看。
                     if wasFits, !fits,
                        engine.isStreaming || engine.isCompacting {
-                        scrollToBottomImmediate(
-                            proxy, allowPending: true)
+                        requestFollowBottom(proxy)
                     }
                 }
                 .onScrollGeometryChange(for: Double.self) { geo in
@@ -1802,86 +1598,36 @@ struct AIChatView: View {
                     Double(geo.contentSize.height - geo.contentOffset.y
                         - geo.containerSize.height)
                 } action: { _, distance in
-                    // 只在状态真正变化时写 @State：逐帧写会让整页每帧重绘
-                    //（Markdown 重解析+全部 UITextView 重测），是拖影主因
                     let previousDistance =
                         scrollFollow.lastDistanceFromBottom
                     scrollFollow.lastDistanceFromBottom = distance
-                    // 按住停看：已位移超小阈值停在距底 9-90
-                    // 时跟随贴底让路不拉回；滑回小阈值内清除
-                    // 恢复跟随。
-                    if AIScrollBottomLogic.shouldHoldAway(
-                        distanceFromBottom: distance,
-                        phase: scrollFollow.userPhase,
-                        userDisplaced:
-                            scrollFollow.userDisplacedSinceSettle) {
-                        setUserHeldAway(true)
-                    } else if distance
-                        <= AIScrollBottomLogic.manualScrollSkipDistance {
-                        setUserHeldAway(false)
-                    }
-                    // 滑回距底小阈值内显式清闩锁恢复跟随；生成长高/
-                    // 程序滚动（idle/tracking）不清，闩锁不被误清
-                    if AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
-                        distanceFromBottom: distance,
-                        phase: scrollFollow.userPhase) {
-                        setSettledAway(false)
-                    }
-                    // 滑回长内容底部清手动位移标记恢复跟随；
-                    // 短内容滑到顶部距底也小但总溢出小，不清
-                    // （见 shouldClearManualDisplacement）
-                    if scrollFollow.userDisplacedSinceOpen,
-                       scrollFollow.containerHeight > 0,
-                       AIScrollBottomLogic
-                        .shouldClearManualDisplacement(
+                    let near = AIScrollBottomLogic.isNearBottom(
+                        distanceFromBottom: distance, wasNearBottom: isNearBottom)
+                    if near != isNearBottom { isNearBottom = near }
+                    // 状态机唯一入口：只认用户真实滚动位移
+                    // （拖动/惯性）。上滑立即停看，滑回底部
+                    // 恢复跟随；程序滚动、内容长高、按住
+                    // 未移动不改变状态。
+                    switch scrollFollow.userPhase {
+                    case .interacting, .decelerating:
+                        scrollFollow.machine.userScrolled(
                             distanceFromBottom: distance,
                             previousDistance: previousDistance,
                             contentOverflow:
                                 scrollFollow.lastContentHeight
-                                - scrollFollow.containerHeight,
-                            phase: scrollFollow.userPhase) {
-                        scrollFollow.userDisplacedSinceOpen = false
-                    }
-                    let near = AIScrollBottomLogic.isNearBottom(
-                        distanceFromBottom: distance, wasNearBottom: isNearBottom)
-                    if near != isNearBottom { isNearBottom = near }
-                    // 只认用户真实上滑：拖动中离底关跟随、滑回恢复；
-                    // 惯性/流式长高/程序滚动不关跟随（见纯逻辑）
-                    setFollowBottom(AIScrollBottomLogic.followBottom(
-                        current: scrollFollow.followBottom,
-                        distanceFromBottom: distance,
-                        phase: scrollFollow.userPhase))
-                    // 逃逸保证：用户真实位移距底超阈值即关跟随
-                    // （惯性阶段 followBottom 保持现值不关，
-                    // 快速输出时靠这里一次上滑停跟随）；
-                    // 滑回阈值内上面 followBottom 恢复跟随。
-                    if AIScrollBottomLogic.shouldEscapeFollow(
-                        distanceFromBottom: distance,
-                        phase: scrollFollow.userPhase,
-                        userDisplaced:
-                            scrollFollow.userDisplacedSinceSettle) {
-                        setFollowBottom(false)
+                                - scrollFollow.containerHeight)
+                    default:
+                        break
                     }
                 }
-                // 单一跟随通道：生成中内容总高（流式长高、工具卡
-                // 追加、懒加载实测高度修正估算）自上次贴底以来
-                // 增长超一行（约 8pt）且未手动位移，立即贴底到
-                // 末条消息底边。不读距底读数、不依赖哨兵绑定；
-                // 高度不增（同行 token/思考折叠卡行数涨）不滚，
-                // 贴底选字不打断，小增量累积超阈值再滚。非生成
-                // 时不跟随：进历史会话懒加载高度变化不强拉。
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.contentSize.height)
                 } action: { _, newHeight in
-                    // 状态盒写入不触发重绘
+                    let oldHeight = scrollFollow.lastContentHeight
                     scrollFollow.lastContentHeight = newHeight
-                    // 打开历史会话首帧高度一上报就主动定位到
-                    // 底部哨兵实现最近内容：懒加载底锚首帧
-                    // 可能落在未实现区整屏空白，哨兵不在可视
-                    // 区 onAppear 不触发、常驻视图 onAppear
-                    // 未必重触发，旧版要手滑动才呈现。定位后
-                    // 走 openingContentDisplayed 清指示扩窗；
-                    // 用户已手动位移则不定位只清指示。
+                    // 打开历史首帧高度一上报就主动定位底部
+                    // 哨兵实现最近内容，无需手滑动；已手动
+                    // 停看只清指示不拉回。
                     if isOpeningConversation,
                        openingConversationID == sessions.currentID,
                        newHeight > 0,
@@ -1892,187 +1638,58 @@ struct AIChatView: View {
                             guard openingConversationID == openingID,
                                   sessions.currentID == openingID
                             else { return }
-                            if !scrollFollow.userDisplacedSinceOpen {
+                            if scrollFollow.machine.isFollowing {
                                 proxy.scrollTo(Self.bottomSentinelID,
                                                anchor: .bottom)
                             }
                             openingContentDisplayed(proxy)
                         }
+                        return
                     }
-                    let allowed = AIScrollBottomLogic
-                        .isFollowHeightGrowthAllowed(
+                    // 生成中内容高度任何变化（长高/工具卡/
+                    // 附件卡/懒加载实测修正）统一贴底；
+                    // 折叠思考高度不变由签名变化同路触发。
+                    if newHeight != oldHeight,
+                       scrollFollow.machine
+                        .shouldFollowContentChange(
                             isGenerating: engine.isStreaming
-                                || engine.isCompacting,
-                            followBottom: scrollFollow.followBottom,
-                            userScrolling: scrollFollow.userScrolling,
-                            settlePending: scrollFollow.settlePending,
-                            settleAwaiting:
-                                scrollFollow.userDisplacedSinceSettle,
-                            settledAway: scrollFollow.settledAway,
-                            userHeldAway: scrollFollow.userHeldAway,
-                            contentFits: scrollFollow.contentFits,
-                            userDisplacedSinceOpen:
-                                scrollFollow.userDisplacedSinceOpen)
-                    if scrollFollow.heightTracker.noteHeight(
-                        newHeight, allowed: allowed) {
-                        scrollToBottomImmediate(
-                            proxy, allowPending: true)
+                                || engine.isCompacting) {
+                        requestFollowBottom(proxy)
                     }
                 }
                 .onScrollPhaseChange { _, phase in
-                    // 只认用户手势滚动，程序自动跟随滚动（animating）不算。
-                    // 跟随关闭只认拖动中离底或停稳后距底超 30，惯性阶段
-                    // 不关、tracking 按住未移动不关跟随
-                    // （见 AIScrollBottomLogic.followBottom）。
+                    scrollFollow.userPhase = phase
                     switch phase {
-                    case .tracking:
-                        // 手指按住未移动（长按菜单/按住阅读）：跟随
-                        // 不变，松手无跳位；贴底通道先让路，不在
-                        // 手指下跳。纯 tracking 不置位移标记，停稳
-                        // 时不做跟随判定。若停稳判定待执行时按住，
-                        // 先作废判定并恢复位移标记，松手停稳再判定，
-                        // 判定前贴底仍让路不抢拉。
-                        if scrollFollow.settlePending {
-                            scrollFollow.settlePending = false
-                            scrollFollow.generation += 1
-                            scrollFollow.userDisplacedSinceSettle = true
-                        }
-                        // 位移后按住停看同样算手动位移，自动
-                        // 贴底让路；纯按住未位移不置标记
-                        if scrollFollow.userDisplacedSinceSettle {
-                            scrollFollow.userDisplacedSinceOpen = true
-                            scrollFollow.pendingForceScroll = false
-                        }
-                        scrollFollow.userPhase = .tracking
-                        scrollFollow.userScrolling = true
+                    case .tracking, .interacting, .decelerating:
                         scrollIdleTask?.cancel()
                         if !isScrollActive { isScrollActive = true }
-                    case .interacting, .decelerating:
-                        // 用户真实位移：此后一切自动贴底/扩窗
-                        // 重新贴底/待执行补滚让路，直到滑回
-                        // 长内容底部、发新消息或点浮钮。短内容
-                        // 滑到顶部距底小、跟随未关、闩锁未判
-                        // 时也靠此标记挡住延迟拉回。
-                        scrollFollow.userDisplacedSinceOpen = true
-                        scrollFollow.pendingForceScroll = false
-                        // 用户已能滚动 = 内容已呈现，清打开指示；
-                        // 不在此扩窗——前置插入行会让阅读位
-                        // 跳动，滑回底部或点「加载更早」再扩
-                        if isOpeningConversation {
-                            isOpeningConversation = false
-                            openingConversationID = nil
-                        }
-                        // 用户重新滚动：作废待执行的停稳判定
-                        if scrollFollow.settlePending {
-                            scrollFollow.settlePending = false
-                            scrollFollow.generation += 1
-                        }
-                        scrollFollow.userPhase = phase == .decelerating
-                            ? .decelerating : .interacting
-                        scrollFollow.userDisplacedSinceSettle = true
-                        scrollFollow.userScrolling = true
-                        // 通知根视图立即缩回展开的标签栏（与滚动解耦，
-                        // 一次性 transform 动画，不逐帧跟手）
                         if phase == .interacting {
+                            // 用户已能滚动 = 内容已呈现
+                            if isOpeningConversation {
+                                isOpeningConversation = false
+                                openingConversationID = nil
+                            }
                             NotificationCenter.default.post(
                                 name: .argosshChatScrollBegan, object: nil)
                         }
-                        scrollIdleTask?.cancel()
-                        if !isScrollActive { isScrollActive = true }
                     case .idle:
-                        scrollFollow.userPhase = .idle
-                        scrollFollow.userScrolling = false
-                        // 按住期间生成结束的 force 被挡：松手
-                        // 回 idle 且未位移停看时补纠正贴底，
-                        // 不停半空（互审 P1）
-                        if scrollFollow.pendingForceScroll,
-                           !scrollFollow.userDisplacedSinceSettle,
-                           !scrollFollow.userDisplacedSinceOpen,
-                           scrollFollow.followBottom,
-                           !scrollFollow.settledAway {
-                            scrollFollow.pendingForceScroll = false
-                            scrollToBottomImmediate(
-                                proxy, force: true, allowPending: true)
-                        }
-                        if scrollFollow.userDisplacedSinceSettle {
-                            // 用户滚动停稳：几何回调与阶段回调顺序无
-                            // 保证，延后一帧再读最新距底判定（停稳距底
-                            // 超 30 关跟随，轻 flick 不被强拉回底部）；
-                            // 判定前贴底通道先让路，期间用户重新
-                            // 滚动则判定作废。
-                            scrollFollow.userDisplacedSinceSettle = false
-                            scrollFollow.settlePending = true
-                            let generation = scrollFollow.generation
-                            DispatchQueue.main.async { [self] in
-                                guard generation == scrollFollow.generation,
-                                      scrollFollow.settlePending,
-                                      scrollFollow.userPhase == .idle
-                                else { return }
-                                scrollFollow.settlePending = false
-                                setUserHeldAway(false)
-                                let distance =
-                                    scrollFollow.lastDistanceFromBottom
-                                let settledFollow = AIScrollBottomLogic
-                                    .followBottom(
-                                        current: scrollFollow.followBottom,
-                                        distanceFromBottom: distance,
-                                        phase: .settled)
-                                // 只认用户主动滚动停稳落点：距底超
-                                // 阈值闩锁 settledAway，跟随不再拉回；
-                                // 生成中长高（idle）不走这里不误关。
-                                // 置/清闩锁只认停稳落点：超小阈值
-                                // 置位、小阈值内清位；随后
-                                // setFollowBottom 不清闩锁，轻
-                                // flick 落点不被拉回。
-                                setSettledAway(AIScrollBottomLogic
-                                    .settledAwayAfterSettle(
-                                        distanceFromBottom: distance))
-                                if scrollFollow.settledAway {
-                                    // 用户停稳停看：待执行 force
-                                    // 作废，不强拉
-                                    scrollFollow.pendingForceScroll = false
-                                }
-                                setFollowBottom(settledFollow)
-                                // 停稳补滚只在生成中距底小阈值内
-                                // （生成跟随落点纠正）；非生成一律
-                                // 不自动贴底，短内容滑到顶部距底
-                                // 小也不拉回。微滑停更远处是手动
-                                // 上滑看历史，不强拉。
-                                if AIScrollBottomLogic
-                                    .shouldScrollAfterSettle(
-                                        distanceFromBottom: distance,
-                                        isGenerating: engine.isStreaming
-                                            || engine.isCompacting) {
-                                    scrollToBottomImmediate(proxy, force: true)
-                                }
-                                // 打开时因手动位移延后的扩窗：
-                                // 用户已滑回底部停稳才扩并保持
-                                // 贴底，不在停看位置前置插入
-                                if visibleMessageLimit
-                                    < AIHistoryWindowLogic.initialLimit,
-                                   distance <= AIScrollBottomLogic
-                                    .manualScrollSkipDistance,
-                                   !scrollFollow
-                                    .userDisplacedSinceOpen {
-                                    withoutAnimation {
-                                        visibleMessageLimit =
-                                            AIHistoryWindowLogic
-                                            .initialLimit
-                                    }
-                                    DispatchQueue.main.async { [self] in
-                                        guard !scrollFollow
-                                            .userDisplacedSinceOpen,
-                                              !scrollFollow.userScrolling
-                                        else { return }
-                                        proxy.scrollTo(
-                                            Self.bottomSentinelID,
-                                            anchor: .bottom)
-                                    }
+                        // 松手停稳：仍在跟随态补一次贴底
+                        // （按住期间增长未滚）；停看态不拉回。
+                        // 无停稳延迟判定、无待执行队列。
+                        if scrollFollow.machine.isFollowing {
+                            // 打开时停看延后的扩窗：滑回底部
+                            // 恢复跟随后扩并保持贴底
+                            if visibleMessageLimit
+                                < AIHistoryWindowLogic.initialLimit,
+                               !engine.conversation.messages.isEmpty {
+                                withoutAnimation {
+                                    visibleMessageLimit =
+                                        AIHistoryWindowLogic.initialLimit
                                 }
                             }
+                            requestFollowBottom(proxy)
                         }
                         if isScrollActive {
-                            // 停滚约 1 秒后淡出
                             scrollIdleTask?.cancel()
                             scrollIdleTask = Task { @MainActor in
                                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -2081,12 +1698,8 @@ struct AIChatView: View {
                                 }
                             }
                         }
-                    case .animating:
-                        scrollFollow.userPhase = .idle
-                        scrollFollow.userScrolling = false
-                    @unknown default:
-                        scrollFollow.userPhase = .idle
-                        scrollFollow.userScrolling = false
+                    default:
+                        break
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -2119,45 +1732,43 @@ struct AIChatView: View {
                 // 浮钮淡入淡出动画只挂浮钮自身（见 overlay）。
                 .onChange(of: engine.conversation.messages.count) {
                     oldCount, newCount in
-                    // 历史窗口截断时 limit 随新消息同步增长，
-                    // 起始下标不变，最旧可见条不被顶出消失
                     visibleMessageLimit =
                         AIHistoryWindowLogic.limitAfterCountChange(
                             currentLimit: visibleMessageLimit,
                             oldTotal: oldCount, newTotal: newCount)
-                    // 非生成（用户新消息）离散强制贴底；生成中
-                    // 消息追加（文件解析等待后助手消息上屏、
-                    // 工具卡追加）同样离散贴底一次，不只靠
-                    // 高度增量——附件卡估算高度下增量可能被
-                    // 基线吞掉，思考随后整段不跟。执行器
-                    // 守卫保手动上滑停看不强拉。
-                    if !(engine.isStreaming || engine.isCompacting) {
-                        scrollToBottomImmediate(
-                            proxy, force: true, allowPending: true)
-                    } else if newCount > oldCount {
-                        scrollToBottomImmediate(
-                            proxy, allowPending: true)
+                    // 新消息/工具卡追加离散贴底，停看态不拉回
+                    if scrollFollow.machine
+                        .shouldFollowDiscreteEvent() {
+                        requestFollowBottom(proxy)
                     }
                 }
                 .onChange(of: engine.isStreaming) { _, _ in
-                    // 生成开始/结束离散贴底一次（指示行增减、
-                    // 最终落底）；生成中连续跟随走高度增量通道。
-                    // 手动上滑停跟随时执行器内守卫不强拉。
-                    scrollToBottomImmediate(
-                        proxy, force: true, allowPending: true)
+                    if scrollFollow.machine
+                        .shouldFollowDiscreteEvent() {
+                        requestFollowBottom(proxy)
+                    }
                 }
                 .onChange(of: engine.isCompacting) { _, _ in
-                    scrollToBottomImmediate(
-                        proxy, force: true, allowPending: true)
+                    if scrollFollow.machine
+                        .shouldFollowDiscreteEvent() {
+                        requestFollowBottom(proxy)
+                    }
                 }
                 .onChange(of: streamingContentSignature) { _, _ in
-                    // 思考增长（折叠卡高度不变）也贴底；高度
-                    // 通道优先+150ms 节流尾随，不与高度通道
-                    // 双触发重复滚动；执行器守卫保手动停看
-                    followStreamingSignature(proxy)
+                    // 思考/正文增长（折叠卡高度不变）与高度
+                    // 变化统一走单一执行器，合并器去重
+                    if scrollFollow.machine
+                        .shouldFollowContentChange(
+                            isGenerating: engine.isStreaming
+                                || engine.isCompacting) {
+                        requestFollowBottom(proxy)
+                    }
                 }
                 .onChange(of: engine.errorMessage) { _, _ in
-                    scrollToBottomImmediate(proxy, force: true)
+                    if scrollFollow.machine
+                        .shouldFollowDiscreteEvent() {
+                        requestFollowBottom(proxy)
+                    }
                 }
                 .onChange(of: sessions.currentID) { _, _ in
                     editingMessageID = nil
@@ -2206,7 +1817,7 @@ struct AIChatView: View {
                               !scrollFollow.openingScrollIssued
                         else { return }
                         scrollFollow.openingScrollIssued = true
-                        if !scrollFollow.userDisplacedSinceOpen {
+                        if scrollFollow.machine.isFollowing {
                             proxy.scrollTo(Self.bottomSentinelID,
                                            anchor: .bottom)
                         }
@@ -2227,44 +1838,11 @@ struct AIChatView: View {
                         isOpeningConversation = false
                         openingConversationID = nil
                         proxy.scrollTo("chat-top", anchor: .top)
-                    } else {
-                        // 首次出现定位到底部；切页返回时用户
-                        // 已手动位移停看则不拉回
-                        if !scrollFollow.userDisplacedSinceOpen {
-                            proxy.scrollTo(Self.bottomSentinelID,
-                                           anchor: .bottom)
-                        }
-                        // 懒加载高度测准后再补一次落底，用户已
-                        // 手动位移（短内容滑到顶部距底小、跟随
-                        // 未关、闩锁未判）/正在滚动/停稳判定
-                        // 待执行/已闩锁/按住停看一律放弃，
-                        // 不在约 0.35 秒后把顶部内容拉回底部；
-                        // 切会话 reset 后旧任务凭代次作废。加载
-                        // 指示不在此按时长清——几何定位/哨兵
-                        // 已显示信号负责（常驻视图 onAppear
-                        // 未必重触发，旧版靠它清指示不可靠）。
-                        let generation = scrollFollow.generation
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 350_000_000)
-                            guard generation == scrollFollow.generation,
-                                  AIScrollBottomLogic
-                                    .shouldRepositionAfterOpening(
-                                        userDisplacedSinceOpen:
-                                            scrollFollow
-                                            .userDisplacedSinceOpen,
-                                        userScrolling:
-                                            scrollFollow.userScrolling,
-                                        settlePending:
-                                            scrollFollow.settlePending,
-                                        settledAway:
-                                            scrollFollow.settledAway,
-                                        userHeldAway:
-                                            scrollFollow.userHeldAway,
-                                        followBottom:
-                                            scrollFollow.followBottom)
-                            else { return }
-                            proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
-                        }
+                    } else if scrollFollow.machine.isFollowing {
+                        // 首次出现定位底部；停看态切页返回不拉回。
+                        // 无延迟补滚，打开定位由几何回调负责。
+                        proxy.scrollTo(Self.bottomSentinelID,
+                                       anchor: .bottom)
                     }
                 }
             }
