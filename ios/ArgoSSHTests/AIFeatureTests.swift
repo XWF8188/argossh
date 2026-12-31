@@ -722,6 +722,56 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: 0, signatureChanged: false))
         XCTAssertFalse(AIScrollBottomLogic.shouldExecutePin(
             distanceFromBottom: 2, signatureChanged: false))
+        // 轻 flick 停稳判定未执行窗口（已位移待判定）不钉，
+        // 判定关跟随前不被拉回；停稳闩锁 settledAway 后不钉
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: false,
+            settleAwaiting: true),
+            "停稳判定前钉底会把轻 flick 拉回")
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: false,
+            settledAway: true),
+            "停稳距底超 30 闩锁后不钉")
+        // 生成中长高不误关：idle 阶段距底再大跟随不变，
+        // 闩锁只由用户停稳判定置位（纯逻辑层 idle 不关）
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 900, phase: .idle))
+        // 单通道：生成中钉底运行时签名/高度滚底让路，force 不让
+        XCTAssertTrue(AIScrollBottomLogic.shouldYieldToPin(
+            isGenerating: true, pinRunning: true, force: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldYieldToPin(
+            isGenerating: true, pinRunning: true, force: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldYieldToPin(
+            isGenerating: false, pinRunning: true, force: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldYieldToPin(
+            isGenerating: true, pinRunning: false, force: false))
+        // 收敛盲区：签名不变+距底低报，周期强制执行一拍
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePin(
+            distanceFromBottom: 0, signatureChanged: false,
+            ticksSinceExecute: AIScrollBottomLogic.pinForceEveryTicks))
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePin(
+            distanceFromBottom: 0, signatureChanged: false,
+            ticksSinceExecute: AIScrollBottomLogic.pinForceEveryTicks - 1))
+        // 结束落点复查覆盖晚修正：第 3 次强制补滚
+        XCTAssertEqual(AIScrollBottomLogic.landingCheckDelaysMs.count, 4)
+        XCTAssertTrue(AIScrollBottomLogic.shouldForceLanding(checkIndex: 2))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLanding(checkIndex: 0))
+        // 切入生成中会话 reset 后补启动钉底；非生成不启动
+        XCTAssertTrue(AIScrollBottomLogic.shouldRestartPinAfterReset(
+            isGenerating: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldRestartPinAfterReset(
+            isGenerating: false))
+        // userScrolling 卡真自愈：idle 残留复位，拖动/按住不复位
+        XCTAssertTrue(AIScrollBottomLogic.shouldHealUserScrolling(
+            userScrolling: true, phase: .idle))
+        XCTAssertFalse(AIScrollBottomLogic.shouldHealUserScrolling(
+            userScrolling: true, phase: .interacting))
+        XCTAssertFalse(AIScrollBottomLogic.shouldHealUserScrolling(
+            userScrolling: true, phase: .tracking))
+        XCTAssertFalse(AIScrollBottomLogic.shouldHealUserScrolling(
+            userScrolling: false, phase: .idle))
     }
 
     func testScrollCoalescer() {

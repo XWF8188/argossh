@@ -305,9 +305,40 @@ enum AIScrollBottomLogic {
     /// 底部恢复跟随后自动续钉；生成结束/切会话由调用方停定时器。
     static func shouldPinToBottom(isGenerating: Bool, followBottom: Bool,
                                   userScrolling: Bool, contentFits: Bool,
-                                  settlePending: Bool) -> Bool {
+                                  settlePending: Bool,
+                                  settleAwaiting: Bool = false,
+                                  settledAway: Bool = false) -> Bool {
+        // settleAwaiting：用户已实际位移但停稳判定还没执行（阶段
+        // 先变 animating/idle、判定延后一帧的窗口）——此时钉底会
+        // 把轻 flick 在判定关跟随前先拉回底部，必须让路。
+        // settledAway：停稳落点距底超 hideThreshold 的闩锁，
+        // 距底读数随后被长高/估算修正也不钉，直到滑回底部恢复。
         isGenerating && followBottom && !userScrolling
             && !contentFits && !settlePending
+            && !settleAwaiting && !settledAway
+    }
+
+    /// 生成中单通道：定时钉底运行期间，签名/高度触发的手动滚底
+    /// 让路，避免锚底+签名+钉底三通道叠加 10Hz 步进抖动。
+    /// force 离散事件（生成开始/结束/新消息）不让路。
+    static func shouldYieldToPin(isGenerating: Bool, pinRunning: Bool,
+                                 force: Bool) -> Bool {
+        isGenerating && pinRunning && !force
+    }
+
+    /// 切会话 reset 后是否补启动钉底：新会话正在生成就启动，
+    /// 不依赖标志 onChange/onAppear（切会话先停钉、标志无变化、
+    /// 视图不重现时否则全程无钉）。
+    static func shouldRestartPinAfterReset(isGenerating: Bool) -> Bool {
+        isGenerating
+    }
+
+    /// userScrolling 卡真自愈：阶段已 idle（无用户滚动）但标志
+    /// 仍真，属回调丢失的残留，复位；拖动/惯性/按住中不复位，
+    /// 长按阅读不被误判。
+    static func shouldHealUserScrolling(userScrolling: Bool,
+                                        phase: UserPhase) -> Bool {
+        userScrolling && phase == .idle
     }
 
     /// 本拍是否真滚：宁可多滚不可漏滚。内容签名变了（新 token/
@@ -315,9 +346,23 @@ enum AIScrollBottomLogic {
     /// 会让距底低报、误判已贴底。签名没变但距底仍超过容差也滚，
     /// 让懒加载实测高度逐步收敛到真底部；两者皆无才跳过，
     /// 避免已贴底时无意义重复滚动。
+    /// 连续跳过多少拍后强制执行一拍：落点偏短但距底低报 ≤2、
+    /// 签名又暂停变化时，周期强制滚让实测高度晚修正有纠正
+    /// 通道，不留收敛盲区。5 拍 = 约 500ms。
+    static let pinForceEveryTicks = 5
     static func shouldExecutePin(distanceFromBottom: Double,
-                                 signatureChanged: Bool) -> Bool {
+                                 signatureChanged: Bool,
+                                 ticksSinceExecute: Int = 0) -> Bool {
         signatureChanged || distanceFromBottom > 2
+            || ticksSinceExecute >= pinForceEveryTicks
+    }
+
+    /// 生成结束落点复查节拍（毫秒，逐段延时）：覆盖高度晚
+    /// 收敛，累计约 1.85 秒；第 3 次（约 850ms）强制补滚一次，
+    /// 不信距底低报的假已贴底，跟随已关时调用方不执行。
+    static let landingCheckDelaysMs: [UInt64] = [120, 230, 500, 1000]
+    static func shouldForceLanding(checkIndex: Int) -> Bool {
+        checkIndex == 2
     }
 
     /// 落点校验是否继续下一次复查：首查（约 120ms）不通过——距底
