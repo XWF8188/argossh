@@ -822,6 +822,45 @@ final class AIFeatureTests: XCTestCase {
             "浮钮/新消息清闩锁后恢复钉底")
     }
 
+    func testSystemBottomAnchorLogic() {
+        // 生成中（含思考阶段 isStreaming 全程）跟随开未闩锁：
+        // 系统锚底启用，突发长高由系统维持贴底
+        XCTAssertTrue(AIScrollBottomLogic.shouldAnchorBottom(
+            isGenerating: true, followBottom: true, settledAway: false))
+        // 手动上滑关跟随/停稳闩锁/非生成：锚底禁用不强拉
+        XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
+            isGenerating: true, followBottom: false, settledAway: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
+            isGenerating: true, followBottom: true, settledAway: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAnchorBottom(
+            isGenerating: false, followBottom: true, settledAway: false))
+        // scrollPosition 绑定离开哨兵：拖动/惯性判定手动上滑
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldUnfollowOnScrollPositionChange(
+                newIsBottomSentinel: false, phase: .interacting))
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldUnfollowOnScrollPositionChange(
+                newIsBottomSentinel: false, phase: .decelerating))
+        // 程序滚动/长高/按住引起的绑定变化不关跟随
+        for phase in [AIScrollBottomLogic.UserPhase.idle, .tracking,
+                      .settled] {
+            XCTAssertFalse(AIScrollBottomLogic
+                .shouldUnfollowOnScrollPositionChange(
+                    newIsBottomSentinel: false, phase: phase))
+        }
+        // 绑定仍在哨兵（滑回重绑）不关跟随
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldUnfollowOnScrollPositionChange(
+                newIsBottomSentinel: true, phase: .interacting))
+        // 定时兜底只在真落后超 90 时补滚，锚定正常时不抢
+        XCTAssertFalse(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 90))
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 91))
+        XCTAssertTrue(AIScrollBottomLogic.shouldExecutePinFallback(
+            distanceFromBottom: 2000))
+    }
+
     func testScrollCoalescer() {
         var coalescer = AIScrollCoalescer()
         // 首次请求排队执行

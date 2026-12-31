@@ -380,6 +380,38 @@ enum AIScrollBottomLogic {
                                             isLastCheck: Bool) -> Bool {
         followBottom && !isLastCheck
     }
+
+    // MARK: 系统级底部锚定（主跟随机制）
+
+    /// 是否启用系统底部锚定（scrollPosition 绑定底部哨兵 +
+    /// defaultScrollAnchor sizeChanges .bottom）：生成中、跟随开、
+    /// 未闩锁停远处时由系统在内容长高（含突发一帧长高超一屏）
+    /// 时维持贴底，不靠 scrollTo 落点与距底读数。手动上滑关
+    /// 跟随或停稳闩锁后禁用，阅读位置不被系统锚定强拉。
+    static func shouldAnchorBottom(isGenerating: Bool, followBottom: Bool,
+                                   settledAway: Bool) -> Bool {
+        isGenerating && followBottom && !settledAway
+    }
+
+    /// scrollPosition 绑定离开底部哨兵时是否判定用户手动上滑
+    /// 并关跟随：只认拖动/惯性阶段的位移；程序滚动、内容长高、
+    /// 按住未移动（tracking/idle）时绑定变化不关跟随。
+    static func shouldUnfollowOnScrollPositionChange(
+        newIsBottomSentinel: Bool, phase: UserPhase) -> Bool {
+        guard !newIsBottomSentinel else { return false }
+        switch phase {
+        case .interacting, .decelerating: return true
+        case .idle, .tracking, .settled: return false
+        }
+    }
+
+    /// 定时钉底降级为突发兜底：系统锚定为主通道，定时器只在
+    /// 镜头真落后超阈值（突发输出锚定未跟上）时补滚一次，
+    /// 平时不与锚定逐拍抢同一目标。
+    static let pinFallbackDistance: Double = 90
+    static func shouldExecutePinFallback(distanceFromBottom: Double) -> Bool {
+        distanceFromBottom > pinFallbackDistance
+    }
 }
 
 /// 滚底请求合并器（纯逻辑，可单测）：runloop 合并+尾随，不是时间
