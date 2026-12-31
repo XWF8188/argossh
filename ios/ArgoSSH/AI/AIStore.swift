@@ -230,7 +230,7 @@ final class AIStore: ObservableObject {
             if conversations.contains(where: { $0.id == conversation.id }) {
                 conversations.removeAll { $0.id == conversation.id }
                 openChatIDs.removeAll { $0 == conversation.id }
-                save()
+                saveCoalesced()
             }
             return
         }
@@ -254,7 +254,7 @@ final class AIStore: ObservableObject {
             conversations.insert(c, at: 0)
         }
         conversations.sort { $0.updatedAt > $1.updatedAt }
-        save()
+        saveCoalesced()
     }
 
     /// 重命名会话并持久化。空标题（去空白后为空）不保存、原标题不变，
@@ -321,13 +321,13 @@ final class AIStore: ObservableObject {
     func markOpen(_ conversationID: UUID) {
         if !openChatIDs.contains(conversationID) {
             openChatIDs.append(conversationID)
-            save()
+            saveCoalesced()
         }
     }
 
     func closeChat(_ conversationID: UUID) {
         openChatIDs.removeAll { $0 == conversationID }
-        save()
+        saveCoalesced()
     }
 
     var openConversations: [AIConversation] {
@@ -399,7 +399,7 @@ final class AIStore: ObservableObject {
             modelUsageStats, providerID: provider.id,
             providerName: provider.name, model: provider.selectedModel,
             usage: usage)
-        save()
+        saveCoalesced()
     }
 
     // MARK: - MCP 服务器
@@ -945,17 +945,38 @@ final class AIStore: ObservableObject {
         }
     }
 
+    /// 低频普通路径（改名/置顶/删除/上下文导入/设置变更等）：
+    /// 同步落盘语义——返回前 defaults 已是最新值，调用方与
+    /// 恢复/重读立即读得到，不出现改名后读回旧值。编码与
+    /// 写仍在后台串行队列执行，主线程只同步等待这一份完成；
+    /// 低频路径可接受，高频路径走 saveCoalesced 不在此列。
+    /// 串行队列保证排在在途异步写之后，旧快照不覆盖新数据。
     private func save() {
         if deferredSaveDepth > 0 {
             deferredSaveDirty = true
             return
         }
-        // 普通路径（改名/置顶/历史点开 markOpen/用量记录/
-        // 设置变更）同样只交最新快照后台写，绝不在主线程
-        // 同步等全量 JSON 编码（含全部会话附件全文/base64）：
-        // 此前 saveQueue.sync 等待正是发送后空白、历史点开
-        // 空屏、sheet 转场冻结发黑的残余阻塞点。进后台由
-        // flushPendingSave 保活写完，崩溃窗口只剩在途一份。
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        pendingSaveSnapshot = nil
+        deferredSaveDirty = false
+        let snapshot = makeSaveSnapshot()
+        let defaults = self.defaults
+        let generation = self.saveGeneration
+        saveQueue.sync {
+            Self.writeSaveSnapshot(snapshot, to: defaults,
+                                   generation: generation)
+        }
+    }
+
+    /// 高频路径（流式 upsert/用量记录）：只交最新快照合并
+    /// 异步写，不阻塞首屏与流式渲染。进后台由
+    /// flushPendingSave 保活写完。
+    private func saveCoalesced() {
+        if deferredSaveDepth > 0 {
+            deferredSaveDirty = true
+            return
+        }
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
         pendingSaveSnapshot = makeSaveSnapshot()

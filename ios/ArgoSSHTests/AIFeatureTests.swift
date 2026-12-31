@@ -704,6 +704,8 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertFalse(tracker.noteHeight(3000, allowed: false))
         XCTAssertTrue(tracker.noteHeight(3001, allowed: true),
                       "恢复跟随后累积增量触发，不漏跟")
+        // 执行成功后调用方 rebase 对齐（新基线语义）
+        tracker.rebase(to: 3001)
         // 高度收缩（折叠卡/指示行移除）基线降到新高度，
         // 后续增长从收缩后量起不被旧高基线吞掉
         XCTAssertFalse(tracker.noteHeight(2900, allowed: true))
@@ -1796,6 +1798,12 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(store.hasPendingSave)
         // 进后台 flush：立即写最新一份并保活
         store.flushPendingSave()
+        // flush 立即启动写，在途写完成前 hasPendingSave
+        // 为真不假阴性；等写完才清
+        let flushDeadline = Date().addingTimeInterval(5)
+        while Date() < flushDeadline, store.hasPendingSave {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
         XCTAssertFalse(store.hasPendingSave)
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline,
