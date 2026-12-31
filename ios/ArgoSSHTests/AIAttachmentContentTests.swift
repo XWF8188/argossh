@@ -14,6 +14,57 @@ final class AIAttachmentContentTests: XCTestCase {
         XCTAssertEqual(AIAttachmentLoader.videoFrameCount(durationSeconds: 300), 12)
     }
 
+    // MARK: 图片编码真像素封顶（相机大图不被屏幕倍率放大）
+
+    func testImageTargetPixelSize() {
+        // 相机横图 4032×3024 → 长边 1568，宽高比不变
+        let landscape = AIImageEncodingLogic.targetPixelSize(
+            sourceWidth: 4032, sourceHeight: 3024)
+        XCTAssertEqual(landscape.width, 1568)
+        XCTAssertEqual(landscape.height, 1176)
+        // 竖图方向不交换：3024×4032 → 1176×1568
+        let portrait = AIImageEncodingLogic.targetPixelSize(
+            sourceWidth: 3024, sourceHeight: 4032)
+        XCTAssertEqual(portrait.width, 1176)
+        XCTAssertEqual(portrait.height, 1568)
+        // 小图不放大
+        let small = AIImageEncodingLogic.targetPixelSize(
+            sourceWidth: 800, sourceHeight: 600)
+        XCTAssertEqual(small.width, 800)
+        XCTAssertEqual(small.height, 600)
+        // 恰在上限不缩放；极端长图短边至少 1px
+        let exact = AIImageEncodingLogic.targetPixelSize(
+            sourceWidth: 1568, sourceHeight: 100)
+        XCTAssertEqual(exact.width, 1568)
+        XCTAssertEqual(exact.height, 100)
+        let strip = AIImageEncodingLogic.targetPixelSize(
+            sourceWidth: 10000, sourceHeight: 10)
+        XCTAssertEqual(strip.width, 1568)
+        XCTAssertEqual(strip.height, 2)
+    }
+
+    func testImageEncodingAttempts() {
+        // 相机大图步进：1568/0.8 起，逐级降质量与尺寸
+        let camera = AIImageEncodingLogic.attempts(sourceLongSide: 4032)
+        XCTAssertEqual(camera.first, .init(maxSide: 1568, quality: 0.8))
+        XCTAssertEqual(camera.map(\.maxSide), [1568, 1568, 1254, 1004, 784])
+        XCTAssertEqual(camera.map(\.quality), [0.8, 0.65, 0.65, 0.6, 0.55])
+        // 小图步进不超源长边、不放大
+        let small = AIImageEncodingLogic.attempts(sourceLongSide: 800)
+        XCTAssertEqual(small.first?.maxSide, 800)
+        XCTAssertTrue(small.allSatisfy { $0.maxSide <= 800 })
+        // 体积接受判定：上限内接受，超限继续降级，最后一步接受
+        XCTAssertTrue(AIImageEncodingLogic.accepts(
+            byteCount: AIImageEncodingLogic.maxJPEGBytes,
+            attemptIndex: 0, attemptCount: 5))
+        XCTAssertFalse(AIImageEncodingLogic.accepts(
+            byteCount: AIImageEncodingLogic.maxJPEGBytes + 1,
+            attemptIndex: 0, attemptCount: 5))
+        XCTAssertTrue(AIImageEncodingLogic.accepts(
+            byteCount: AIImageEncodingLogic.maxJPEGBytes + 1,
+            attemptIndex: 4, attemptCount: 5))
+    }
+
     // MARK: 旧附件 JSON 解码兼容（无 frameBase64s/transcript/durationSeconds）
 
     func testLegacyAttachmentDecoding() throws {
