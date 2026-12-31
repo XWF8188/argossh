@@ -1428,7 +1428,8 @@ struct AIAttachmentPreviewView: View {
                             base64: base64,
                             cacheKey: "\(attachment.id.uuidString)-preview",
                             maxWidth: UIScreen.main.bounds.width - 28,
-                            maxHeight: UIScreen.main.bounds.height * 0.78)
+                            maxHeight: UIScreen.main.bounds.height * 0.78,
+                            maxPixelSize: 2400)
                             .clipShape(RoundedRectangle(cornerRadius: 16,
                                                         style: .continuous))
                     } else {

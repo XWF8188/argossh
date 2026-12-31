@@ -75,6 +75,16 @@ final class AIChatEngine: ObservableObject {
         ai.upsertConversation(conversation)
     }
 
+    /// 消息截断/压缩后清理被删消息的附件原文件：确认无现存会话、
+    /// 当前会话剩余消息与待发附件仍引用同一路径才删。
+    private func deleteStoredFiles(candidates: Set<String>, ai: AIStore,
+                                   retainedAttachments: [AIAttachment]) {
+        AIAttachmentFileStore.deleteUnreferencedStoredFiles(
+            candidates: candidates,
+            retainedConversations: ai.conversations + [conversation],
+            retainedAttachments: retainedAttachments)
+    }
+
     private struct TurnContext {
         weak var ai: AIStore?
         var server: ServerProfile?
@@ -129,7 +139,8 @@ final class AIChatEngine: ObservableObject {
 
     /// 长按用户消息重试：保留该消息，删掉其后的回复/工具结果后重新生成。
     /// 已在服务器执行过的命令不会被撤销；新一轮若再发命令仍走确认。
-    func retryUserMessage(id: UUID, ai: AIStore, server: ServerProfile?) {
+    func retryUserMessage(id: UUID, ai: AIStore, server: ServerProfile?,
+                          retainedAttachments: [AIAttachment] = []) {
         guard !isStreaming, !isCompacting,
               let provider = ai.activeProvider, !provider.selectedModel.isEmpty,
               let index = conversation.messages.firstIndex(where: {
@@ -140,10 +151,15 @@ final class AIChatEngine: ObservableObject {
             }
             return
         }
+        let removedPaths = AIAttachmentFileStore.storedPaths(
+            in: Array(conversation.messages[(index + 1)...])
+                .flatMap(\.attachments))
         conversation.messages.removeSubrange((index + 1)...)
         conversation.serverID = server?.id
         conversation.serverName = server?.displayName
         ai.upsertConversation(conversation)
+        deleteStoredFiles(candidates: removedPaths, ai: ai,
+                          retainedAttachments: retainedAttachments)
         retryGeneration += 1
         confirmedThisTurn = false
         mcpConfirmedThisTurn = false
@@ -153,7 +169,8 @@ final class AIChatEngine: ObservableObject {
     }
 
     /// /compact：调当前模型把历史压成摘要，成功才替换；失败保留原文。
-    func compact(ai: AIStore) {
+    func compact(ai: AIStore,
+                 retainedAttachments: [AIAttachment] = []) {
         guard !isStreaming, !isCompacting else { return }
         guard AICompactLogic.canCompact(messages: conversation.messages) else {
             errorMessage = L10n.c("chat.compact.tooShort")
@@ -208,9 +225,13 @@ final class AIChatEngine: ObservableObject {
                 errorMessage = L10n.c("chat.compact.noSummary")
                 return
             }
+            let removedPaths = AIAttachmentFileStore.storedPaths(
+                in: conversation.messages.flatMap(\.attachments))
             conversation.messages = AICompactLogic.replacedMessages(summary: summary)
             conversation.contextTokens = 0
             upsertIfCurrent(ai: ai, generation: gen)
+            deleteStoredFiles(candidates: removedPaths, ai: ai,
+                              retainedAttachments: retainedAttachments)
         }
     }
 
@@ -286,7 +307,8 @@ final class AIChatEngine: ObservableObject {
 
     /// 发送一轮：流式回复 + 工具调用循环（上限 settings.maxToolRounds）。
     func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil,
-              replacingFrom messageID: UUID? = nil) {
+              replacingFrom messageID: UUID? = nil,
+              retainedAttachments: [AIAttachment] = []) {
         // 与生成/压缩互斥：进行中不追加消息、不起第二轮（UI 本就禁用，
         // 这里是引擎层硬边界，斜杠技能等入口同样受约束）
         guard !isStreaming, !isCompacting else {
@@ -297,8 +319,12 @@ final class AIChatEngine: ObservableObject {
             errorMessage = L10n.c("chat.noModel")
             return
         }
+        var removedPaths: Set<String> = []
         if let messageID,
            let index = conversation.messages.firstIndex(where: { $0.id == messageID }) {
+            removedPaths = AIAttachmentFileStore.storedPaths(
+                in: Array(conversation.messages[index...])
+                    .flatMap(\.attachments))
             conversation.messages.removeSubrange(index...)
         }
         conversation.messages.append(AIMessage(role: .user, content: text, attachments: attachments))
@@ -308,6 +334,10 @@ final class AIChatEngine: ObservableObject {
         ai.recordSent(text)
         ai.markOpen(conversation.id)
         ai.upsertConversation(conversation)
+        // 编辑重发：被截断消息的原文件若不再被新消息/待发/其它会话
+        // 引用才删（编辑回填共用路径时新消息仍引用，不误删）。
+        deleteStoredFiles(candidates: removedPaths, ai: ai,
+                          retainedAttachments: retainedAttachments + attachments)
         retryGeneration += 1
         appWasBackgroundedThisTurn = false
         autoRetriedThisTurn = false
@@ -1214,9 +1244,13 @@ struct AIChatView: View {
                     set: { if !$0 { pendingEditMessage = nil } })) {
                 Button(L10n.t("common.edit", language)) {
                     if let pending = pendingEditMessage {
+                        let discarded = attachments
                         input = pending.content
                         attachments = pending.attachments
                         editingMessageID = pending.id
+                        deletePendingStoredFiles(
+                            candidates: discarded,
+                            retainedPending: attachments)
                     }
                     pendingEditMessage = nil
                 }
@@ -1232,8 +1266,9 @@ struct AIChatView: View {
                     set: { if !$0 { pendingRetryMessageID = nil } })) {
                 Button(L10n.t("chat.retryShort", language)) {
                     if let id = pendingRetryMessageID {
-                        engine.retryUserMessage(id: id, ai: ai,
-                                                server: selectedServer)
+                        engine.retryUserMessage(
+                            id: id, ai: ai, server: selectedServer,
+                            retainedAttachments: attachments)
                     }
                     pendingRetryMessageID = nil
                 }
@@ -1272,11 +1307,15 @@ struct AIChatView: View {
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .argosshBackupRestored)) { _ in
+            let discarded = attachments
             sessions.resetAfterRestore(
                 to: ai.openConversations.first ?? ai.conversations.first)
             selectedServerID = sessions.current.conversation.serverID
             input = ""
             attachments = []
+            editingMessageID = nil
+            deletePendingStoredFiles(candidates: discarded,
+                                     retainedPending: [])
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1384,8 +1423,18 @@ struct AIChatView: View {
                 ai.markOpen(conversation.id)
                 selectedServerID = conversation.serverID
             }, onDelete: { conversation in
+                // 删的是正在编辑的会话：待发回填随会话一起丢弃；
+                // 其它待发附件保留并作为原文件引用计数的一部分。
+                if engine.conversation.id == conversation.id,
+                   editingMessageID != nil {
+                    attachments = []
+                    input = ""
+                    editingMessageID = nil
+                }
                 let fallback = ai.openConversations.first { $0.id != conversation.id }
                 sessions.closeEngine(conversation.id, fallback: fallback)
+                ai.deleteConversation(conversation,
+                                      retainedAttachments: attachments)
                 selectedServerID = sessions.current.conversation.serverID ?? selectedServerID
             }, onRename: { conversation, title in
                 sessions.applyRenamedTitle(conversationID: conversation.id, title: title)
@@ -1915,6 +1964,9 @@ struct AIChatView: View {
                                 onPreview: { previewAttachment = att },
                                 onRemove: {
                                     attachments.removeAll { $0.id == att.id }
+                                    deletePendingStoredFiles(
+                                        candidates: [att],
+                                        retainedPending: attachments)
                                 })
                         }
                     }
@@ -2019,9 +2071,30 @@ struct AIChatView: View {
         }
     }
 
-    /// 附件追加统一入口：数量/视觉图总量超限明确提示，不静默丢弃。
+    /// 待发附件被移除/拒绝/丢弃时清理其原文件：确认无现存会话、
+    /// 当前会话消息与剩余待发仍引用同一路径才删（编辑回填共用
+    /// 路径时原消息还在，不误删）。
+    private func deletePendingStoredFiles(
+        candidates: [AIAttachment], retainedPending: [AIAttachment]) {
+        AIAttachmentFileStore.deleteUnreferencedStoredFiles(
+            candidates: AIAttachmentFileStore.storedPaths(in: candidates),
+            retainedConversations: ai.conversations + [engine.conversation],
+            retainedAttachments: retainedPending)
+    }
+
+    private func discardPendingAttachments() {
+        let candidates = attachments
+        attachments = []
+        deletePendingStoredFiles(candidates: candidates,
+                                 retainedPending: [])
+    }
+
+    /// 附件追加统一入口：数量/视觉图总量超限明确提示，不静默丢弃；
+    /// 被拒附件刚复制的原文件立即清理，不留残留。
     private func appendAttachment(_ att: AIAttachment) {
         guard AIAttachmentLimits.canAppend(existing: attachments, new: att) else {
+            deletePendingStoredFiles(candidates: [att],
+                                     retainedPending: attachments)
             attachmentError = L10n.cf("chat.attach.tooMany",
                                       AIAttachmentLimits.maxAttachmentsPerMessage)
             return
@@ -2123,8 +2196,8 @@ struct AIChatView: View {
     private func newChat() {
         // 空会话不入库、不进 Open Chats；发第一条消息时才存。
         // 目标服务器继承当前选择（空状态页有明示，可在下方切换）。
+        discardPendingAttachments()
         _ = sessions.newChat()
-        attachments = []
         input = ""
         editingMessageID = nil
     }
@@ -2146,7 +2219,7 @@ struct AIChatView: View {
             // 当前就是空聊天（只是有输入/附件/选了服务器）：原地清干净，
             // 不再新建一个空会话
             input = ""
-            attachments = []
+            discardPendingAttachments()
             editingMessageID = nil
             selectedServerID = nil
             engine.planMode = false
@@ -2158,9 +2231,9 @@ struct AIChatView: View {
         if ai.conversations.contains(where: { $0.id == engine.conversation.id }) {
             ai.markOpen(engine.conversation.id)
         }
+        discardPendingAttachments()
         _ = sessions.newChat()
         input = ""
-        attachments = []
         editingMessageID = nil
         selectedServerID = nil
         scrollFollow.followBottom = true
@@ -2197,15 +2270,22 @@ struct AIChatView: View {
             newChat()
         case .clear:
             engine.stop()
+            let removedPaths = AIAttachmentFileStore.storedPaths(
+                in: engine.conversation.messages.flatMap(\.attachments))
             engine.conversation.messages = []
             engine.conversation.usage = TokenUsage()
             engine.conversation.contextTokens = 0
             engine.lastUsageMissing = false
             ai.upsertConversation(engine.conversation)
             appendLocal(L10n.t("chat.clear.done", language))
+            AIAttachmentFileStore.deleteUnreferencedStoredFiles(
+                candidates: removedPaths,
+                retainedConversations: ai.conversations
+                    + [engine.conversation],
+                retainedAttachments: attachments)
             resetScrollState()
         case .compact:
-            engine.compact(ai: ai)
+            engine.compact(ai: ai, retainedAttachments: attachments)
         case .memory(let value):
             engine.conversation.memoryEnabled = value ?? !engine.conversation.memoryEnabled
             ai.upsertConversation(engine.conversation)
@@ -2489,7 +2569,6 @@ struct AIHistoryView: View {
             .accessibilityLabel(L10n.t(conversation.isPinned
                                        ? "chat.unpin" : "chat.pin", language))
             Button(role: .destructive) {
-                ai.deleteConversation(conversation)
                 onDelete(conversation)
             } label: {
                 Image(systemName: "trash")
@@ -2519,7 +2598,6 @@ struct AIHistoryView: View {
                 Label(L10n.t("chat.rename", language), systemImage: "pencil")
             }
             Button(role: .destructive) {
-                ai.deleteConversation(conversation)
                 onDelete(conversation)
             } label: {
                 Label(L10n.t("common.delete", language), systemImage: "trash")

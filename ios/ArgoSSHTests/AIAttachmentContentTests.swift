@@ -95,14 +95,24 @@ final class AIAttachmentContentTests: XCTestCase {
 
     func testUniqueStoredFileNameAndFormatting() {
         let id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        // 存储名只用 UUID + 扩展名，原文件名不落盘。
         XCTAssertEqual(
             AIAttachmentDisplayLogic.uniqueStoredFileName(
-                originalName: "folder/photo.jpg", id: id),
-            "11111111-1111-1111-1111-111111111111-photo.jpg")
+                originalName: "folder/photo.JPG", id: id),
+            "11111111-1111-1111-1111-111111111111.jpg")
+        let sensitive = AIAttachmentDisplayLogic.uniqueStoredFileName(
+            originalName: "my-secret-password.pdf", id: id)
+        XCTAssertEqual(sensitive,
+                       "11111111-1111-1111-1111-111111111111.pdf")
+        XCTAssertFalse(sensitive.contains("secret"))
+        XCTAssertEqual(
+            AIAttachmentDisplayLogic.uniqueStoredFileName(
+                originalName: "noextension", id: id),
+            "11111111-1111-1111-1111-111111111111")
         XCTAssertEqual(
             AIAttachmentDisplayLogic.uniqueStoredFileName(
                 originalName: "", id: id),
-            "11111111-1111-1111-1111-111111111111-attachment")
+            "11111111-1111-1111-1111-111111111111")
         XCTAssertEqual(AIAttachmentDisplayLogic.formattedDuration(65), "1:05")
         XCTAssertEqual(AIAttachmentDisplayLogic.formattedDuration(3661),
                        "1:01:01")
@@ -115,10 +125,73 @@ final class AIAttachmentContentTests: XCTestCase {
         let short = AIAttachmentDisplayLogic.visibleText("你好", limit: 10)
         XCTAssertEqual(short, AIAttachmentVisibleText(text: "你好",
                                                       truncated: false))
+        let exact = AIAttachmentDisplayLogic.visibleText("12345", limit: 5)
+        XCTAssertEqual(exact, AIAttachmentVisibleText(text: "12345",
+                                                      truncated: false))
         let long = AIAttachmentDisplayLogic.visibleText(
             String(repeating: "字", count: 20), limit: 5)
         XCTAssertEqual(long.text.count, 5)
         XCTAssertTrue(long.truncated)
+    }
+
+    func testHasNonWhitespaceLimitedScan() {
+        XCTAssertFalse(AIAttachmentDisplayLogic.hasNonWhitespace(nil))
+        XCTAssertFalse(AIAttachmentDisplayLogic.hasNonWhitespace(""))
+        XCTAssertFalse(AIAttachmentDisplayLogic.hasNonWhitespace(
+            "  \n\t  "))
+        XCTAssertTrue(AIAttachmentDisplayLogic.hasNonWhitespace(
+            "  \n 正文"))
+        // 超出扫描上限才出现的内容按无内容（限量判断口径）。
+        XCTAssertFalse(AIAttachmentDisplayLogic.hasNonWhitespace(
+            String(repeating: " ", count: 100) + "正文", scanLimit: 10))
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(
+            for: AIAttachment(kind: .file, name: "a.docx",
+                              textContent: "  \n  ")), .unrecognized)
+    }
+
+    func testAllowedPreviewURLWhitelist() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("preview-test-\(UUID().uuidString)",
+                                    isDirectory: true)
+        let allowed = base.appendingPathComponent("allowed",
+                                                  isDirectory: true)
+        let outside = base.appendingPathComponent("outside",
+                                                  isDirectory: true)
+        try fm.createDirectory(at: allowed, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let insideFile = allowed.appendingPathComponent("video.mov")
+        let outsideFile = outside.appendingPathComponent("secret.txt")
+        try Data("v".utf8).write(to: insideFile)
+        try Data("s".utf8).write(to: outsideFile)
+
+        XCTAssertNotNil(AIAttachmentDisplayLogic.allowedPreviewURL(
+            path: insideFile.path, allowedRoots: [allowed]))
+        XCTAssertNil(AIAttachmentDisplayLogic.allowedPreviewURL(
+            path: outsideFile.path, allowedRoots: [allowed]))
+        XCTAssertNil(AIAttachmentDisplayLogic.allowedPreviewURL(
+            path: allowed.path + "/../outside/secret.txt",
+            allowedRoots: [allowed]))
+        XCTAssertNil(AIAttachmentDisplayLogic.allowedPreviewURL(
+            path: "relative/video.mov", allowedRoots: [allowed]))
+        // 白名单目录内的符号链接指向外部，解析后拒绝。
+        let link = allowed.appendingPathComponent("link.txt")
+        try fm.createSymbolicLink(at: link, withDestinationURL: outsideFile)
+        XCTAssertNil(AIAttachmentDisplayLogic.allowedPreviewURL(
+            path: link.path, allowedRoots: [allowed]))
+    }
+
+    func testOrphanedStoredPaths() {
+        XCTAssertEqual(
+            AIAttachmentDisplayLogic.orphanedStoredPaths(
+                candidates: ["Attachments/a.pdf", "Attachments/b.pdf"],
+                retainedPaths: ["Attachments/b.pdf",
+                                "Attachments/c.pdf"]),
+            ["Attachments/a.pdf"])
+        XCTAssertTrue(AIAttachmentDisplayLogic.orphanedStoredPaths(
+            candidates: ["Attachments/a.pdf"],
+            retainedPaths: ["Attachments/a.pdf"]).isEmpty)
     }
 
     // MARK: zip + Office XML 文本抽取（stored 与 deflate 两条路径）

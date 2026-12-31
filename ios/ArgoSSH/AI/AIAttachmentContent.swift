@@ -267,10 +267,19 @@ extension AIAttachmentLoader {
 
         if ["mp4", "mov", "m4v"].contains(ext) {
             let stored = await storeOriginalCopy(url: url, name: name)
-            return try await videoAttachment(
-                url: url, name: name, previewPath: url.path,
-                storedRelativePath: stored?.relativePath,
-                byteCount: stored?.byteCount ?? fileSize(at: url))
+            do {
+                return try await videoAttachment(
+                    url: url, name: name, previewPath: url.path,
+                    storedRelativePath: stored?.relativePath,
+                    byteCount: stored?.byteCount ?? fileSize(at: url))
+            } catch {
+                // 处理失败不留已复制的原文件残留。
+                if let relativePath = stored?.relativePath {
+                    AIAttachmentFileStore.deleteUnreferencedStoredFiles(
+                        candidates: [relativePath], retainedPaths: [])
+                }
+                throw error
+            }
         }
         if ["mp3", "m4a", "wav", "aac", "caf", "flac", "aiff", "amr"].contains(ext) {
             let stored = await storeOriginalCopy(url: url, name: name)
@@ -376,9 +385,12 @@ extension AIAttachmentLoader {
     private static func unrecognizedAttachment(
         name: String, ext: String, byteCount: Int, reason: String,
         storedRelativePath: String? = nil) -> AIAttachment {
-        AIAttachment(
+        let storageNote = storedRelativePath != nil
+            ? "原文件已保存供本地直接显示，但内容未发送给 AI"
+            : "原文件未能保存到本地，内容未发送给 AI"
+        return AIAttachment(
             kind: .file, name: name,
-            note: "无法识别此文件内容（.\(ext.isEmpty ? "无扩展名" : ext)，\(byteCount) 字节）：\(reason)。已复制到 AI 工作目录，但内容未发送给 AI；如需识别，请转成 PDF、文本、图片、音频或视频后重发。",
+            note: "无法识别此文件内容（.\(ext.isEmpty ? "无扩展名" : ext)，\(byteCount) 字节）：\(reason)。\(storageNote)；如需识别，请转成 PDF、文本、图片、音频或视频后重发。",
             storedRelativePath: storedRelativePath,
             byteCount: byteCount)
     }

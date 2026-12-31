@@ -4,6 +4,7 @@ import AVKit
 import AVFoundation
 import PDFKit
 import ImageIO
+import Combine
 
 // MARK: - 附件直接显示（消息内 / 待发区）
 //
@@ -34,15 +35,24 @@ enum AIAttachmentDisplayLogic {
         if mime.hasPrefix("audio/") || audioExtensions.contains(ext) {
             return .audio
         }
-        if let text = attachment.textContent,
-           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let text = attachment.textContent, hasNonWhitespace(text) {
             return .text
         }
         if let transcript = attachment.transcript,
-           !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+           hasNonWhitespace(transcript) {
             return .audio
         }
         return .unrecognized
+    }
+
+    /// 非空判断只扫开头一段，避免 body/分类对 6 万字全文 trim。
+    /// 抽取正文/转写正常都在开头有内容；纯空白或开头超长空白按无内容。
+    static func hasNonWhitespace(_ text: String?,
+                                 scanLimit: Int = 8_192) -> Bool {
+        guard let text, scanLimit > 0 else { return false }
+        return text.prefix(scanLimit).contains {
+            !$0.isWhitespace
+        }
     }
 
     static func formattedByteCount(_ byteCount: Int?) -> String? {
@@ -83,23 +93,51 @@ enum AIAttachmentDisplayLogic {
         return resolved
     }
 
-    /// 同名文件互不覆盖：唯一前缀 + 原文件名（去掉路径分隔符）。
+    /// 旧 previewPath 只允许落在已知目录内（临时目录 / AIWorkspace /
+    /// Documents/Inbox 文件选择器拷贝区），符号链接解析后校验前缀；
+    /// 伪造备份指向沙盒其它可读文件一律拒绝，走降级显示。
+    static func allowedPreviewURL(path: String,
+                                  allowedRoots: [URL]) -> URL? {
+        guard !path.isEmpty, path.hasPrefix("/"), !path.contains("\0")
+        else { return nil }
+        let resolved = URL(fileURLWithPath: path)
+            .resolvingSymlinksInPath().standardizedFileURL
+        for root in allowedRoots {
+            let rootPath = root.resolvingSymlinksInPath()
+                .standardizedFileURL.path
+            if resolved.path.hasPrefix(rootPath + "/") {
+                return resolved
+            }
+        }
+        return nil
+    }
+
+    /// 存储名只用 UUID + 扩展名：原文件名（可能含敏感信息）不落盘，
+    /// 显示名仍用附件模型里的 name。
     static func uniqueStoredFileName(originalName: String, id: UUID) -> String {
-        var base = (originalName as NSString).lastPathComponent
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty || base == "." || base == ".." { base = "attachment" }
-        if base.count > 100 { base = String(base.suffix(100)) }
-        return "\(id.uuidString)-\(base)"
+        let rawExt = (originalName as NSString).pathExtension.lowercased()
+        let ext = String(rawExt.filter { $0.isLetter || $0.isNumber }
+            .prefix(10))
+        return ext.isEmpty ? id.uuidString : "\(id.uuidString).\(ext)"
     }
 
     static func visibleText(_ text: String, limit: Int) -> AIAttachmentVisibleText {
-        guard limit > 0, text.count > limit else {
+        guard limit > 0 else {
             return AIAttachmentVisibleText(text: text, truncated: false)
         }
-        return AIAttachmentVisibleText(text: String(text.prefix(limit)),
+        // 只取 limit+1 个字判截断，不 count 全文。
+        let head = text.prefix(limit + 1)
+        guard head.count > limit else {
+            return AIAttachmentVisibleText(text: text, truncated: false)
+        }
+        return AIAttachmentVisibleText(text: String(head.prefix(limit)),
                                        truncated: true)
+    }
+
+    /// 候选原文件里已无任何现存引用的一批（删除前引用计数判定）。
+    static func orphanedStoredPaths(candidates: Set<String>,
+                                    retainedPaths: Set<String>) -> Set<String> {
+        candidates.subtracting(retainedPaths)
     }
 }
 
@@ -118,28 +156,80 @@ enum AIAttachmentFileStore {
         return docs.appendingPathComponent("AIWorkspace", isDirectory: true)
     }
 
-    /// 复制原文件到 AIWorkspace/Attachments/<唯一名>，返回相对路径。
-    /// 只为本地直接显示；失败返回 nil，附件仍按原有内容发送。
+    private static var attachmentsDirectoryURL: URL {
+        workspaceURL.appendingPathComponent("Attachments", isDirectory: true)
+    }
+
+    /// 目录与原文件统一文件保护 + 排除 iCloud 备份：原文件只供本机
+    /// 直接显示，不进备份；恢复到新机后走已保存内容降级显示。
+    private static func applyProtection(to url: URL) throws {
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType
+                .completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path)
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try mutableURL.setResourceValues(values)
+    }
+
+    /// 旧测试版已存原文件（原名落盘、无保护）每进程补一次保护与
+    /// 排除备份；不改名，免得已有会话的相对路径失效。
+    private static let protectExistingFiles: Void = {
+        let dir = attachmentsDirectoryURL
+        guard let names = try? FileManager.default
+            .contentsOfDirectory(atPath: dir.path) else { return }
+        for name in names {
+            try? applyProtection(to: dir.appendingPathComponent(name))
+        }
+    }()
+
+    /// 复制原文件到 AIWorkspace/Attachments/<UUID.扩展名>，返回相对路径。
+    /// 只为本地直接显示；保护/排除备份设置失败则删副本返回 nil，
+    /// 不留无保护的长期原文件。附件仍按原有内容发送。
     static func storeCopy(from url: URL, originalName: String) -> StoredFile? {
         let fm = FileManager.default
-        let dir = workspaceURL.appendingPathComponent("Attachments",
-                                                      isDirectory: true)
+        let dir = attachmentsDirectoryURL
+        var dest: URL?
         do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try fm.createDirectory(
+                at: dir, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType
+                    .completeUntilFirstUserAuthentication])
+            _ = protectExistingFiles
+            try applyProtection(to: workspaceURL)
+            try applyProtection(to: dir)
             let fileName = AIAttachmentDisplayLogic.uniqueStoredFileName(
                 originalName: originalName, id: UUID())
-            let dest = dir.appendingPathComponent(fileName)
-            try fm.copyItem(at: url, to: dest)
-            let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]))?
-                .fileSize
+            let destination = dir.appendingPathComponent(fileName)
+            dest = destination
+            try fm.copyItem(at: url, to: destination)
+            try applyProtection(to: destination)
+            let size = (try? destination.resourceValues(
+                forKeys: [.fileSizeKey]))?.fileSize
             return StoredFile(relativePath: "Attachments/\(fileName)",
                               byteCount: size)
         } catch {
+            if let dest { try? fm.removeItem(at: dest) }
             return nil
         }
     }
 
-    /// 当前可用的原文件 URL：先新相对路径，再旧 previewPath 兼容。
+    /// 旧 previewPath 允许的已知目录：临时目录、AIWorkspace、
+    /// Documents/Inbox（文件选择器 asCopy 拷贝区）。
+    private static var allowedPreviewRoots: [URL] {
+        var roots = [FileManager.default.temporaryDirectory, workspaceURL]
+        if let docs = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask).first {
+            roots.append(docs.appendingPathComponent("Inbox",
+                                                     isDirectory: true))
+        }
+        return roots
+    }
+
+    /// 当前可用的原文件 URL：先新相对路径，再旧 previewPath 兼容
+    /// （白名单目录外一律拒绝）。含文件系统检查，只在 task 里调用，
+    /// 不在 body 渲染路径调用。
     static func resolvedURL(for attachment: AIAttachment) -> URL? {
         if let relative = attachment.storedRelativePath,
            let url = AIAttachmentDisplayLogic.resolvedURL(
@@ -148,39 +238,102 @@ enum AIAttachmentFileStore {
             return url
         }
         if let previewPath = attachment.previewPath,
-           FileManager.default.fileExists(atPath: previewPath) {
-            return URL(fileURLWithPath: previewPath)
+           let url = AIAttachmentDisplayLogic.allowedPreviewURL(
+               path: previewPath, allowedRoots: allowedPreviewRoots),
+           FileManager.default.fileExists(atPath: url.path) {
+            return url
         }
         return nil
     }
 
     /// 记录过原文件但现在不在了（缓存清理/临时文件被清/备份换机）。
-    static func originalMissing(for attachment: AIAttachment) -> Bool {
-        originalMissing(for: attachment,
-                        hasResolvedURL: resolvedURL(for: attachment) != nil)
-    }
-
     static func originalMissing(for attachment: AIAttachment,
+                                category: AIAttachmentDisplayCategory,
                                 hasResolvedURL: Bool) -> Bool {
         guard !hasResolvedURL else { return false }
         if attachment.storedRelativePath != nil { return true }
         if attachment.previewPath != nil,
-           attachment.kind == .video
-            || AIAttachmentDisplayLogic.category(for: attachment) == .audio {
+           attachment.kind == .video || category == .audio {
             return true
         }
         return false
+    }
+
+    // MARK: 原文件生命周期清理（引用计数后删除）
+
+    static func storedPaths(in attachments: [AIAttachment]) -> Set<String> {
+        Set(attachments.compactMap(\.storedRelativePath))
+    }
+
+    static func storedPaths(
+        in conversations: [AIConversation]) -> Set<String> {
+        var paths: Set<String> = []
+        for conversation in conversations {
+            for message in conversation.messages {
+                paths.formUnion(storedPaths(in: message.attachments))
+            }
+        }
+        return paths
+    }
+
+    /// 删除候选原文件里已无现存引用的一批。retained 必须包含全部
+    /// 现存会话与待发附件的引用（编辑回填与原消息共用同一路径，
+    /// 还在用时绝不误删）。删除只限 Attachments/ 下的存储文件，
+    /// 后台执行不卡界面。
+    static func deleteUnreferencedStoredFiles(
+        candidates: Set<String>, retainedPaths: Set<String>) {
+        let orphans = AIAttachmentDisplayLogic.orphanedStoredPaths(
+            candidates: candidates, retainedPaths: retainedPaths)
+            .filter { $0.hasPrefix("Attachments/") }
+        guard !orphans.isEmpty else { return }
+        let workspace = workspaceURL
+        Task.detached(priority: .utility) {
+            for relativePath in orphans {
+                guard let url = AIAttachmentDisplayLogic.resolvedURL(
+                    relativePath: relativePath, workspaceURL: workspace)
+                else { continue }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    static func deleteUnreferencedStoredFiles(
+        candidates: Set<String>,
+        retainedConversations: [AIConversation],
+        retainedAttachments: [AIAttachment] = []) {
+        deleteUnreferencedStoredFiles(
+            candidates: candidates,
+            retainedPaths: storedPaths(in: retainedConversations)
+                .union(storedPaths(in: retainedAttachments)))
     }
 }
 
 // MARK: - 图片解码缓存（降采样，后台解码，滚动不重复大解码）
 
 enum AIAttachmentImageCache {
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        cache.countLimit = 120
+        return cache
+    }()
+
+    private static func cacheKey(key: String, base64Count: Int,
+                                 maxPixelSize: Int) -> NSString {
+        "\(key)-\(maxPixelSize)-\(base64Count)" as NSString
+    }
+
+    /// 缓存命中同步取图：滚动回来直接显示，不闪占位。
+    static func cachedImage(base64Count: Int, key: String,
+                            maxPixelSize: Int) -> UIImage? {
+        cache.object(forKey: cacheKey(key: key, base64Count: base64Count,
+                                      maxPixelSize: maxPixelSize))
+    }
 
     static func load(base64: String, key: String,
                      maxPixelSize: Int) async -> UIImage? {
-        let cacheKey = "\(key)-\(maxPixelSize)-\(base64.count)" as NSString
+        let cacheKey = self.cacheKey(key: key, base64Count: base64.count,
+                                     maxPixelSize: maxPixelSize)
         if let cached = cache.object(forKey: cacheKey) { return cached }
         let image = await Task.detached(priority: .userInitiated) {
             decodeThumbnail(base64: base64, maxPixelSize: maxPixelSize)
@@ -194,10 +347,15 @@ enum AIAttachmentImageCache {
 
     private static func decodeThumbnail(base64: String,
                                         maxPixelSize: Int) -> UIImage? {
-        guard let data = Data(base64Encoded: base64) else { return nil }
-        if let source = CGImageSourceCreateWithData(data as CFData, nil) {
+        guard let data = Data(base64Encoded: base64),
+              let source = CGImageSourceCreateWithData(data as CFData, nil)
+        else { return nil }
+        // 只走 ImageIO 降采样缩略图；失败换 IfAbsent 再试一次，
+        // 绝不回退全尺寸 UIImage(data:) 大解码爆内存，失败占位。
+        for always in [true, false] {
             let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailFromImageAlways: always,
+                kCGImageSourceCreateThumbnailFromImageIfAbsent: !always,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             ]
@@ -206,7 +364,7 @@ enum AIAttachmentImageCache {
                 return UIImage(cgImage: cgImage)
             }
         }
-        return UIImage(data: data)
+        return nil
     }
 }
 
@@ -218,9 +376,41 @@ struct AIAttachmentBase64ImageView: View {
     var maxHeight: CGFloat = 360
     /// 网格/帧条用固定框填充裁切；单图用保比完整显示。
     var fillSize: CGSize? = nil
+    /// 降采样上限：消息内约 900 保性能，大图预览传约 2400。
+    var maxPixelSize: Int? = nil
 
     @State private var image: UIImage?
     @State private var failed = false
+
+    init(base64: String, cacheKey: String, maxWidth: CGFloat = 272,
+         maxHeight: CGFloat = 360, fillSize: CGSize? = nil,
+         maxPixelSize: Int? = nil) {
+        self.base64 = base64
+        self.cacheKey = cacheKey
+        self.maxWidth = maxWidth
+        self.maxHeight = maxHeight
+        self.fillSize = fillSize
+        self.maxPixelSize = maxPixelSize
+        // 缓存命中同步显示，滚动回来不闪占位/不跳变。
+        _image = State(initialValue: AIAttachmentImageCache.cachedImage(
+            base64Count: base64.count, key: cacheKey,
+            maxPixelSize: Self.effectiveMaxPixelSize(
+                maxWidth: maxWidth, maxHeight: maxHeight,
+                maxPixelSize: maxPixelSize)))
+    }
+
+    private static func effectiveMaxPixelSize(
+        maxWidth: CGFloat, maxHeight: CGFloat,
+        maxPixelSize: Int?) -> Int {
+        if let maxPixelSize { return max(maxPixelSize, 1) }
+        return max(Int(max(maxWidth, maxHeight) * 3), 360)
+    }
+
+    private var effectiveMaxPixelSize: Int {
+        Self.effectiveMaxPixelSize(maxWidth: maxWidth,
+                                   maxHeight: maxHeight,
+                                   maxPixelSize: maxPixelSize)
+    }
 
     var body: some View {
         Group {
@@ -242,10 +432,11 @@ struct AIAttachmentBase64ImageView: View {
                 placeholder
             }
         }
-        .task(id: cacheKey) {
-            let maxPixel = Int(max(maxWidth, maxHeight) * 3)
+        .task(id: "\(cacheKey)-\(effectiveMaxPixelSize)") {
+            if image != nil { return }
             let loaded = await AIAttachmentImageCache.load(
-                base64: base64, key: cacheKey, maxPixelSize: max(maxPixel, 360))
+                base64: base64, key: cacheKey,
+                maxPixelSize: effectiveMaxPixelSize)
             if Task.isCancelled { return }
             image = loaded
             failed = loaded == nil
@@ -279,7 +470,18 @@ struct AIAttachmentBase64ImageView: View {
 // MARK: - PDF 页图（异步渲染 + 缓存）
 
 enum AIAttachmentPDFPageCache {
-    private static let cache = NSCache<NSString, NSArray>()
+    private static let cache: NSCache<NSString, NSArray> = {
+        let cache = NSCache<NSString, NSArray>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = 16
+        return cache
+    }()
+
+    /// 缓存命中同步取页图，滚动回来不闪占位。
+    static func cachedPages(url: URL, maxPages: Int = 4) -> [UIImage]? {
+        cache.object(forKey: "\(url.path)-\(maxPages)" as NSString)
+            as? [UIImage]
+    }
 
     static func load(url: URL, maxPages: Int = 4) async -> [UIImage] {
         let key = "\(url.path)-\(maxPages)" as NSString
@@ -305,7 +507,7 @@ enum AIAttachmentPDFPageCache {
             guard let page = doc.page(at: index) else { continue }
             let bounds = page.bounds(for: .mediaBox)
             guard bounds.width > 0, bounds.height > 0 else { continue }
-            let scale = 900 / max(bounds.width, bounds.height)
+            let scale = 720 / max(bounds.width, bounds.height)
             let size = CGSize(width: bounds.width * scale,
                               height: bounds.height * scale)
             images.append(page.thumbnail(of: size, for: .mediaBox))
@@ -325,6 +527,20 @@ struct AIAttachmentPDFPagesView: View {
     @State private var renderedPages: [UIImage] = []
     @State private var renderFinished = false
 
+    init(attachment: AIAttachment, url: URL?, language: AppLanguage,
+         maxWidth: CGFloat = 252, maxHeight: CGFloat = 340) {
+        self.attachment = attachment
+        self.url = url
+        self.language = language
+        self.maxWidth = maxWidth
+        self.maxHeight = maxHeight
+        if attachment.frameBase64s.isEmpty, let url,
+           let cached = AIAttachmentPDFPageCache.cachedPages(url: url) {
+            _renderedPages = State(initialValue: cached)
+            _renderFinished = State(initialValue: true)
+        }
+    }
+
     var body: some View {
         Group {
             if !attachment.frameBase64s.isEmpty {
@@ -333,12 +549,18 @@ struct AIAttachmentPDFPagesView: View {
                 renderedPageStrip
             } else if url != nil && !renderFinished {
                 placeholder
+            } else if url != nil && renderFinished {
+                // 渲染失败/为空明说，不留空白。
+                Text(L10n.t("chat.attach.pdfRenderFailed", language))
+                    .font(.caption)
+                    .foregroundStyle(GlassTheme.readableSecondary)
             } else {
                 EmptyView()
             }
         }
         .task(id: url?.path ?? "no-pdf-url") {
-            guard attachment.frameBase64s.isEmpty, let url else { return }
+            guard attachment.frameBase64s.isEmpty, let url,
+                  !renderFinished else { return }
             let pages = await AIAttachmentPDFPageCache.load(url: url)
             if Task.isCancelled { return }
             renderedPages = pages
@@ -405,20 +627,53 @@ struct AIAttachmentPDFPagesView: View {
     }
 }
 
+// MARK: - 播放协调（全局单播放 + 播放音频会话）
+
+/// 多个视频/音频只许一个出声：新播放开始时暂停其它全部；
+/// 播放前切 AVAudioSession .playback，静音开关下也能听见。
+@MainActor
+final class AIAttachmentPlaybackCoordinator {
+    static let shared = AIAttachmentPlaybackCoordinator()
+
+    private var pauseHandlers: [UUID: @MainActor () -> Void] = [:]
+
+    func register(id: UUID, pause: @escaping @MainActor () -> Void) {
+        pauseHandlers[id] = pause
+    }
+
+    func unregister(id: UUID) {
+        pauseHandlers[id] = nil
+    }
+
+    func activate(id: UUID) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+        for (otherID, pause) in pauseHandlers where otherID != id {
+            pause()
+        }
+    }
+}
+
 // MARK: - 音频内嵌播放
 
+@MainActor
 final class AIAttachmentAudioController: ObservableObject {
     @Published var isPlaying = false
     @Published var currentSeconds: Double = 0
     @Published var durationSeconds: Double = 0
+    @Published var failed = false
 
+    private let playbackID = UUID()
     private var player: AVPlayer?
     private var observer: Any?
+    private var statusCancellable: AnyCancellable?
     private var loadedPath: String?
 
     func setup(url: URL, fallbackDuration: Double?) {
         guard loadedPath != url.path else { return }
         stopAndRelease()
+        failed = false
         loadedPath = url.path
         if let fallbackDuration, fallbackDuration > 0 {
             durationSeconds = fallbackDuration
@@ -426,17 +681,35 @@ final class AIAttachmentAudioController: ObservableObject {
         let item = AVPlayerItem(url: url)
         let newPlayer = AVPlayer(playerItem: item)
         player = newPlayer
+        AIAttachmentPlaybackCoordinator.shared.register(id: playbackID) {
+            [weak self] in self?.pause()
+        }
+        statusCancellable = item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if status == .failed {
+                        self.failed = true
+                        self.isPlaying = false
+                    } else if status == .readyToPlay {
+                        self.failed = false
+                    }
+                }
+            }
         observer = newPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
             queue: .main) { [weak self] time in
-            guard let self else { return }
-            let seconds = CMTimeGetSeconds(time)
-            if seconds.isFinite { self.currentSeconds = seconds }
-            if let duration = self.player?.currentItem?.duration {
-                let total = CMTimeGetSeconds(duration)
-                if total.isFinite, total > 0 {
-                    self.durationSeconds = total
-                    if seconds >= total - 0.05 { self.isPlaying = false }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let seconds = CMTimeGetSeconds(time)
+                if seconds.isFinite { self.currentSeconds = seconds }
+                if let duration = self.player?.currentItem?.duration {
+                    let total = CMTimeGetSeconds(duration)
+                    if total.isFinite, total > 0 {
+                        self.durationSeconds = total
+                        if seconds >= total - 0.05 { self.isPlaying = false }
+                    }
                 }
             }
         }
@@ -464,6 +737,7 @@ final class AIAttachmentAudioController: ObservableObject {
             player.seek(to: .zero)
             currentSeconds = 0
         }
+        AIAttachmentPlaybackCoordinator.shared.activate(id: playbackID)
         player.play()
         isPlaying = true
     }
@@ -474,6 +748,8 @@ final class AIAttachmentAudioController: ObservableObject {
     }
 
     func stopAndRelease() {
+        AIAttachmentPlaybackCoordinator.shared.unregister(id: playbackID)
+        statusCancellable = nil
         if let observer, let player {
             player.removeTimeObserver(observer)
         }
@@ -494,6 +770,7 @@ struct AIAttachmentAudioPlayerView: View {
     @StateObject private var controller = AIAttachmentAudioController()
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 10) {
             Button {
                 controller.toggle()
@@ -521,6 +798,12 @@ struct AIAttachmentAudioPlayerView: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(GlassTheme.readableSecondary)
             }
+        }
+        if controller.failed {
+            Text(L10n.t("chat.attach.playbackFailed", language))
+                .font(.caption)
+                .foregroundStyle(GlassTheme.readableSecondary)
+        }
         }
         .onAppear {
             controller.setup(url: url, fallbackDuration: fallbackDuration)
@@ -558,21 +841,31 @@ struct AIAttachmentVideoView: View {
     var maxWidth: CGFloat = 272
     var maxHeight: CGFloat = 360
     var compact = false
+    /// 原文件 URL 还在后台解析：先显示封面，不误报已清理。
+    var isResolvingURL = false
 
     @State private var player: AVPlayer?
     @State private var playerPath: String?
     @State private var aspectRatio: CGFloat = 16.0 / 9.0
+    @State private var playbackFailed = false
+    @State private var playbackID = UUID()
+    @State private var statusCancellable: AnyCancellable?
+    @State private var rateCancellable: AnyCancellable?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let url {
+            if let url, !playbackFailed {
                 playerView(url: url)
+            } else if isResolvingURL, !playbackFailed {
+                posterOrPlaceholder
+                    .frame(width: maxWidth, height: playerHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 16,
+                                                style: .continuous))
             } else {
-                frameFallback
+                frameFallback(failed: playbackFailed)
             }
             if let transcript = attachment.transcript,
-               !transcript.trimmingCharacters(
-                   in: .whitespacesAndNewlines).isEmpty {
+               AIAttachmentDisplayLogic.hasNonWhitespace(transcript) {
                 AIAttachmentTextBlock(
                     title: L10n.t("chat.attach.transcript", language),
                     text: transcript,
@@ -580,17 +873,21 @@ struct AIAttachmentVideoView: View {
                     language: language,
                     lineLimit: compact ? 3 : nil)
             } else if !compact, let note = attachment.note,
-                      !note.trimmingCharacters(
-                          in: .whitespacesAndNewlines).isEmpty {
+                      AIAttachmentDisplayLogic.hasNonWhitespace(note) {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .textSelection(.enabled)
             }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear {
+            player?.pause()
+            AIAttachmentPlaybackCoordinator.shared.unregister(id: playbackID)
+        }
         .onChange(of: url?.path) { _, newPath in
             if newPath == nil { player?.pause() }
+            playbackFailed = false
+            playerPath = nil
         }
     }
 
@@ -618,8 +915,45 @@ struct AIAttachmentVideoView: View {
         .task(id: url.path) {
             if playerPath != url.path {
                 player?.pause()
-                player = AVPlayer(url: url)
+                statusCancellable = nil
+                rateCancellable = nil
+                playbackFailed = false
+                let item = AVPlayerItem(url: url)
+                let newPlayer = AVPlayer(playerItem: item)
+                player = newPlayer
                 playerPath = url.path
+                let id = playbackID
+                AIAttachmentPlaybackCoordinator.shared.register(id: id) {
+                    [weak newPlayer] in newPlayer?.pause()
+                }
+                statusCancellable = item.publisher(for: \.status)
+                    .receive(on: DispatchQueue.main)
+                    .sink { status in
+                        MainActor.assumeIsolated {
+                            if status == .failed {
+                                newPlayer.pause()
+                                playbackFailed = true
+                            }
+                        }
+                    }
+                // 原生播放按钮开始播放时切播放音频会话并暂停其它音视频。
+                rateCancellable = newPlayer.publisher(
+                    for: \.timeControlStatus)
+                    .receive(on: DispatchQueue.main)
+                    .sink { status in
+                        MainActor.assumeIsolated {
+                            if status == .playing
+                                || status == .waitingToPlayAtSpecifiedRate {
+                                AIAttachmentPlaybackCoordinator.shared
+                                    .activate(id: id)
+                            }
+                        }
+                    }
+            } else if let player {
+                let id = playbackID
+                AIAttachmentPlaybackCoordinator.shared.register(id: id) {
+                    [weak player] in player?.pause()
+                }
             }
             await loadAspectRatio(url: url)
         }
@@ -662,7 +996,7 @@ struct AIAttachmentVideoView: View {
     }
 
     @ViewBuilder
-    private var frameFallback: some View {
+    private func frameFallback(failed: Bool) -> some View {
         if let first = attachment.frameBase64s.first {
             VStack(alignment: .leading, spacing: 6) {
                 AIAttachmentBase64ImageView(
@@ -674,12 +1008,14 @@ struct AIAttachmentVideoView: View {
                 if attachment.frameBase64s.count > 1 {
                     frameStrip
                 }
-                Text(L10n.t("chat.attach.originalCleared", language))
+                Text(L10n.t(failed ? "chat.attach.playbackFailed"
+                             : "chat.attach.originalCleared", language))
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
             }
         } else {
-            Text(L10n.t("chat.attach.originalCleared", language))
+            Text(L10n.t(failed ? "chat.attach.playbackFailed"
+                         : "chat.attach.originalCleared", language))
                 .font(.caption)
                 .foregroundStyle(GlassTheme.readableSecondary)
         }
@@ -749,6 +1085,7 @@ struct AIAttachmentTextBlock: View {
 
 struct AIAttachmentHeaderView: View {
     let attachment: AIAttachment
+    let category: AIAttachmentDisplayCategory
     var language: AppLanguage
 
     var body: some View {
@@ -775,7 +1112,7 @@ struct AIAttachmentHeaderView: View {
     }
 
     private var iconName: String {
-        switch AIAttachmentDisplayLogic.category(for: attachment) {
+        switch category {
         case .image: return "photo"
         case .video: return "film"
         case .pdf: return "doc.richtext"
@@ -808,26 +1145,72 @@ struct AIAttachmentDirectView: View {
     var compact = false
     var onPreview: (() -> Void)? = nil
 
+    /// category 只算一次缓存；resolvedURL 含文件系统检查，
+    /// 在 task 后台算一次缓存，body 不做 IO、不重复算 category。
+    @State private var category: AIAttachmentDisplayCategory
+    @State private var categoryForKey: String
+    @State private var resolvedURL: URL?
+    @State private var resolvedForKey: String?
+
+    init(attachment: AIAttachment, language: AppLanguage,
+         compact: Bool = false, onPreview: (() -> Void)? = nil) {
+        self.attachment = attachment
+        self.language = language
+        self.compact = compact
+        self.onPreview = onPreview
+        _category = State(initialValue:
+            AIAttachmentDisplayLogic.category(for: attachment))
+        _categoryForKey = State(initialValue: Self.key(for: attachment))
+    }
+
+    private static func key(for attachment: AIAttachment) -> String {
+        [attachment.id.uuidString, attachment.kind.rawValue,
+         attachment.name, attachment.mimeType,
+         attachment.storedRelativePath ?? "",
+         attachment.previewPath ?? ""].joined(separator: "|")
+    }
+
+    private var attachmentKey: String { Self.key(for: attachment) }
+
     var body: some View {
-        switch AIAttachmentDisplayLogic.category(for: attachment) {
-        case .image:
-            imageView
-        case .video:
-            card {
-                VStack(alignment: .leading, spacing: 8) {
-                    AIAttachmentHeaderView(attachment: attachment,
-                                           language: language)
-                    AIAttachmentVideoView(
-                        attachment: attachment,
-                        url: AIAttachmentFileStore.resolvedURL(for: attachment),
-                        language: language,
-                        maxWidth: contentWidth,
-                        maxHeight: compact ? 150 : 360,
-                        compact: compact)
+        Group {
+            switch category {
+            case .image:
+                imageView
+            case .video:
+                card {
+                    VStack(alignment: .leading, spacing: 8) {
+                        AIAttachmentHeaderView(attachment: attachment,
+                                               category: category,
+                                               language: language)
+                        AIAttachmentVideoView(
+                            attachment: attachment,
+                            url: resolvedURL,
+                            language: language,
+                            maxWidth: contentWidth,
+                            maxHeight: compact ? 150 : 360,
+                            compact: compact,
+                            isResolvingURL: resolvedForKey != attachmentKey)
+                    }
                 }
+            case .pdf, .audio, .text, .unrecognized:
+                card { fileContent }
             }
-        case .pdf, .audio, .text, .unrecognized:
-            card { fileContent }
+        }
+        .task(id: attachmentKey) {
+            let key = attachmentKey
+            if categoryForKey != key {
+                category = AIAttachmentDisplayLogic.category(for: attachment)
+                categoryForKey = key
+            }
+            guard resolvedForKey != key else { return }
+            let att = attachment
+            let url = await Task.detached(priority: .userInitiated) {
+                AIAttachmentFileStore.resolvedURL(for: att)
+            }.value
+            if Task.isCancelled { return }
+            resolvedURL = url
+            resolvedForKey = key
         }
     }
 
@@ -867,7 +1250,8 @@ struct AIAttachmentDirectView: View {
                         maxWidth: compact ? 156 : Self.messageWidth,
                         maxHeight: compact ? 118 : 360,
                         fillSize: compact
-                            ? CGSize(width: 156, height: 118) : nil)
+                            ? CGSize(width: 156, height: 118) : nil,
+                        maxPixelSize: compact ? 468 : 900)
                         .clipShape(RoundedRectangle(cornerRadius: 16,
                                                     style: .continuous))
                 } else {
@@ -904,10 +1288,16 @@ struct AIAttachmentDirectView: View {
 
     @ViewBuilder
     private var fileContent: some View {
-        let category = AIAttachmentDisplayLogic.category(for: attachment)
-        let url = AIAttachmentFileStore.resolvedURL(for: attachment)
+        let url = resolvedURL
         VStack(alignment: .leading, spacing: 8) {
-            AIAttachmentHeaderView(attachment: attachment, language: language)
+            AIAttachmentHeaderView(attachment: attachment,
+                                   category: category, language: language)
+            if (category == .pdf || category == .audio),
+               resolvedForKey != attachmentKey,
+               attachment.storedRelativePath != nil
+                || attachment.previewPath != nil {
+                ProgressView().controlSize(.small)
+            }
             if category == .pdf {
                 AIAttachmentPDFPagesView(
                     attachment: attachment, url: url, language: language,
@@ -920,13 +1310,14 @@ struct AIAttachmentDirectView: View {
                         url: url,
                         fallbackDuration: attachment.durationSeconds,
                         language: language)
-                } else if AIAttachmentFileStore.originalMissing(
-                    for: attachment, hasResolvedURL: url != nil) {
+                } else if resolvedForKey == attachmentKey,
+                          AIAttachmentFileStore.originalMissing(
+                    for: attachment, category: category,
+                    hasResolvedURL: url != nil) {
                     clearedNote
                 }
                 if let transcript = attachment.transcript,
-                   !transcript.trimmingCharacters(
-                       in: .whitespacesAndNewlines).isEmpty {
+                   AIAttachmentDisplayLogic.hasNonWhitespace(transcript) {
                     AIAttachmentTextBlock(
                         title: L10n.t("chat.attach.transcript", language),
                         text: transcript,
@@ -936,8 +1327,7 @@ struct AIAttachmentDirectView: View {
                 }
             }
             if let text = attachment.textContent,
-               !text.trimmingCharacters(
-                   in: .whitespacesAndNewlines).isEmpty,
+               AIAttachmentDisplayLogic.hasNonWhitespace(text),
                !(compact && category == .pdf
                  && (url != nil || !attachment.frameBase64s.isEmpty)) {
                 AIAttachmentTextBlock(
@@ -949,17 +1339,21 @@ struct AIAttachmentDirectView: View {
                     lineLimit: compact ? 6 : nil)
             }
             if category == .pdf, url == nil,
+               resolvedForKey == attachmentKey,
                attachment.frameBase64s.isEmpty,
                AIAttachmentFileStore.originalMissing(
-                   for: attachment, hasResolvedURL: false) {
+                   for: attachment, category: category,
+                   hasResolvedURL: false) {
                 clearedNote
             }
             if let note = attachment.note,
-               !note.trimmingCharacters(
-                   in: .whitespacesAndNewlines).isEmpty,
-               category == .unrecognized || !compact
-                || (attachment.textContent?.isEmpty ?? true)
-                    && (attachment.transcript?.isEmpty ?? true) {
+               AIAttachmentDisplayLogic.hasNonWhitespace(note),
+               // PDF 总页数 note 直接显示时始终可见（含待发区）。
+               category == .pdf || category == .unrecognized || !compact
+                || !AIAttachmentDisplayLogic.hasNonWhitespace(
+                    attachment.textContent)
+                    && !AIAttachmentDisplayLogic.hasNonWhitespace(
+                        attachment.transcript) {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
