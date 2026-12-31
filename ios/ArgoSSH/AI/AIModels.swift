@@ -442,6 +442,31 @@ enum AIScrollBottomLogic {
             && !userDisplacedSinceOpen
     }
 
+    /// 签名通道节流间隔（秒）：思考/正文签名变化补贴底的
+    /// 最小间隔，窗口内变化排尾随补一次。
+    static let signatureFollowThrottleSeconds: Double = 0.15
+
+    enum SignatureFollowAction {
+        case scrollNow
+        case scheduleTrailing
+    }
+
+    /// 签名通道决策：待贴底高度增长（pendingGrowth）绝不
+    /// 抑制签名贴底。旧版增长超阈值就让高度通道先行并
+    /// 直接返回、不排尾随；文件发送后附件卡高度大涨而
+    /// 高度通道被一屏放得下/回调顺序挡下时，待增长长期
+    /// 超阈值，签名通道整段思考静默、镜头锁不住底部。
+    /// 双通道重复由节流（距上次贴底不足间隔排尾随）与
+    /// 执行器合并器去重，不靠互相让路。
+    static func signatureFollowAction(
+        pendingGrowth: Double,
+        secondsSinceLastFollow: Double) -> SignatureFollowAction {
+        _ = pendingGrowth
+        return secondsSinceLastFollow
+            >= signatureFollowThrottleSeconds
+            ? .scrollNow : .scheduleTrailing
+    }
+
     /// 按住停看判定：用户真实位移过且距底超 2pt（微滑数 pt
     /// 按住也算停看，不被兜底拉回），拖动/惯性/位移后按住
     /// （tracking）都算停看，跟随通道让路；纯按住

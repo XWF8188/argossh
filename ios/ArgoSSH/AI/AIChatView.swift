@@ -1330,18 +1330,20 @@ struct AIChatView: View {
                 + (assistant?.content.utf8.count ?? 0))
     }
 
-    /// 签名通道贴底：高度通道优先——内容总高已增长超阈值时
-    /// 高度通道会贴底，签名不重复 scrollTo 抖动；150ms 内
-    /// 已贴过底只排尾随，到期复查仍生成中再补一次。
+    /// 签名通道贴底：150ms 节流+尾随，执行器合并器去重，
+    /// 不与高度通道互相让路。旧版待增长超阈值直接返回
+    /// 不排尾随，文件发送后附件卡高度大涨而高度通道被
+    /// 一屏放得下/几何回调顺序挡下时，签名整段思考静默、
+    /// 镜头锁不住底部（见 signatureFollowAction）。
     private func followStreamingSignature(_ proxy: ScrollViewProxy) {
         let pendingGrowth = scrollFollow.lastContentHeight
             - (scrollFollow.heightTracker.baselineHeight
                ?? scrollFollow.lastContentHeight)
-        guard pendingGrowth
-                <= AIScrollBottomLogic.followHeightThreshold
-        else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if now - scrollFollow.lastFollowScrollAt >= 0.15 {
+        if AIScrollBottomLogic.signatureFollowAction(
+            pendingGrowth: pendingGrowth,
+            secondsSinceLastFollow:
+                now - scrollFollow.lastFollowScrollAt) == .scrollNow {
             scrollToBottomImmediate(proxy, allowPending: true)
             return
         }
@@ -1549,6 +1551,11 @@ struct AIChatView: View {
                 scrollFollow.heightTracker.rebase(
                     to: scrollFollow.lastContentHeight)
             }
+            // 一屏放得下底部本就可见：记贴底时刻节流签名
+            // 通道，不逐签名变化空转执行器；内容超出一屏
+            // 由 fits 翻转回调补贴底。
+            scrollFollow.lastFollowScrollAt =
+                ProcessInfo.processInfo.systemUptime
             return
         }
         guard scrollFollow.followBottom,
@@ -1737,8 +1744,19 @@ struct AIChatView: View {
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     geo.contentSize.height <= geo.containerSize.height + 1
                 } action: { _, fits in
+                    let wasFits = scrollFollow.contentFits
                     scrollFollow.contentFits = fits
                     if fits != scrollContentFits { scrollContentFits = fits }
+                    // 生成中内容刚超出一屏（文件发送后附件卡+
+                    // 思考把短会话顶过一屏）：高度回调可能已
+                    // 先于本回调按旧 fits=true 被挡下，折叠
+                    // 思考高度又不再变化，不补这一次贴底镜头
+                    // 就停在半空。执行器守卫保手动停看。
+                    if wasFits, !fits,
+                       engine.isStreaming || engine.isCompacting {
+                        scrollToBottomImmediate(
+                            proxy, allowPending: true)
+                    }
                 }
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.containerSize.height)
@@ -2107,11 +2125,18 @@ struct AIChatView: View {
                         AIHistoryWindowLogic.limitAfterCountChange(
                             currentLimit: visibleMessageLimit,
                             oldTotal: oldCount, newTotal: newCount)
-                    // 生成中消息增减（工具卡等）由高度增量通道
-                    // 跟随；非生成（用户新消息）离散强制贴底。
+                    // 非生成（用户新消息）离散强制贴底；生成中
+                    // 消息追加（文件解析等待后助手消息上屏、
+                    // 工具卡追加）同样离散贴底一次，不只靠
+                    // 高度增量——附件卡估算高度下增量可能被
+                    // 基线吞掉，思考随后整段不跟。执行器
+                    // 守卫保手动上滑停看不强拉。
                     if !(engine.isStreaming || engine.isCompacting) {
                         scrollToBottomImmediate(
                             proxy, force: true, allowPending: true)
+                    } else if newCount > oldCount {
+                        scrollToBottomImmediate(
+                            proxy, allowPending: true)
                     }
                 }
                 .onChange(of: engine.isStreaming) { _, _ in

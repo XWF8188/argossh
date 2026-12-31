@@ -812,6 +812,24 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(tracker.noteHeight(8020, allowed: true))
     }
 
+    func testSignatureFollowNotSuppressedByPendingGrowth() {
+        // 文件发送后附件卡高度大涨、高度通道被挡时待增长
+        // 长期超阈值：签名通道仍须贴底，不整段思考静默
+        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
+            pendingGrowth: 600, secondsSinceLastFollow: 1),
+            .scrollNow)
+        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
+            pendingGrowth: 0, secondsSinceLastFollow: 1),
+            .scrollNow)
+        // 节流窗口内只排尾随，不重复 scrollTo 抖动
+        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
+            pendingGrowth: 600, secondsSinceLastFollow: 0.05),
+            .scheduleTrailing)
+        XCTAssertEqual(AIScrollBottomLogic.signatureFollowAction(
+            pendingGrowth: 0, secondsSinceLastFollow: 0.15),
+            .scrollNow)
+    }
+
     /// 闩锁集成序列：按视图层真实顺序模拟停稳置闩锁 →
     /// setFollowBottom 同步（不清闩锁）→ 下一拍跟随判定，
     /// 及三条清闩锁路径与生成长高不置闩锁。
