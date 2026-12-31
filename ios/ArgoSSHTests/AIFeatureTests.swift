@@ -627,19 +627,54 @@ final class AIFeatureTests: XCTestCase {
 
     func testScrollCoalescer() {
         var coalescer = AIScrollCoalescer()
-        XCTAssertTrue(coalescer.request())
-        // 高频 token 重复请求不取消已排队的，只记尾随
-        XCTAssertFalse(coalescer.request())
-        XCTAssertFalse(coalescer.request())
-        XCTAssertTrue(coalescer.consume())
-        XCTAssertTrue(coalescer.request())
-        XCTAssertFalse(coalescer.consume())
-        // reset 清排队/尾随，新会话不被旧请求污染
-        XCTAssertTrue(coalescer.request())
-        XCTAssertFalse(coalescer.request())
+        // 首次请求立即执行；排队中重复请求只记尾随
+        XCTAssertEqual(coalescer.request(now: 0), 0)
+        XCTAssertNil(coalescer.request(now: 0.01))
+        XCTAssertNil(coalescer.request(now: 0.02))
+        XCTAssertTrue(coalescer.consume(now: 0.02))
+        // 节流：距上次执行不足 120ms 的请求延后补齐，
+        // 逐 token 不逐次滚、尾随最后一帧不丢
+        let delay = coalescer.request(now: 0.05)
+        XCTAssertNotNil(delay)
+        XCTAssertEqual(delay ?? -1, 0.09, accuracy: 0.001)
+        XCTAssertFalse(coalescer.consume(now: 0.14))
+        // 间隔已满立即执行
+        XCTAssertEqual(coalescer.request(now: 1), 0)
+        XCTAssertFalse(coalescer.consume(now: 1))
+        // reset 清排队/尾随/节流时刻，新会话不被污染
+        XCTAssertEqual(coalescer.request(now: 1.01) ?? -1, 0.11,
+                       accuracy: 0.001)
+        XCTAssertNil(coalescer.request(now: 1.02))
         coalescer.reset()
-        XCTAssertFalse(coalescer.consume())
-        XCTAssertTrue(coalescer.request())
+        XCTAssertFalse(coalescer.consume(now: 1.03))
+        XCTAssertEqual(coalescer.request(now: 1.04), 0)
+    }
+
+    func testScrollFollowMachineContentGrowthNotDisplacement() {
+        var machine = AIScrollFollowMachine()
+        // 滑回底部惯性期内容长高：距底变大但偏移未减小
+        // （movedAway=false），不误入手动停看
+        machine.userScrolled(distanceFromBottom: 120,
+                             previousDistance: 4, contentOverflow: 2000,
+                             movedAwayFromBottom: false)
+        XCTAssertTrue(machine.isFollowing)
+        // 真实上滑（偏移减小）立即停看
+        machine.userScrolled(distanceFromBottom: 120,
+                             previousDistance: 4, contentOverflow: 2000,
+                             movedAwayFromBottom: true)
+        XCTAssertEqual(machine.state, .manualHold)
+        // 停看中内容长高不改变状态、不拉回
+        machine.userScrolled(distanceFromBottom: 300,
+                             previousDistance: 120,
+                             contentOverflow: 2000,
+                             movedAwayFromBottom: false)
+        XCTAssertEqual(machine.state, .manualHold)
+        // 滑回底部恢复（长高与否都不影响回底判定）
+        machine.userScrolled(distanceFromBottom: 4,
+                             previousDistance: 300,
+                             contentOverflow: 2000,
+                             movedAwayFromBottom: false)
+        XCTAssertTrue(machine.isFollowing)
     }
 
     // MARK: - 设置名实一致审计

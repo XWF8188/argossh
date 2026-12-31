@@ -360,9 +360,14 @@ struct AIScrollFollowMachine {
     /// 正在减小且贴到 2pt 内才算滑回底部，滑到顶部
     /// 进入停看并停留，不被任何延迟任务拉回。
     /// 其余真实位移一律进入手动停看，立即生效不等停稳。
+    /// movedAwayFromBottom 只认滚动偏移本身减小（用户把
+    /// 内容往上推）：滑回底部惯性期内容长高会让距底变大，
+    /// 偏移并未减小，那不是用户位移，不得误入停看——
+    /// 此时只允许恢复跟随，不新进入停看。
     mutating func userScrolled(distanceFromBottom: Double,
                                previousDistance: Double,
-                               contentOverflow: Double) {
+                               contentOverflow: Double,
+                               movedAwayFromBottom: Bool = true) {
         let backAtBottom: Bool
         if contentOverflow > AIScrollBottomLogic.hideThreshold {
             backAtBottom = distanceFromBottom
@@ -371,7 +376,12 @@ struct AIScrollFollowMachine {
             backAtBottom = distanceFromBottom <= 2
                 && previousDistance > distanceFromBottom
         }
-        state = backAtBottom ? .following : .manualHold
+        if backAtBottom {
+            state = .following
+        } else if movedAwayFromBottom {
+            state = .manualHold
+        }
+        // 非用户位移（内容长高/程序滚动）且未回底：状态不变
     }
 
     /// 内容变化是否应贴底：跟随态且生成中，任何增长
@@ -390,27 +400,34 @@ struct AIScrollFollowMachine {
 }
 
 /// 滚底请求合并器（纯逻辑，可单测）：单一贴底执行器的
-/// 同帧合并——同一 runloop 内多次请求合并为下一次
-/// runloop 执行一次，执行期间再来的请求记尾随、执行后
-/// 再排一次。高频 token 下不反复取消待执行滚底。
+/// 节流合并。逐 token 请求不逐次 scrollTo：两次实际
+/// 执行至少间隔 throttleInterval，间隔内的请求合并为
+/// 一次尾随执行（尾随不丢，最后一帧必贴底）；排队中
+/// 的重复请求只记尾随，不反复取消已排队的执行。
 struct AIScrollCoalescer {
+    static let throttleInterval: TimeInterval = 0.12
+
     private(set) var queued = false
     private var trailing = false
+    private var lastExecutedAt: TimeInterval?
 
-    /// 请求一次滚底：返回 true 表示调用方应排队执行；
-    /// 已有排队时返回 false 并记住尾随需求。
-    mutating func request() -> Bool {
+    /// 请求一次滚底：返回调用方应等待的秒数（0 = 下一
+    /// runloop 执行）；已有排队时返回 nil 并记住尾随。
+    mutating func request(now: TimeInterval) -> TimeInterval? {
         if queued {
             trailing = true
-            return false
+            return nil
         }
         queued = true
-        return true
+        guard let lastExecutedAt else { return 0 }
+        return max(0, Self.throttleInterval - (now - lastExecutedAt))
     }
 
-    /// 排队的滚底已执行：返回是否有尾随需求。
-    mutating func consume() -> Bool {
+    /// 排队的滚底已执行：记执行时刻供节流，返回是否有
+    /// 尾随需求（尾随经 request 重新按节流排队）。
+    mutating func consume(now: TimeInterval) -> Bool {
         queued = false
+        lastExecutedAt = now
         let result = trailing
         trailing = false
         return result
@@ -419,6 +436,7 @@ struct AIScrollCoalescer {
     mutating func reset() {
         queued = false
         trailing = false
+        lastExecutedAt = nil
     }
 }
 
