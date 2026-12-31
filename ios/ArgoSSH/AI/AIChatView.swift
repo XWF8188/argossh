@@ -1203,6 +1203,13 @@ struct AIChatView: View {
         AIHistoryWindowLogic.initialLimit
     @State private var attachments: [AIAttachment] = []
     @State private var showHistory = false
+    /// 历史点选暂存：sheet 关闭动画完成（onDismiss）后才切会话，
+    /// 不在 dismiss 动画中途整树重建 ScrollView——旧会话画面与
+    /// 新会话懒加载首帧叠加正是转场重影与整屏空白的来源。
+    @State private var pendingHistoryPick: AIConversation?
+    /// 切入有消息的会话后首帧布局未稳期间显示加载指示，
+    /// 不让用户对着空白等懒加载测量完成。
+    @State private var isOpeningConversation = false
     @State private var renameTarget: AIConversation?
     @State private var renameDraft = ""
     @State private var showSentMessages = false
@@ -1258,6 +1265,25 @@ struct AIChatView: View {
     @State private var capsuleRowAvailableWidth: CGFloat = 0
 
     private var engine: AIChatEngine { sessions.current }
+
+    /// 切会话/新聊天/回首页的整树重建不带动画：身份变化若被
+    /// 外层隐式动画补间，旧画面会与新画面交叉淡入成重影。
+    private func withoutAnimation(_ action: () -> Void) {
+        var transaction = Transaction()
+        transaction.animation = nil
+        transaction.disablesAnimations = true
+        withTransaction(transaction, action)
+    }
+
+    /// 生成中末条消息思考+正文长度签名（约一行一桶）：
+    /// 折叠思考卡高度不变、内容总高不增时，高度增量通道
+    /// 不触发，靠签名变化补贴底，思考指示行始终可见。
+    private var streamingContentSignature: Int {
+        guard engine.isStreaming || engine.isCompacting,
+              let last = engine.conversation.messages.last
+        else { return 0 }
+        return ((last.reasoning?.count ?? 0) + last.content.count) / 40
+    }
 
     /// 部署页「问 AI」推入时为 true：仍在服务器标签内，须通知
     /// 根视图缩起标签栏并给输入栏留长条高度，否则完整标签栏
@@ -1386,7 +1412,11 @@ struct AIChatView: View {
                !scrollFollow.userHeldAway,
                !scrollFollow.settledAway,
                !scrollFollow.contentFits {
-                if let lastID = engine.conversation.messages.last?.id {
+                if engine.isStreaming || engine.isCompacting {
+                    // 生成中贴到哨兵：思考指示行在末条消息下方，
+                    // 只贴末条底边会把指示行留在可视区外
+                    proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
+                } else if let lastID = engine.conversation.messages.last?.id {
                     proxy.scrollTo(lastID, anchor: .bottom)
                 } else {
                     proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
@@ -1545,8 +1575,10 @@ struct AIChatView: View {
                                     swipeHomeOffset = 440
                                 }
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
-                                    goHome()
-                                    swipeHomeOffset = 0
+                                    withoutAnimation {
+                                        swipeHomeOffset = 0
+                                        goHome()
+                                    }
                                 }
                             } else if swipeHomeOffset != 0 {
                                 // 未过阈值：弹簧回弹
@@ -1771,10 +1803,14 @@ struct AIChatView: View {
                         .padding(.bottom, 10)
                         .accessibilityLabel(L10n.t("chat.backToBottomA11y", language))
                         .transition(.opacity)
+                        .animation(.easeInOut(duration: 0.2),
+                                   value: isScrollActive)
                     }
                 }
-                .animation(.easeInOut(duration: 0.2), value: isScrollActive)
-                .animation(.easeInOut(duration: 0.2), value: engine.isStreaming)
+                // 不给整个 ScrollView 挂 value 动画：isStreaming/
+                // isScrollActive 翻转会把同期全部布局变化（切会话
+                // 重建、菜单返回、消息插入）一起补间成交叉重影。
+                // 浮钮淡入淡出动画只挂浮钮自身（见 overlay）。
                 .onChange(of: engine.conversation.messages.count) {
                     oldCount, newCount in
                     // 历史窗口截断时 limit 随新消息同步增长，
@@ -1798,6 +1834,12 @@ struct AIChatView: View {
                 .onChange(of: engine.isCompacting) { _, _ in
                     scrollToBottomImmediate(proxy, force: true)
                 }
+                .onChange(of: streamingContentSignature) { _, _ in
+                    // 思考行数增长（折叠卡高度不变）也贴底；
+                    // 执行器内守卫保证手动上滑停看不被强拉，
+                    // 合并器同帧合并防高频滚动
+                    scrollToBottomImmediate(proxy)
+                }
                 .onChange(of: engine.errorMessage) { _, _ in
                     scrollToBottomImmediate(proxy, force: true)
                 }
@@ -1805,10 +1847,30 @@ struct AIChatView: View {
                     editingMessageID = nil
                     visibleMessageLimit =
                         AIHistoryWindowLogic.initialLimit
+                    isOpeningConversation =
+                        !engine.conversation.messages.isEmpty
                     resetScrollState()
+                    // 兜底清指示：onAppear 未重触发时也不永久转圈
+                    let openingID = sessions.currentID
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        if sessions.currentID == openingID {
+                            isOpeningConversation = false
+                        }
+                    }
+                }
+                .overlay(alignment: .center) {
+                    if isOpeningConversation {
+                        ProgressView()
+                            .padding(14)
+                            .background(Capsule()
+                                .fill(GlassTheme.barSurface.opacity(0.94)))
+                            .allowsHitTesting(false)
+                    }
                 }
                 .onAppear {
                     if engine.conversation.messages.isEmpty {
+                        isOpeningConversation = false
                         proxy.scrollTo("chat-top", anchor: .top)
                     } else {
                         proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
@@ -1818,8 +1880,10 @@ struct AIChatView: View {
                         let generation = scrollFollow.generation
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 350_000_000)
-                            guard generation == scrollFollow.generation,
-                                  !scrollFollow.userScrolling,
+                            guard generation == scrollFollow.generation
+                            else { return }
+                            isOpeningConversation = false
+                            guard !scrollFollow.userScrolling,
                                   scrollFollow.followBottom
                             else { return }
                             proxy.scrollTo(Self.bottomSentinelID, anchor: .bottom)
@@ -2007,11 +2071,19 @@ struct AIChatView: View {
                 }
             }
         }
-        .sheet(isPresented: $showHistory) {
-            AIHistoryView(onPick: { conversation in
+        .sheet(isPresented: $showHistory, onDismiss: {
+            // 关闭动画完成后再切会话整树重建，不与 sheet
+            // 转场叠加（重影/空屏根因之一）
+            guard let conversation = pendingHistoryPick else { return }
+            pendingHistoryPick = nil
+            withoutAnimation {
                 sessions.switchTo(conversation)
-                ai.markOpen(conversation.id)
                 selectedServerID = conversation.serverID
+            }
+            ai.markOpen(conversation.id)
+        }) {
+            AIHistoryView(onPick: { conversation in
+                pendingHistoryPick = conversation
             }, onDelete: { conversation in
                 // 删的是正在编辑的会话：待发回填随会话一起丢弃；
                 // 其它待发附件保留并作为原文件引用计数的一部分。
@@ -2810,7 +2882,7 @@ struct AIChatView: View {
         // 空会话不入库、不进 Open Chats；发第一条消息时才存。
         // 目标服务器继承当前选择（空状态页有明示，可在下方切换）。
         discardPendingAttachments()
-        _ = sessions.newChat()
+        withoutAnimation { _ = sessions.newChat() }
         input = ""
         editingMessageID = nil
     }
@@ -2845,7 +2917,7 @@ struct AIChatView: View {
             ai.markOpen(engine.conversation.id)
         }
         discardPendingAttachments()
-        _ = sessions.newChat()
+        withoutAnimation { _ = sessions.newChat() }
         input = ""
         editingMessageID = nil
         selectedServerID = nil
