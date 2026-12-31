@@ -30,6 +30,11 @@ enum AIAttachmentDisplayLogic {
     ]
 
     static func category(for attachment: AIAttachment) -> AIAttachmentDisplayCategory {
+        // 敏感附件不直显：图片/视频/PDF/音频一律降为文件卡
+        // 只显拦截说明（此前只抑制文本/转写，视觉内容漏显）。
+        if AIAttachmentLoader.isSensitiveAttachment(attachment) {
+            return .unrecognized
+        }
         if attachment.kind == .image { return .image }
         if attachment.kind == .video { return .video }
         let ext = (attachment.name as NSString).pathExtension.lowercased()
@@ -937,13 +942,14 @@ struct AIAttachmentVideoView: View {
                 frameFallback(failed: playbackFailed)
             }
             if let transcript = attachment.transcript,
+               !AIAttachmentLoader.isSensitiveAttachment(attachment),
                AIAttachmentDisplayLogic.hasNonWhitespace(transcript) {
                 AIAttachmentTextBlock(
                     title: L10n.t("chat.attach.transcript", language),
                     text: transcript,
-                    limit: compact ? 300 : 2_000,
+                    limit: AIAttachmentDisplayLogic.maxVisibleTextChars,
                     language: language,
-                    lineLimit: compact ? 3 : nil)
+                    lineLimit: compact ? 3 : 8)
             } else if !compact, let note = attachment.note,
                       AIAttachmentDisplayLogic.hasNonWhitespace(note) {
                 Text(note)
@@ -1239,12 +1245,13 @@ struct AIAttachmentVideoView: View {
 struct AIAttachmentTextBlock: View {
     var title: String? = nil
     let text: String
-    var limit: Int = 2_000
+    var limit: Int = AIAttachmentDisplayLogic.maxVisibleTextChars
     var language: AppLanguage
     var lineLimit: Int? = nil
     private let visible: AIAttachmentVisibleText
 
-    init(title: String? = nil, text: String, limit: Int = 2_000,
+    init(title: String? = nil, text: String,
+         limit: Int = AIAttachmentDisplayLogic.maxVisibleTextChars,
          language: AppLanguage, lineLimit: Int? = nil) {
         self.title = title
         self.text = text
@@ -1510,7 +1517,7 @@ struct AIAttachmentDirectView: View {
                     clearedNote
                 }
                 if let transcript = attachment.transcript,
-                   !AIAttachmentLoader.isSensitiveAttachmentName(attachment.name),
+                   !AIAttachmentLoader.isSensitiveAttachment(attachment),
                    AIAttachmentDisplayLogic.hasNonWhitespace(transcript) {
                     AIAttachmentTextBlock(
                         title: L10n.t("chat.attach.transcript", language),
@@ -1521,8 +1528,7 @@ struct AIAttachmentDirectView: View {
                 }
             }
             if let text = attachment.textContent,
-               !AIAttachmentLoader.isSensitiveAttachmentName(attachment.name),
-               !AIAttachmentLoader.hasSensitiveContentMarker(text),
+               !AIAttachmentLoader.isSensitiveAttachment(attachment),
                AIAttachmentDisplayLogic.hasNonWhitespace(text),
                !(compact && category == .pdf
                  && (url != nil || !attachment.frameBase64s.isEmpty)) {
@@ -1554,6 +1560,12 @@ struct AIAttachmentDirectView: View {
                     .font(.caption)
                     .foregroundStyle(GlassTheme.readableSecondary)
                     .textSelection(.enabled)
+            } else if AIAttachmentLoader.isSensitiveAttachment(attachment) {
+                // 旧历史敏感附件无 note：只显拦截说明，不直显内容。
+                Text("已按已知敏感标记拦截：内容不显示、不发送给 AI。")
+                    .font(.caption)
+                    .foregroundStyle(GlassTheme.readableSecondary)
+                    .textSelection(.enabled)
             }
         }
     }
@@ -1574,7 +1586,8 @@ struct AIAttachmentMessageView: View {
 
     var body: some View {
         if attachments.count > 1,
-           attachments.allSatisfy({ $0.kind == .image }) {
+           attachments.allSatisfy({ $0.kind == .image
+               && !AIAttachmentLoader.isSensitiveAttachment($0) }) {
             imageGrid
         } else {
             VStack(alignment: .trailing, spacing: 8) {

@@ -1765,6 +1765,33 @@ final class AIFeatureTests: XCTestCase {
                        conversation.id)
     }
 
+    @MainActor
+    func testCoalescedSaveKeepsLatestAndFlushWrites() {
+        let suite = "coalesced-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        // 流式高频 upsert：只留最新快照节流合并，不逐份排队
+        for index in 0..<20 {
+            var conversation = AIConversation()
+            conversation.messages = [
+                AIMessage(role: .assistant, content: "第\(index)版")]
+            store.beginDeferredSave()
+            store.upsertConversation(conversation)
+            store.endDeferredSave()
+        }
+        XCTAssertTrue(store.hasPendingSave)
+        // 进后台 flush：立即写最新一份并保活
+        store.flushPendingSave()
+        XCTAssertFalse(store.hasPendingSave)
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              AIStore(defaults: defaults).conversations.count < 20 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.count, 20)
+    }
+
     func testHistoryGroupingSearchMatchesServerName() {
         let serverA = UUID()
         let deleted = UUID()

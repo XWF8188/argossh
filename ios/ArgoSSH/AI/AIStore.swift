@@ -44,17 +44,62 @@ final class AIStore: ObservableObject {
                                           qos: .utility)
     private var deferredSaveDepth = 0
     private var deferredSaveDirty = false
+    /// 待写快照只留最新一份：流式 upsert 高频触发时逐份
+    /// 全量快照排队会积压（每份含附件全文/base64），新快照
+    /// 直接覆盖旧的，节流到期只写最新。
+    private var pendingSaveSnapshot: SaveSnapshot?
+    private var pendingSaveTask: Task<Void, Never>?
+    /// 是否有待写快照（进后台 flush / 测试判定）。
+    var hasPendingSave: Bool {
+        pendingSaveSnapshot != nil || deferredSaveDirty
+    }
 
     /// 发送等关键路径批量落盘：期间 save() 只记脏，结束时
-    /// 后台合并写一次快照，不阻塞首屏渲染。
+    /// 合并为最新快照节流写，不阻塞首屏渲染。
     func beginDeferredSave() { deferredSaveDepth += 1 }
     func endDeferredSave() {
         deferredSaveDepth = max(0, deferredSaveDepth - 1)
         guard deferredSaveDepth == 0, deferredSaveDirty else { return }
         deferredSaveDirty = false
-        let snapshot = makeSaveSnapshot()
+        enqueueCoalescedSave()
+    }
+
+    /// 只留最新快照 + 节流：已有待写任务时只覆盖快照，
+    /// 不再排新任务；到期写最新一份。
+    private func enqueueCoalescedSave() {
+        pendingSaveSnapshot = makeSaveSnapshot()
+        guard pendingSaveTask == nil else { return }
+        pendingSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self.flushPendingSave()
+        }
+    }
+
+    /// 立即写最新待写快照（进后台/退出前调用）：取消节流
+    /// 等待，后台保活写完才结束，发送后切后台杀进程不丢。
+    func flushPendingSave() {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        let snapshot: SaveSnapshot
+        if let pending = pendingSaveSnapshot {
+            snapshot = pending
+        } else if deferredSaveDirty {
+            snapshot = makeSaveSnapshot()
+        } else {
+            return
+        }
+        pendingSaveSnapshot = nil
+        deferredSaveDirty = false
         let defaults = self.defaults
-        saveQueue.async { Self.writeSaveSnapshot(snapshot, to: defaults) }
+        // 每份写各自保活：并发 flush 不共用 keeper，
+        // 先写完的一份 end 不误杀后一份的后台时间。
+        let keeper = BackgroundTaskKeeper()
+        keeper.begin(name: "argossh.ai.save.flush")
+        saveQueue.async {
+            Self.writeSaveSnapshot(snapshot, to: defaults)
+            keeper.end()
+        }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -810,6 +855,11 @@ final class AIStore: ObservableObject {
             deferredSaveDirty = true
             return
         }
+        // 同步写取代待写快照：取消节流任务、清 pending，
+        // 防旧快照随后覆盖本次新数据。
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        pendingSaveSnapshot = nil
         // 普通路径保持同步落盘语义（改名/置顶等立即持久），
         // 编码在串行队列执行且等待完成，与后台合并写有序。
         let snapshot = makeSaveSnapshot()

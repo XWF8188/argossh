@@ -283,6 +283,16 @@ extension AIAttachmentLoader {
             throw AIAttachmentContentError.fileTooLarge(name, size, limit)
         }
 
+        // 敏感文件名先于视频/音频处理拦截：不抽帧、不转写、
+        // 不生成视觉内容（此前只拦 parseFileAttachment，
+        // 敏感视频/音频仍抽帧转写并直显发送）。
+        if isSensitiveAttachmentName(name) {
+            let stored = await storeOriginalCopy(url: url, name: name)
+            return sensitiveAttachment(
+                name: name,
+                byteCount: stored?.byteCount ?? fileSize(at: url) ?? 0,
+                storedRelativePath: stored?.relativePath)
+        }
         if ["mp4", "mov", "m4v"].contains(ext) {
             let stored = await storeOriginalCopy(url: url, name: name)
             do {
@@ -1169,18 +1179,32 @@ extension AIAttachmentLoader {
 
     // MARK: zip
 
-    /// 顶层附件敏感文件名：备份/密钥/令牌类文件正文不显示、
-    /// 不发送给 AI。此前敏感规则只查 zip 内条目，顶层
-    /// argossh-backup JSON 直走文本解析被完整显示并发送。
-    static func isSensitiveAttachmentName(_ name: String) -> Bool {
-        if isSensitiveZipEntry(name) { return true }
-        let lower = name.lowercased()
-        return ["backup", "secret", "token", "password", "credential",
-                "-key", "_key", "keyfile"].contains { lower.contains($0) }
+    /// 附件统一敏感判定：显示分类、视觉组装、文本注入共用
+    /// 同一口径。敏感附件一律不直显（图片/视频/PDF/音频
+    /// 都不例外）、不发送视觉帧图/正文/转写。
+    /// 口径限定：只识别已知敏感文件名与已知备份标记，
+    /// 不保证识别所有敏感内容（改名/无标记可绕过）。
+    static func isSensitiveAttachment(_ attachment: AIAttachment) -> Bool {
+        if isSensitiveAttachmentName(attachment.name) { return true }
+        if let text = attachment.textContent,
+           hasSensitiveContentMarker(text) { return true }
+        if let transcript = attachment.transcript,
+           hasSensitiveContentMarker(transcript) { return true }
+        return false
     }
 
-    /// 正文含加密备份标记（JSON 字段级）：只扫开头一段，
-    /// 普通文章提及 encryption 一词不误拦。
+    /// 敏感文件名词界匹配：按分隔符与驼峰拆词，敏感词须
+    /// 位于词尾（或其后仅日期/数字），backup-report、
+    /// token-usage、secretary、tokenizer 等正常文件不误拦；
+    /// argossh-backup、backup-2026、my-secret、api-token
+    /// 等真备份/凭据仍拦。此前任意子串整份拦误伤无出口。
+    static func isSensitiveAttachmentName(_ name: String) -> Bool {
+        isSensitiveZipEntry(name)
+    }
+
+    /// 正文含已知加密备份标记（JSON 字段级）：只扫开头一段，
+    /// 普通文章提及 encryption 一词不误拦。标记可绕过，
+    /// 文案只称按已知标记拦截，不称完整阻断。
     static func hasSensitiveContentMarker(_ text: String) -> Bool {
         let head = text.prefix(8_192).lowercased()
         let markers = ["\"encrypted\"", "\"ciphertext\"", "\"salt\"",
@@ -1192,23 +1216,100 @@ extension AIAttachmentLoader {
                                     storedRelativePath: String?) -> AIAttachment {
         AIAttachment(
             kind: .file, name: name,
-            note: "已拦截敏感文件（\(byteCount) 字节）：正文不显示、不发送给 AI。原文件已保存供本地查看；如需分析，请去除凭据/加密内容后以普通文本重发。",
+            note: "已按已知敏感标记拦截（\(byteCount) 字节）：正文不显示、不发送给 AI。此拦截只识别已知备份/凭据标记，不保证识别所有敏感内容。原文件已保存供本地查看；如需分析，请去除凭据/加密内容后以普通文本重发。",
             storedRelativePath: storedRelativePath,
             byteCount: byteCount)
     }
 
+    /// 文件名拆词：分隔符（- _ . 空格等）与驼峰边界切分，
+    /// 全小写。扩展名单独剔除，stem 参与匹配。
+    static func sensitiveNameTokens(_ name: String) -> [String] {
+        let base = (name as NSString).lastPathComponent
+        let stem = (base as NSString).deletingPathExtension
+        var tokens: [String] = []
+        var current = ""
+        var previousWasLowerOrDigit = false
+        for character in stem {
+            if character.isLetter || character.isNumber {
+                if character.isUppercase, previousWasLowerOrDigit,
+                   !current.isEmpty {
+                    tokens.append(current.lowercased())
+                    current = ""
+                }
+                current.append(character)
+                previousWasLowerOrDigit = character.isLowercase
+                    || character.isNumber
+            } else {
+                if !current.isEmpty {
+                    tokens.append(current.lowercased())
+                    current = ""
+                }
+                previousWasLowerOrDigit = false
+            }
+        }
+        if !current.isEmpty { tokens.append(current.lowercased()) }
+        return tokens
+    }
+
     /// zip 内敏感文件名：只列名不抽内容，防凭据被主动抽进模型上下文。
+    /// 与顶层附件同一词界口径（isSensitiveAttachmentName 转调本函数）。
     static func isSensitiveZipEntry(_ name: String) -> Bool {
         let lower = name.lowercased()
         let base = (lower as NSString).lastPathComponent
         if base == ".env" || base.hasPrefix(".env.") { return true }
         let sensitiveExts = ["pem", "key", "p12", "pfx", "keystore", "jks"]
         if sensitiveExts.contains((base as NSString).pathExtension) { return true }
-        let markers = ["id_rsa", "id_ed25519", "id_ecdsa", "credentials",
-                       "secret", "password", "passwd", "token", "private_key",
-                       "privatekey", "api_key", "apikey", "access_key", "backup", ".aws/",
-                       ".ssh/", "auth.json", "service-account"]
-        return markers.contains { lower.contains($0) }
+        if base == "auth.json" { return true }
+        let segments = lower.split(separator: "/").map(String.init)
+        if segments.contains(".aws") || segments.contains(".ssh") {
+            return true
+        }
+        let tokens = sensitiveNameTokens(name)
+        guard !tokens.isEmpty else { return false }
+        // 无分隔符粘连数字：backup2026 / token123 仍拦，
+        // secretary / tokenizer 等整词不拦。
+        if tokens.count == 1 {
+            let token = tokens[0]
+            for word in ["backup", "secret", "secrets", "token", "tokens",
+                         "password", "passwords", "credential",
+                         "credentials", "keyfile"] where token.hasPrefix(word) {
+                let rest = token.dropFirst(word.count)
+                if !rest.isEmpty, rest.allSatisfy(\.isNumber) { return true }
+            }
+        }
+        // 敏感词位于词尾，或其后仅日期/数字段：真备份/凭据；
+        // 其后跟 report/usage/policy 等描述词：正常文档不误拦。
+        let sensitiveWords: Set<String> = [
+            "backup", "secret", "secrets", "token", "tokens",
+            "password", "passwords", "passwd", "credential",
+            "credentials", "key", "keyfile", "privatekey", "apikey",
+        ]
+        for (index, token) in tokens.enumerated()
+        where sensitiveWords.contains(token) {
+            let rest = tokens[(index + 1)...]
+            if rest.allSatisfy({ $0.allSatisfy(\.isNumber)
+                || ["tar", "gz", "bz2", "xz", "bak", "old", "copy",
+                    "data", "file", "archive"].contains($0) }) {
+                return true
+            }
+        }
+        // 固定词组位于词尾（或其后仅数字）：id_rsa / private_key /
+        // api_key / access_key / service-account。
+        let phrases: [[String]] = [
+            ["id", "rsa"], ["id", "ed25519"], ["id", "ecdsa"],
+            ["private", "key"], ["api", "key"], ["access", "key"],
+            ["service", "account"],
+        ]
+        for phrase in phrases where tokens.count >= phrase.count {
+            for start in 0...(tokens.count - phrase.count)
+            where Array(tokens[start..<(start + phrase.count)]) == phrase {
+                let rest = tokens[(start + phrase.count)...]
+                if rest.allSatisfy({ $0.allSatisfy(\.isNumber) }) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     static func zipAttachment(data: Data, name: String,

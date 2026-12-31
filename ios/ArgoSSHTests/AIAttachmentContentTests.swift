@@ -215,7 +215,64 @@ final class AIAttachmentContentTests: XCTestCase {
             name: "argossh-backup.json", byteCount: 123,
             storedRelativePath: nil)
         XCTAssertNil(blocked.textContent)
-        XCTAssertTrue(blocked.note?.contains("已拦截敏感文件") == true)
+        // 文案口径限定已知标记，不称完整阻断。
+        XCTAssertTrue(blocked.note?.contains("已按已知敏感标记拦截") == true)
+        XCTAssertTrue(blocked.note?.contains("不保证识别所有敏感内容") == true)
+    }
+
+    func testSensitiveNameWordBoundaries() {
+        // 真备份/凭据仍拦
+        for name in ["argossh-backup.json", "backup.json",
+                     "backup-20261231.zip", "backup.tar.gz",
+                     "my-backup.mov", "client-secret.json",
+                     "apiToken.txt", "credentials.json",
+                     "backup2026.json", "private-key.pem",
+                     "service-account.json"] {
+            XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachmentName(name),
+                          name)
+        }
+        // 正常文件不误拦：描述词后缀 / 整词含敏感子串
+        for name in ["backup-report.pdf", "backup-plan.md",
+                     "token-usage.csv", "secret-menu.txt",
+                     "password-policy.pdf", "secretary.txt",
+                     "tokenizer.py", "keyboard.jpg",
+                     "monkey.png", "backupReport.docx"] {
+            XCTAssertFalse(AIAttachmentLoader.isSensitiveAttachmentName(name),
+                           name)
+        }
+    }
+
+    func testSensitiveVisualAttachmentsNotDirectDisplayed() {
+        // 敏感图片/视频/PDF/音频统一判定，显示分类降为文件卡，
+        // 不直显视觉内容。
+        let image = AIAttachment(kind: .image, name: "my-secret.jpg",
+                                 mimeType: "image/jpeg", base64: "aGVsbG8=")
+        let video = AIAttachment(kind: .video, name: "backup.mov",
+                                 mimeType: "video/quicktime",
+                                 frameBase64s: ["aGVsbG8="],
+                                 transcript: "转写")
+        let pdf = AIAttachment(kind: .file, name: "api-token.pdf",
+                               mimeType: "application/pdf",
+                               frameBase64s: ["aGVsbG8="])
+        let audio = AIAttachment(kind: .file, name: "password.m4a",
+                                 mimeType: "audio/mp4",
+                                 transcript: "转写")
+        for att in [image, video, pdf, audio] {
+            XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachment(att),
+                          att.name)
+            XCTAssertEqual(AIAttachmentDisplayLogic.category(for: att),
+                           .unrecognized, att.name)
+        }
+        // 正常视觉附件不受影响
+        let normal = AIAttachment(kind: .image, name: "photo.jpg",
+                                  mimeType: "image/jpeg", base64: "aGVsbG8=")
+        XCTAssertFalse(AIAttachmentLoader.isSensitiveAttachment(normal))
+        XCTAssertEqual(AIAttachmentDisplayLogic.category(for: normal),
+                       .image)
+        // 正文已知标记同样统一判定
+        let marked = AIAttachment(kind: .file, name: "data.json",
+                                  textContent: "{\"encrypted\":\"x\"}")
+        XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachment(marked))
     }
 
     func testHasNonWhitespaceLimitedScan() {
