@@ -1051,7 +1051,6 @@ struct AIChatView: View {
                 // 左边缘右划回 AI 首页：simultaneous 不阻断纵向滚动与文本选择，
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
-                .scrollDisabled(scrollContentFits)
                 .id("\(sessions.currentID)-\(scrollResetToken)")
                 .defaultScrollAnchor(engine.conversation.messages.isEmpty ? .top : .bottom)
                 .onScrollGeometryChange(for: Bool.self) { geo in
@@ -2230,40 +2229,6 @@ struct AIChatView: View {
 
 // MARK: - 历史 / 目标服务器
 
-/// 分类标题整条长条都是按钮：文字、空白、右侧箭头任意位置点按
-/// 都折叠/展开，箭头在长条内部随状态旋转。
-private struct HistoryCategoryDisclosureStyle: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
-                    configuration.isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    configuration.label
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(GlassTheme.accent)
-                        .frame(width: 28, height: 44)
-                        .rotationEffect(
-                            .degrees(configuration.isExpanded ? 0 : -90))
-                }
-                .padding(.horizontal, GlassTheme.cardPadding)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .contentShape(Rectangle())
-                .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
-            }
-            .buttonStyle(.plain)
-            if configuration.isExpanded {
-                configuration.content
-            }
-        }
-    }
-}
-
 struct AIHistoryView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
@@ -2302,19 +2267,6 @@ struct AIHistoryView: View {
         collapsedGroupIDsRaw = next.sorted().joined(separator: ",")
     }
 
-    /// 原生 List 可折叠 Section 的展开绑定；搜索时强制展开，
-    /// 搜索中的点按不改保存的折叠状态。
-    private func expandedBinding(
-        _ group: AIHistoryGrouping.Group) -> Binding<Bool> {
-        Binding(
-            get: { !isCollapsed(group) },
-            set: { expanded in
-                guard search.trimmingCharacters(in: .whitespaces).isEmpty
-                else { return }
-                setCollapsed(group, !expanded)
-            })
-    }
-
     private func togglePin(_ conversation: AIConversation) {
         let pinned = !conversation.isPinned
         guard ai.setConversationPinned(id: conversation.id, pinned: pinned) else { return }
@@ -2336,9 +2288,10 @@ struct AIHistoryView: View {
 
     var body: some View {
         NavigationStack {
-            // 原生 DisclosureGroup：分类标题整行由系统处理点按展开/折叠。
+            // 普通 VStack（不用 Lazy/DisclosureGroup）：懒加载容器里
+            // 展开高度变化会让点击区域与画面错位，点上组误触下组。
             ScrollView {
-                LazyVStack(spacing: GlassTheme.cardSpacing) {
+                VStack(spacing: GlassTheme.cardSpacing) {
                     if groups.isEmpty {
                         GlassCard {
                             Text(L10n.t(ai.conversations.isEmpty ? "chat.history.empty" : "chat.history.noMatch", language))
@@ -2346,17 +2299,14 @@ struct AIHistoryView: View {
                         }
                     }
                     ForEach(groups) { group in
-                        DisclosureGroup(isExpanded: expandedBinding(group)) {
-                            LazyVStack(spacing: GlassTheme.cardSpacing) {
+                        VStack(spacing: GlassTheme.cardSpacing) {
+                            categoryHeader(group)
+                            if !isCollapsed(group) {
                                 ForEach(group.conversations) {
                                     row($0, tag: group.tag)
                                 }
                             }
-                            .padding(.top, GlassTheme.cardSpacing)
-                        } label: {
-                            sectionTitle(group)
                         }
-                        .disclosureGroupStyle(HistoryCategoryDisclosureStyle())
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
@@ -2386,7 +2336,12 @@ struct AIHistoryView: View {
         renameTarget = conversation
     }
 
-    private func sectionTitle(_ group: AIHistoryGrouping.Group) -> some View {
+    private func categoryHeader(_ group: AIHistoryGrouping.Group) -> some View {
+        Button {
+            guard search.trimmingCharacters(in: .whitespaces).isEmpty
+            else { return }
+            setCollapsed(group, !isCollapsed(group))
+        } label: {
         HStack(spacing: 6) {
             Image(systemName: group.tag.isStandalone ? "bubble.left" : "server.rack")
                 .font(.subheadline)
@@ -2412,7 +2367,19 @@ struct AIHistoryView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
+            Image(systemName: "chevron.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(GlassTheme.accent)
+                .frame(width: 28, height: 44)
+                .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
         }
+        .padding(.horizontal, GlassTheme.cardPadding)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .contentShape(Rectangle())
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
+        }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.title)
         .accessibilityValue(L10n.t(isCollapsed(group)
