@@ -22,6 +22,9 @@ struct AIAttachmentVisibleText: Equatable {
 }
 
 enum AIAttachmentDisplayLogic {
+    /// 附件卡正文预览上限：完整正文随消息发送不变，卡内
+    /// 只预览约 300 字防刷屏整屏、镜头乱跳。
+    static let maxVisibleTextChars = 300
     static let audioExtensions: Set<String> = [
         "mp3", "m4a", "wav", "aac", "caf", "flac", "aiff", "amr",
     ]
@@ -1507,16 +1510,19 @@ struct AIAttachmentDirectView: View {
                     clearedNote
                 }
                 if let transcript = attachment.transcript,
+                   !AIAttachmentLoader.isSensitiveAttachmentName(attachment.name),
                    AIAttachmentDisplayLogic.hasNonWhitespace(transcript) {
                     AIAttachmentTextBlock(
                         title: L10n.t("chat.attach.transcript", language),
                         text: transcript,
-                        limit: compact ? 360 : 2_000,
+                        limit: AIAttachmentDisplayLogic.maxVisibleTextChars,
                         language: language,
-                        lineLimit: compact ? 4 : nil)
+                        lineLimit: compact ? 4 : 8)
                 }
             }
             if let text = attachment.textContent,
+               !AIAttachmentLoader.isSensitiveAttachmentName(attachment.name),
+               !AIAttachmentLoader.hasSensitiveContentMarker(text),
                AIAttachmentDisplayLogic.hasNonWhitespace(text),
                !(compact && category == .pdf
                  && (url != nil || !attachment.frameBase64s.isEmpty)) {
@@ -1524,9 +1530,9 @@ struct AIAttachmentDirectView: View {
                     title: category == .pdf
                         ? L10n.t("chat.attach.extractedText", language) : nil,
                     text: text,
-                    limit: compact ? 420 : 2_000,
+                    limit: AIAttachmentDisplayLogic.maxVisibleTextChars,
                     language: language,
-                    lineLimit: compact ? 6 : nil)
+                    lineLimit: compact ? 6 : 8)
             }
             if category == .pdf, url == nil,
                resolvedForKey == attachmentKey,

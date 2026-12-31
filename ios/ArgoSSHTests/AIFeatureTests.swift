@@ -1743,6 +1743,28 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertFalse(store.setConversationPinned(id: UUID(), pinned: true))
     }
 
+    @MainActor
+    func testDeferredSaveWritesSnapshotInBackground() {
+        let suite = "deferred-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var conversation = AIConversation()
+        conversation.messages = [AIMessage(role: .user, content: "发送即时上屏")]
+        store.beginDeferredSave()
+        store.upsertConversation(conversation)
+        // 内存已更新（首屏渲染不等待落盘）
+        XCTAssertEqual(store.conversations.first?.id, conversation.id)
+        store.endDeferredSave()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              AIStore(defaults: defaults).conversations.isEmpty {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.id,
+                       conversation.id)
+    }
+
     func testHistoryGroupingSearchMatchesServerName() {
         let serverA = UUID()
         let deleted = UUID()

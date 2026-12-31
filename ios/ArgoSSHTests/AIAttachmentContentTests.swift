@@ -185,6 +185,39 @@ final class AIAttachmentContentTests: XCTestCase {
         XCTAssertTrue(long.truncated)
     }
 
+    func testAttachmentCardPreviewCappedAt300() {
+        XCTAssertEqual(AIAttachmentDisplayLogic.maxVisibleTextChars, 300)
+        let visible = AIAttachmentDisplayLogic.visibleText(
+            String(repeating: "字", count: 2_000),
+            limit: AIAttachmentDisplayLogic.maxVisibleTextChars)
+        XCTAssertEqual(visible.text.count, 300)
+        XCTAssertTrue(visible.truncated)
+    }
+
+    func testSensitiveAttachmentNameAndContentMarker() {
+        XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachmentName(
+            "argossh-backup-2026.json"))
+        XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachmentName(
+            "my-secret.txt"))
+        XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachmentName(
+            "api-token.json"))
+        XCTAssertTrue(AIAttachmentLoader.isSensitiveAttachmentName(
+            "server-key.pem"))
+        XCTAssertFalse(AIAttachmentLoader.isSensitiveAttachmentName(
+            "小说.epub"))
+        XCTAssertFalse(AIAttachmentLoader.isSensitiveAttachmentName(
+            "report.pdf"))
+        XCTAssertTrue(AIAttachmentLoader.hasSensitiveContentMarker(
+            "{\"encrypted\":\"abc\",\"salt\":\"x\"}"))
+        XCTAssertFalse(AIAttachmentLoader.hasSensitiveContentMarker(
+            "这篇文章讨论 encryption 的历史"))
+        let blocked = AIAttachmentLoader.sensitiveAttachment(
+            name: "argossh-backup.json", byteCount: 123,
+            storedRelativePath: nil)
+        XCTAssertNil(blocked.textContent)
+        XCTAssertTrue(blocked.note?.contains("已拦截敏感文件") == true)
+    }
+
     func testHasNonWhitespaceLimitedScan() {
         XCTAssertFalse(AIAttachmentDisplayLogic.hasNonWhitespace(nil))
         XCTAssertFalse(AIAttachmentDisplayLogic.hasNonWhitespace(""))

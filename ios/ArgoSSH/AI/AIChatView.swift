@@ -72,7 +72,9 @@ final class AIChatEngine: ObservableObject {
     /// 代次守卫落盘：旧任务的 upsert 直接丢弃。
     private func upsertIfCurrent(ai: AIStore, generation gen: Int) {
         guard gen == generation else { return }
+        ai.beginDeferredSave()
         ai.upsertConversation(conversation)
+        ai.endDeferredSave()
     }
 
     /// 消息截断/压缩后清理被删消息的附件原文件：确认无现存会话、
@@ -338,9 +340,13 @@ final class AIChatEngine: ObservableObject {
         conversation.serverName = server?.displayName
         // 工具模式成功才锁：技能调用轮 fetch 拿到可用工具后才在
         // runTurn 置位落盘；发送时不预锁，失败不锁（Plan 同样不锁）。
+        // 落盘批量后台合并写：用户消息先上屏，不被全量
+        // JSON 编码（附件全文/base64）阻塞整屏空白。
+        ai.beginDeferredSave()
         ai.recordSent(text)
         ai.markOpen(conversation.id)
         ai.upsertConversation(conversation)
+        ai.endDeferredSave()
         // 编辑重发：被截断消息的原文件若不再被新消息/待发/其它会话
         // 引用才删（编辑回填共用路径时新消息仍引用，不误删）。
         deleteStoredFiles(candidates: removedPaths, ai: ai,

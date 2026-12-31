@@ -38,6 +38,24 @@ final class AIStore: ObservableObject {
     /// 已删除会话的墓碑：删除后旧引擎的在途任务再 upsert 也不复活。
     /// 备份恢复 reload 时清空（恢复回来的同 id 会话照常入库）。
     private var deletedConversationIDs: Set<UUID> = []
+    /// 落盘串行队列：全量 JSON 编码（含附件全文/base64）放后台，
+    /// 发送路径不再主线程连调三次 save() 整屏空白数秒。
+    private let saveQueue = DispatchQueue(label: "argossh.ai.save",
+                                          qos: .utility)
+    private var deferredSaveDepth = 0
+    private var deferredSaveDirty = false
+
+    /// 发送等关键路径批量落盘：期间 save() 只记脏，结束时
+    /// 后台合并写一次快照，不阻塞首屏渲染。
+    func beginDeferredSave() { deferredSaveDepth += 1 }
+    func endDeferredSave() {
+        deferredSaveDepth = max(0, deferredSaveDepth - 1)
+        guard deferredSaveDepth == 0, deferredSaveDirty else { return }
+        deferredSaveDirty = false
+        let snapshot = makeSaveSnapshot()
+        let defaults = self.defaults
+        saveQueue.async { Self.writeSaveSnapshot(snapshot, to: defaults) }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -721,41 +739,81 @@ final class AIStore: ObservableObject {
         modelUsageStats = (decodeList(key: "ai.usageStats.v1") as [ModelUsageStat]?) ?? []
     }
 
-    private func save() {
-        if let data = try? JSONEncoder().encode(providers) {
+    private struct SaveSnapshot {
+        var providers: [AIProviderConfig]
+        var activeProviderID: UUID?
+        var settings: AIChatSettings
+        var conversations: [AIConversation]
+        var skills: [AISkill]
+        var sentMessages: [AISentMessage]
+        var memories: [AIMemoryEntry]
+        var contextFiles: [AIContextFile]
+        var profiles: AIChatProfiles
+        var mcpServers: [AIMCPServerConfig]
+        var openChatIDs: [UUID]
+        var modelUsageStats: [ModelUsageStat]
+    }
+
+    private func makeSaveSnapshot() -> SaveSnapshot {
+        SaveSnapshot(providers: providers,
+                     activeProviderID: activeProviderID,
+                     settings: settings, conversations: conversations,
+                     skills: skills, sentMessages: sentMessages,
+                     memories: memories,
+                     contextFiles: AIContextFileLogic.normalized(contextFiles),
+                     profiles: profiles, mcpServers: mcpServers,
+                     openChatIDs: openChatIDs,
+                     modelUsageStats: modelUsageStats)
+    }
+
+    private nonisolated static func writeSaveSnapshot(
+        _ snapshot: SaveSnapshot, to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(snapshot.providers) {
             defaults.set(data, forKey: "ai.providers.v1")
         }
-        defaults.set(activeProviderID?.uuidString, forKey: "ai.activeProviderID")
-        if let data = try? JSONEncoder().encode(settings) {
+        defaults.set(snapshot.activeProviderID?.uuidString,
+                     forKey: "ai.activeProviderID")
+        if let data = try? JSONEncoder().encode(snapshot.settings) {
             defaults.set(data, forKey: "ai.settings.v1")
         }
-        if let data = try? JSONEncoder().encode(conversations) {
+        if let data = try? JSONEncoder().encode(snapshot.conversations) {
             defaults.set(data, forKey: "ai.conversations.v1")
         }
-        if let data = try? JSONEncoder().encode(skills) {
+        if let data = try? JSONEncoder().encode(snapshot.skills) {
             defaults.set(data, forKey: "ai.skills.v1")
         }
-        if let data = try? JSONEncoder().encode(sentMessages) {
+        if let data = try? JSONEncoder().encode(snapshot.sentMessages) {
             defaults.set(data, forKey: "ai.sentMessages.v1")
         }
-        if let data = try? JSONEncoder().encode(memories) {
+        if let data = try? JSONEncoder().encode(snapshot.memories) {
             defaults.set(data, forKey: "ai.memories.v1")
         }
-        if let data = try? JSONEncoder().encode(
-            AIContextFileLogic.normalized(contextFiles)) {
+        if let data = try? JSONEncoder().encode(snapshot.contextFiles) {
             defaults.set(data, forKey: "ai.contextFiles.v1")
         }
-        if let data = try? JSONEncoder().encode(profiles) {
+        if let data = try? JSONEncoder().encode(snapshot.profiles) {
             defaults.set(data, forKey: "ai.profiles.v1")
         }
-        if let data = try? JSONEncoder().encode(mcpServers) {
+        if let data = try? JSONEncoder().encode(snapshot.mcpServers) {
             defaults.set(data, forKey: "ai.mcpServers.v1")
         }
-        if let data = try? JSONEncoder().encode(openChatIDs) {
+        if let data = try? JSONEncoder().encode(snapshot.openChatIDs) {
             defaults.set(data, forKey: "ai.openChatIDs.v1")
         }
-        if let data = try? JSONEncoder().encode(modelUsageStats) {
+        if let data = try? JSONEncoder().encode(snapshot.modelUsageStats) {
             defaults.set(data, forKey: "ai.usageStats.v1")
         }
+    }
+
+    private func save() {
+        if deferredSaveDepth > 0 {
+            deferredSaveDirty = true
+            return
+        }
+        // 普通路径保持同步落盘语义（改名/置顶等立即持久），
+        // 编码在串行队列执行且等待完成，与后台合并写有序。
+        let snapshot = makeSaveSnapshot()
+        let defaults = self.defaults
+        saveQueue.sync { Self.writeSaveSnapshot(snapshot, to: defaults) }
     }
 }

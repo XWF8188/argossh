@@ -349,6 +349,13 @@ extension AIAttachmentLoader {
         }
         let stored = AIAttachmentFileStore.storeCopy(from: url,
                                                      originalName: name)
+        // 敏感文件名（backup/secret/token/key/password/credential
+        // 等）整份拦截：不解析正文、不显示、不发送。
+        if isSensitiveAttachmentName(name) {
+            return sensitiveAttachment(
+                name: name, byteCount: data.count,
+                storedRelativePath: stored?.relativePath)
+        }
 
         let imageExts = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tiff"]
         if imageExts.contains(ext), let image = UIImage(data: data),
@@ -392,6 +399,11 @@ extension AIAttachmentLoader {
         if looksLikeText(data), let text = decodeText(data),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // UTF-16 文本含 NUL 字节，解码后文本本身不含 \0 才算文本
+            if hasSensitiveContentMarker(text) {
+                return sensitiveAttachment(
+                    name: name, byteCount: data.count,
+                    storedRelativePath: stored?.relativePath)
+            }
             if !text.contains("\0") {
                 return AIAttachment(
                     kind: .file, name: name, mimeType: "text/plain",
@@ -1157,6 +1169,34 @@ extension AIAttachmentLoader {
 
     // MARK: zip
 
+    /// 顶层附件敏感文件名：备份/密钥/令牌类文件正文不显示、
+    /// 不发送给 AI。此前敏感规则只查 zip 内条目，顶层
+    /// argossh-backup JSON 直走文本解析被完整显示并发送。
+    static func isSensitiveAttachmentName(_ name: String) -> Bool {
+        if isSensitiveZipEntry(name) { return true }
+        let lower = name.lowercased()
+        return ["backup", "secret", "token", "password", "credential",
+                "-key", "_key", "keyfile"].contains { lower.contains($0) }
+    }
+
+    /// 正文含加密备份标记（JSON 字段级）：只扫开头一段，
+    /// 普通文章提及 encryption 一词不误拦。
+    static func hasSensitiveContentMarker(_ text: String) -> Bool {
+        let head = text.prefix(8_192).lowercased()
+        let markers = ["\"encrypted\"", "\"ciphertext\"", "\"salt\"",
+                       "-----begin", "argossh-backup"]
+        return markers.contains { head.contains($0) }
+    }
+
+    static func sensitiveAttachment(name: String, byteCount: Int,
+                                    storedRelativePath: String?) -> AIAttachment {
+        AIAttachment(
+            kind: .file, name: name,
+            note: "已拦截敏感文件（\(byteCount) 字节）：正文不显示、不发送给 AI。原文件已保存供本地查看；如需分析，请去除凭据/加密内容后以普通文本重发。",
+            storedRelativePath: storedRelativePath,
+            byteCount: byteCount)
+    }
+
     /// zip 内敏感文件名：只列名不抽内容，防凭据被主动抽进模型上下文。
     static func isSensitiveZipEntry(_ name: String) -> Bool {
         let lower = name.lowercased()
@@ -1166,7 +1206,7 @@ extension AIAttachmentLoader {
         if sensitiveExts.contains((base as NSString).pathExtension) { return true }
         let markers = ["id_rsa", "id_ed25519", "id_ecdsa", "credentials",
                        "secret", "password", "passwd", "token", "private_key",
-                       "privatekey", "api_key", "apikey", "access_key", ".aws/",
+                       "privatekey", "api_key", "apikey", "access_key", "backup", ".aws/",
                        ".ssh/", "auth.json", "service-account"]
         return markers.contains { lower.contains($0) }
     }
