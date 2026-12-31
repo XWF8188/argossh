@@ -690,13 +690,11 @@ enum AIHistoryGrouping {
     static func groups(conversations: [AIConversation],
                        currentServerNames: [UUID: String],
                        search: String = "") -> [Group] {
-        // 置顶排前（后置顶的在前）；未置顶保持调用方传入的活跃顺序
-        let sorted = conversations.filter(\.isPinned).sorted {
-            ($0.pinnedAt ?? .distantPast) > ($1.pinnedAt ?? .distantPast)
-        } + conversations.filter { !$0.isPinned }
+        // 组序按调用方传入的活跃顺序（置顶不把分类往前拉）；
+        // 组内再把置顶排前（后置顶的在前）。
         var order: [String] = []
         var byKey: [String: Group] = [:]
-        for conversation in sorted
+        for conversation in conversations
         where matches(conversation, search: search, currentServerNames: currentServerNames) {
             let key = conversation.serverID?.uuidString ?? "standalone"
             if byKey[key] == nil {
@@ -708,7 +706,13 @@ enum AIHistoryGrouping {
             }
             byKey[key]?.conversations.append(conversation)
         }
-        var result = order.compactMap { byKey[$0] }
+        var result = order.compactMap { byKey[$0] }.map { group in
+            var group = group
+            group.conversations = group.conversations.filter(\.isPinned).sorted {
+                ($0.pinnedAt ?? .distantPast) > ($1.pinnedAt ?? .distantPast)
+            } + group.conversations.filter { !$0.isPinned }
+            return group
+        }
         if let index = result.firstIndex(where: { $0.tag.isStandalone }) {
             result.append(result.remove(at: index))
         }

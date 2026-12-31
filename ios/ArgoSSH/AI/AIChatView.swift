@@ -2335,7 +2335,7 @@ struct AIHistoryView: View {
                     }
                     ForEach(groups) { group in
                         DisclosureGroup(isExpanded: expandedBinding(group)) {
-                            VStack(spacing: GlassTheme.cardSpacing) {
+                            LazyVStack(spacing: GlassTheme.cardSpacing) {
                                 ForEach(group.conversations) {
                                     row($0, tag: group.tag)
                                 }
@@ -2390,13 +2390,16 @@ struct AIHistoryView: View {
                     .foregroundStyle(GlassTheme.accent)
             }
             Spacer()
-            Text(L10n.t(isCollapsed(group)
-                        ? "chat.history.expand" : "chat.history.collapse",
-                        language))
-                .font(.subheadline)
-                .foregroundStyle(GlassTheme.accent)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+            // 搜索时分类强制展开、点按不改状态，不显示折叠文案免误会失效
+            if search.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(L10n.t(isCollapsed(group)
+                            ? "chat.history.expand" : "chat.history.collapse",
+                            language))
+                    .font(.subheadline)
+                    .foregroundStyle(GlassTheme.accent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.title)
