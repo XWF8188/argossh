@@ -55,6 +55,9 @@ final class AIStore: ObservableObject {
     /// 落盘代次：备份恢复前递增作废在途旧快照写。写线程
     /// 逐键写前校验代次，旧代次立即停写，不覆盖恢复数据。
     private let saveGeneration = SaveGenerationBox()
+    /// 写互斥锁：同步写与后台异步写串行落 defaults 保顺序。
+    /// 持锁方只编码+写 defaults，绝不回调主线程，等待有界。
+    private let saveWriteLock = SaveWriteLockBox()
     /// flush 保活：进后台时若最新份还在排队等在途写完，
     /// 保活撑到续写完成才结束，不只保当前一份。
     private var flushKeeper: BackgroundTaskKeeper?
@@ -72,6 +75,19 @@ final class AIStore: ObservableObject {
         var current: Int { lock.lock(); defer { lock.unlock() }; return value }
         func bump() { lock.lock(); value += 1; lock.unlock() }
         func isCurrent(_ generation: Int) -> Bool { current == generation }
+    }
+
+    /// 线程安全写锁盒：任意线程持锁写快照，互斥保顺序。
+    private final class SaveWriteLockBox: @unchecked Sendable {
+        private let lock = NSLock()
+        func withLock(_ body: () -> Void) {
+            lock.lock()
+            defer { lock.unlock() }
+            body()
+        }
+        /// 等在途写完成（排空）：只等持锁的编码+写，
+        /// 持锁方不回调主线程，不会与主线程互等死锁。
+        func drain() { withLock {} }
     }
 
     /// 发送等关键路径批量落盘：期间 save() 只记脏，结束时
@@ -123,7 +139,11 @@ final class AIStore: ObservableObject {
         pendingSaveTask = nil
         pendingSaveSnapshot = nil
         deferredSaveDirty = false
-        saveQueue.sync {}
+        // 只排空在途写（持锁编码+写 defaults，不回调主线程）；
+        // 已排队未启动的旧写启动后代次校验即停，不覆盖恢复。
+        // 不再 saveQueue.sync 等串行队列：队列前序异步写的完成
+        // 回调要回主线程清状态，主线程同步等队列会互等挂住。
+        saveWriteLock.drain()
     }
 
     /// 后台写最新待写快照：主线程只交快照不等编码完成。
@@ -146,13 +166,15 @@ final class AIStore: ObservableObject {
         saveWriteInFlight = true
         let defaults = self.defaults
         let generation = self.saveGeneration
+        let writeLock = self.saveWriteLock
         // 每份写各自保活：并发 flush 不共用 keeper，
         // 先写完的一份 end 不误杀后一份的后台时间。
         let keeper = BackgroundTaskKeeper()
         keeper.begin(name: "argossh.ai.save.flush")
         saveQueue.async {
             Self.writeSaveSnapshot(snapshot, to: defaults,
-                                   generation: generation)
+                                   generation: generation,
+                                   writeLock: writeLock)
             keeper.end()
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -889,6 +911,17 @@ final class AIStore: ObservableObject {
 
     private nonisolated static func writeSaveSnapshot(
         _ snapshot: SaveSnapshot, to defaults: UserDefaults,
+        generation: SaveGenerationBox, writeLock: SaveWriteLockBox) {
+        // 全程持写锁：与同步写/恢复排空互斥，键级不交错；
+        // 持锁只编码+写 defaults，不回调主线程，等待有界。
+        writeLock.withLock {
+        writeSaveSnapshotLocked(snapshot, to: defaults,
+                                generation: generation)
+        }
+    }
+
+    private nonisolated static func writeSaveSnapshotLocked(
+        _ snapshot: SaveSnapshot, to defaults: UserDefaults,
         generation: SaveGenerationBox) {
         // 备份恢复已递增代次：旧快照逐键写前校验，
         // 任一键写前发现过期立即停写，不覆盖恢复数据。
@@ -947,10 +980,14 @@ final class AIStore: ObservableObject {
 
     /// 低频普通路径（改名/置顶/删除/上下文导入/设置变更等）：
     /// 同步落盘语义——返回前 defaults 已是最新值，调用方与
-    /// 恢复/重读立即读得到，不出现改名后读回旧值。编码与
-    /// 写仍在后台串行队列执行，主线程只同步等待这一份完成；
+    /// 恢复/重读立即读得到，不出现改名后读回旧值。编码与写
+    /// 直接在调用线程完成，绝不 saveQueue.sync 等后台串行
+    /// 队列：队列前序异步写的完成回调要回主线程清状态，主
+    /// 线程同步等队列与之互等，CI 两轮长时间挂住即此环。
+    /// 先递增代次作废在途/排队旧快照（逐键校验即停），再
+    /// 持写锁写最新全量，旧快照不覆盖新数据；等写锁只等
+    /// 在途一份编码+写，持锁方不回调主线程，等待有界。
     /// 低频路径可接受，高频路径走 saveCoalesced 不在此列。
-    /// 串行队列保证排在在途异步写之后，旧快照不覆盖新数据。
     private func save() {
         if deferredSaveDepth > 0 {
             deferredSaveDirty = true
@@ -960,13 +997,11 @@ final class AIStore: ObservableObject {
         pendingSaveTask = nil
         pendingSaveSnapshot = nil
         deferredSaveDirty = false
+        saveGeneration.bump()
         let snapshot = makeSaveSnapshot()
-        let defaults = self.defaults
-        let generation = self.saveGeneration
-        saveQueue.sync {
-            Self.writeSaveSnapshot(snapshot, to: defaults,
-                                   generation: generation)
-        }
+        Self.writeSaveSnapshot(snapshot, to: defaults,
+                               generation: saveGeneration,
+                               writeLock: saveWriteLock)
     }
 
     /// 高频路径（流式 upsert/用量记录）：只交最新快照合并
