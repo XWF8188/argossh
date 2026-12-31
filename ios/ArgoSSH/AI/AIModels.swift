@@ -678,6 +678,11 @@ struct AIConversation: Identifiable, Codable, Equatable {
     var serverName: String? = nil
     /// 本对话记忆开关（/memory），默认开：关时不读取也不写入记忆库
     var memoryEnabled: Bool = true
+    /// MCP 工具模式（会话级锁定）：新聊天默认关（正常聊天模式，不拉
+    /// MCP 工具）；显式调用需 MCP 的技能（如 /call-muse）后置 true，
+    /// 本会话后续普通消息也继续加载 MCP 工具；新聊天与 /clear 后
+    /// 恢复 false。旧数据无此字段，解码为 false。
+    var mcpToolModeEnabled: Bool = false
     /// 聊天历史置顶：置顶聊天在所属分类内排最前。旧数据无此字段，解码为 false。
     var isPinned: Bool = false
     var pinnedAt: Date? = nil
@@ -715,6 +720,7 @@ extension AIConversation {
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
         serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
         memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
+        mcpToolModeEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .mcpToolModeEnabled)) ?? false
         isPinned = (try? c.decodeIfPresent(Bool.self, forKey: .isPinned)) ?? false
         pinnedAt = try c.decodeIfPresent(Date.self, forKey: .pinnedAt)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()

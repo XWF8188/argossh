@@ -89,6 +89,9 @@ final class AIChatEngine: ObservableObject {
         weak var ai: AIStore?
         var server: ServerProfile?
         var extraSystem: String?
+        /// 本轮是否为需 MCP 的技能调用：重试保持同样的 MCP 加载，
+        /// 不靠解析 extraSystem 字符串猜。
+        var invokesMCPSkill: Bool = false
     }
     private var lastContext: TurnContext?
 
@@ -268,7 +271,8 @@ final class AIChatEngine: ObservableObject {
         mcpConfirmedThisTurn = false
         canRetry = false
         errorMessage = nil
-        runTurn(ai: ai, server: context.server, extraSystem: context.extraSystem)
+        runTurn(ai: ai, server: context.server, extraSystem: context.extraSystem,
+                invokesMCPSkill: context.invokesMCPSkill)
     }
 
     func resolveConfirm(_ approved: Bool) {
@@ -307,6 +311,7 @@ final class AIChatEngine: ObservableObject {
 
     /// 发送一轮：流式回复 + 工具调用循环（上限 settings.maxToolRounds）。
     func send(text: String, attachments: [AIAttachment] = [], ai: AIStore, server: ServerProfile?, extraSystem: String? = nil,
+              invokesMCPSkill: Bool = false,
               replacingFrom messageID: UUID? = nil,
               retainedAttachments: [AIAttachment] = []) {
         // 与生成/压缩互斥：进行中不追加消息、不起第二轮（UI 本就禁用，
@@ -331,6 +336,12 @@ final class AIChatEngine: ObservableObject {
         conversation.serverID = server?.id
         // 服务器名快照：历史分组用；服务器删掉后靠它认出是哪台
         conversation.serverName = server?.displayName
+        // 显式调用需 MCP 的技能即锁定本会话工具模式并随下面落盘；
+        // Plan 模式只出计划不执行，不锁定（退出 Plan 后需重新调用）。
+        if invokesMCPSkill, !planMode {
+            conversation.mcpToolModeEnabled = AIMCPLogic.nextToolMode(
+                current: conversation.mcpToolModeEnabled, skillRequiresMCP: true)
+        }
         ai.recordSent(text)
         ai.markOpen(conversation.id)
         ai.upsertConversation(conversation)
@@ -346,18 +357,21 @@ final class AIChatEngine: ObservableObject {
         confirmedThisTurn = false
         mcpConfirmedThisTurn = false
         lastUsageMissing = false
-        runTurn(ai: ai, server: server, extraSystem: extraSystem)
+        runTurn(ai: ai, server: server, extraSystem: extraSystem,
+                invokesMCPSkill: invokesMCPSkill)
     }
 
     /// 跑一轮模型请求 + 工具循环。重试也走这里：不追加用户消息，
     /// 历史（含已执行的工具结果）原样发给模型续接，不重跑命令。
-    private func runTurn(ai: AIStore, server: ServerProfile?, extraSystem: String?) {
+    private func runTurn(ai: AIStore, server: ServerProfile?, extraSystem: String?,
+                         invokesMCPSkill: Bool = false) {
         guard let provider = ai.activeProvider, !provider.selectedModel.isEmpty else {
             errorMessage = L10n.c("chat.noModel")
             canRetry = false
             return
         }
-        lastContext = TurnContext(ai: ai, server: server, extraSystem: extraSystem)
+        lastContext = TurnContext(ai: ai, server: server, extraSystem: extraSystem,
+                                  invokesMCPSkill: invokesMCPSkill)
         generation += 1
         let gen = generation
         let maxRounds = ai.settings.effectiveMaxToolRounds
@@ -391,9 +405,15 @@ final class AIChatEngine: ObservableObject {
             }
             let client = AIClient(provider: provider, apiKey: ai.apiKey(for: provider),
                                   settings: ai.settings, socks5Password: ai.socks5Password)
-            // Plan 模式不拉、不发送 MCP 工具；拉不到的服务器明说并跳过
+            // 正常聊天模式不拉 MCP：只有显式调用需 MCP 的技能、或
+            // 本会话已锁定工具模式时才 fetch；Plan 模式不拉、不发送。
+            // 拉不到的服务器明说并跳过，警告只在工具模式轮次出现。
             var mcpResolved: [AIMCPResolvedTool] = []
-            if !planMode, !ai.enabledMCPServers.isEmpty {
+            if AIMCPLogic.shouldLoadMCP(
+                planMode: planMode,
+                toolModeEnabled: conversation.mcpToolModeEnabled,
+                skillRequiresMCP: invokesMCPSkill,
+                hasEnabledServers: !ai.enabledMCPServers.isEmpty) {
                 let fetched = await ai.fetchMCPTools()
                 guard isCurrentGeneration(gen) else { return }
                 mcpResolved = fetched.resolved
@@ -615,6 +635,7 @@ final class AIChatEngine: ObservableObject {
             memories: ai.memories,
             memoryEnabled: conversation.memoryEnabled,
             mcpServerNames: mcpServerNames,
+            mcpToolModeEnabled: conversation.mcpToolModeEnabled,
             extra: extra)
     }
 
@@ -2465,6 +2486,8 @@ struct AIChatView: View {
             engine.conversation.messages = []
             engine.conversation.usage = TokenUsage()
             engine.conversation.contextTokens = 0
+            // /clear 等同新聊天：恢复正常聊天模式，不再拉 MCP
+            engine.conversation.mcpToolModeEnabled = false
             engine.lastUsageMissing = false
             ai.upsertConversation(engine.conversation)
             appendLocal(L10n.t("chat.clear.done", language))
@@ -2534,7 +2557,8 @@ struct AIChatView: View {
             }
             let question = rest.isEmpty ? L10n.tf("chat.skill.pleaseUse", language, skill.name) : rest
             engine.send(text: question, ai: ai, server: selectedServer,
-                        extraSystem: "本次必须使用技能「\(skill.name)」：\(skill.instructions)")
+                        extraSystem: "本次必须使用技能「\(skill.name)」：\(skill.instructions)",
+                        invokesMCPSkill: AIMCPLogic.skillRequiresMCP(skill))
         case .unknown(let cmd):
             appendLocal(L10n.tf("chat.slash.unknown", language, cmd, AISlashCommand.helpText))
         case .invalid(let message):

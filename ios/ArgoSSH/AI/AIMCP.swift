@@ -337,6 +337,40 @@ enum AIMCPLogic {
                              resolved: [AIMCPResolvedTool]) -> [AIMCPResolvedTool] {
         planMode ? [] : resolved
     }
+
+    /// 技能是否需要 MCP 工具：显式斜杠调用该技能时才加载 MCP，
+    /// 普通消息不做关键词猜测。判定标记（大小写不敏感，查
+    /// name/description/instructions）：
+    /// - "mcp"：技能指令直接写明用 MCP 工具（如 call-muse 的
+    ///   send_task_to_muse、mcp_ 前缀工具名）；
+    /// - "surge"：Surge 类技能经 Surge 的 MCP 服务器调用；
+    /// - "muse"：呼叫 Muse 类技能（call-muse）经 MCP 转交。
+    /// 不含这些标记的技能（如 skill-creator、写作类）调用时不拉 MCP，
+    /// 避免普通聊天/普通技能被 MCP 拉取失败警告打扰。
+    static let skillMCPMarkers = ["mcp", "surge", "muse"]
+
+    static func skillRequiresMCP(_ skill: AISkill) -> Bool {
+        let text = (skill.name + "\n" + skill.description + "\n"
+            + skill.instructions).lowercased()
+        return skillMCPMarkers.contains { text.contains($0) }
+    }
+
+    /// 本轮是否加载（fetch）MCP 工具：正常聊天模式（会话未锁定
+    /// 工具模式且本轮不是需 MCP 的技能调用）绝不拉；技能调用轮
+    /// 拉并锁定会话工具模式，锁定后普通轮继续拉；Plan 模式永不拉
+    /// （退出 Plan 后若会话已锁定则恢复拉）；无已启用服务器不拉。
+    static func shouldLoadMCP(planMode: Bool, toolModeEnabled: Bool,
+                              skillRequiresMCP: Bool,
+                              hasEnabledServers: Bool) -> Bool {
+        guard !planMode, hasEnabledServers else { return false }
+        return toolModeEnabled || skillRequiresMCP
+    }
+
+    /// 技能调用后的会话工具模式：需 MCP 的技能调用即锁定开启，
+    /// 已锁定保持开启；普通技能/普通消息不改变模式。
+    static func nextToolMode(current: Bool, skillRequiresMCP: Bool) -> Bool {
+        current || skillRequiresMCP
+    }
 }
 
 // MARK: - JSON-RPC 2.0 编解码（纯逻辑，可单测）
