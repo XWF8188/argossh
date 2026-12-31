@@ -2226,7 +2226,9 @@ struct AIHistoryView: View {
     @State private var search = ""
     @State private var renameTarget: AIConversation?
     @State private var renameDraft = ""
-    @State private var collapsedGroupIDs: Set<String> = AIHistoryView.loadCollapsedGroupIDs()
+    /// 折叠分类 ID 以逗号分隔保存（UUID 与 standalone 均不含逗号）。
+    /// 直接用 AppStorage 驱动界面，避免本地 State 与持久化状态不一致。
+    @AppStorage("aiHistoryCollapsedGroups.v2") private var collapsedGroupIDsRaw = ""
     var onPick: (AIConversation) -> Void
     var onDelete: (AIConversation) -> Void = { _ in }
     /// 重命名落库后同步内存引擎副本，参数为归一化后的标题
@@ -2234,19 +2236,8 @@ struct AIHistoryView: View {
     /// 置顶落库后同步内存引擎副本
     var onPin: (AIConversation, Bool, Date?) -> Void = { _, _, _ in }
 
-    private static let collapsedGroupsKey = "aiHistoryCollapsedGroups.v1"
-
-    private static func loadCollapsedGroupIDs() -> Set<String> {
-        guard let data = UserDefaults.standard.data(forKey: collapsedGroupsKey),
-              let ids = try? JSONDecoder().decode([String].self, from: data)
-        else { return [] }
-        return Set(ids)
-    }
-
-    private func saveCollapsedGroupIDs() {
-        if let data = try? JSONEncoder().encode(Array(collapsedGroupIDs).sorted()) {
-            UserDefaults.standard.set(data, forKey: Self.collapsedGroupsKey)
-        }
+    private var collapsedGroupIDs: Set<String> {
+        Set(collapsedGroupIDsRaw.split(separator: ",").map(String.init))
     }
 
     private func isCollapsed(_ group: AIHistoryGrouping.Group) -> Bool {
@@ -2256,14 +2247,13 @@ struct AIHistoryView: View {
     }
 
     private func toggleCollapsed(_ group: AIHistoryGrouping.Group) {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
-            if collapsedGroupIDs.contains(group.id) {
-                collapsedGroupIDs.remove(group.id)
-            } else {
-                collapsedGroupIDs.insert(group.id)
-            }
+        var next = collapsedGroupIDs
+        if next.contains(group.id) {
+            next.remove(group.id)
+        } else {
+            next.insert(group.id)
         }
-        saveCollapsedGroupIDs()
+        collapsedGroupIDsRaw = next.sorted().joined(separator: ",")
     }
 
     private func togglePin(_ conversation: AIConversation) {
@@ -2332,43 +2322,44 @@ struct AIHistoryView: View {
     }
 
     private func sectionTitle(_ group: AIHistoryGrouping.Group) -> some View {
-        Button { toggleCollapsed(group) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: group.tag.isStandalone ? "bubble.left" : "server.rack")
-                    .font(.subheadline)
-                    .foregroundStyle(group.tag.isDeleted
-                                     ? GlassTheme.readableSecondary : GlassTheme.accent)
-                Text(group.title).font(.headline).lineLimit(1).truncationMode(.middle)
-                Text("· \(group.conversations.count)")
-                    .font(.subheadline).foregroundStyle(GlassTheme.readableSecondary)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                if group.conversations.contains(where: \.isPinned) {
-                    Image(systemName: "pin.fill")
-                        .font(.caption)
-                        .foregroundStyle(GlassTheme.accent)
-                }
-                Spacer()
-                Text(L10n.t(isCollapsed(group)
-                            ? "chat.history.expand" : "chat.history.collapse",
-                            language))
-                    .font(.subheadline)
+        HStack(spacing: 6) {
+            Image(systemName: group.tag.isStandalone ? "bubble.left" : "server.rack")
+                .font(.subheadline)
+                .foregroundStyle(group.tag.isDeleted
+                                 ? GlassTheme.readableSecondary : GlassTheme.accent)
+            Text(group.title).font(.headline).lineLimit(1).truncationMode(.middle)
+            Text("· \(group.conversations.count)")
+                .font(.subheadline).foregroundStyle(GlassTheme.readableSecondary)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            if group.conversations.contains(where: \.isPinned) {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
                     .foregroundStyle(GlassTheme.accent)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                Image(systemName: "chevron.down")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(GlassTheme.accent)
-                    .frame(width: 28, height: 44)
-                    .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            Spacer()
+            Text(L10n.t(isCollapsed(group)
+                        ? "chat.history.expand" : "chat.history.collapse",
+                        language))
+                .font(.subheadline)
+                .foregroundStyle(GlassTheme.accent)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Image(systemName: "chevron.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(GlassTheme.accent)
+                .frame(width: 28, height: 44)
+                .rotationEffect(.degrees(isCollapsed(group) ? -90 : 0))
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { toggleCollapsed(group) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(group.title)
         .accessibilityValue(L10n.t(isCollapsed(group)
                                    ? "chat.history.expand" : "chat.history.collapse",
                                    language))
+        .accessibilityAction { toggleCollapsed(group) }
     }
 
     private func row(_ conversation: AIConversation,
