@@ -630,23 +630,6 @@ final class AIFeatureTests: XCTestCase {
             followBottom: true, userScrolling: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: false, userScrolling: false))
-        // sizeChanges 锚底：只在生成中、跟随开、超出一屏、用户未
-        // 实际位移滚动才连续锁底（tracking 按住不算位移，锚定保持）
-        XCTAssertTrue(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: false, isGenerating: true))
-        XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: false, isGenerating: false),
-            "非生成时展开过程卡/附件长高不锚底推走阅读位置")
-        XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: false, contentFits: false, isGenerating: true),
-            "手动上滑看历史不锚底强拉")
-        XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: true, isGenerating: true),
-            "欢迎区一屏放得下保持顶锚")
-        XCTAssertFalse(AIScrollBottomLogic.anchorsBottomOnSizeChange(
-            followBottom: true, contentFits: false, isGenerating: true,
-            userScrollActive: true),
-            "用户拖动/惯性位移中不与手势抢位置")
         // 手动滚底通道：已贴底跳过不与锚底双通道抢目标，
         // 镜头确实落后才补滚；force 离散事件绕过距底检查
         XCTAssertFalse(AIScrollBottomLogic.shouldManualScrollToBottom(
@@ -772,6 +755,71 @@ final class AIFeatureTests: XCTestCase {
             userScrolling: true, phase: .tracking))
         XCTAssertFalse(AIScrollBottomLogic.shouldHealUserScrolling(
             userScrolling: false, phase: .idle))
+    }
+
+    /// 闩锁集成序列：按视图层真实顺序模拟停稳置闩锁 →
+    /// setFollowBottom 同步（不清闩锁）→ 下一拍钉底判定，
+    /// 及三条清闩锁路径与生成长高不置闩锁。
+    func testSettledAwayLatchSequence() {
+        // 轻 flick 停稳距底 60：置闩锁，跟随关，下一拍不钉
+        var settledAway = AIScrollBottomLogic.settledAwayAfterSettle(
+            distanceFromBottom: 60)
+        var follow = AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 60, phase: .settled)
+        XCTAssertTrue(settledAway)
+        XCTAssertFalse(follow)
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: follow, userScrolling: false,
+            contentFits: false, settlePending: false,
+            settledAway: settledAway),
+            "停稳 60pt 闩锁仍真，下一拍不拉回")
+        // 即使跟随被其它路径置回 true，闩锁未清仍不钉
+        XCTAssertFalse(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: false,
+            settledAway: settledAway),
+            "通用 setFollowBottom(true) 不清闩锁")
+        // 生成长高（idle 距底拉大）不置闩锁、不清闩锁
+        XCTAssertFalse(AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
+            distanceFromBottom: 0, phase: .idle))
+        XCTAssertFalse(AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
+            distanceFromBottom: 0, phase: .tracking))
+        follow = AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 900, phase: .idle)
+        XCTAssertTrue(follow, "生成长高不关跟随")
+        // 滑回距底 30 内（拖动/惯性/停稳）清闩锁恢复钉底
+        for phase in [AIScrollBottomLogic.UserPhase.interacting,
+                      .decelerating, .settled] {
+            XCTAssertTrue(AIScrollBottomLogic
+                .shouldClearSettledAwayOnScroll(
+                    distanceFromBottom: 30, phase: phase))
+            XCTAssertFalse(AIScrollBottomLogic
+                .shouldClearSettledAwayOnScroll(
+                    distanceFromBottom: 31, phase: phase))
+        }
+        settledAway = false  // 几何回调滑回清位
+        follow = AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 10, phase: .decelerating)
+        XCTAssertTrue(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: follow, userScrolling: false,
+            contentFits: false, settlePending: false,
+            settledAway: settledAway),
+            "滑回 30 内清闩锁后恢复钉底")
+        // 停稳 30 内不清跟随且闩锁清位
+        XCTAssertFalse(AIScrollBottomLogic.settledAwayAfterSettle(
+            distanceFromBottom: 30))
+        XCTAssertTrue(AIScrollBottomLogic.settledAwayAfterSettle(
+            distanceFromBottom: 31))
+        // 点浮钮/发新消息：视图层 resumeFollowBottom 显式清
+        // 闩锁+开跟随（纯逻辑层以清位后判定钉底验证）
+        settledAway = AIScrollBottomLogic.settledAwayAfterSettle(
+            distanceFromBottom: 60)
+        settledAway = false  // resumeFollowBottom
+        XCTAssertTrue(AIScrollBottomLogic.shouldPinToBottom(
+            isGenerating: true, followBottom: true, userScrolling: false,
+            contentFits: false, settlePending: false,
+            settledAway: settledAway),
+            "浮钮/新消息清闩锁后恢复钉底")
     }
 
     func testScrollCoalescer() {

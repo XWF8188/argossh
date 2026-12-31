@@ -1090,14 +1090,25 @@ struct AIChatView: View {
 
     /// 同步跟随开关到状态盒与视图镜像（锚底修饰符读镜像），
     /// 只在真正翻转时写 @State。
+    /// 通用跟随开关同步：不清 settledAway 闩锁。闩锁只在滑回
+    /// 距底 30 内、点回到底部浮钮、发新消息三处显式清
+    /// （见 resumeFollowBottom 与几何回调），否则停稳刚置闩锁
+    /// 紧接 setFollowBottom 就会把闩锁清掉、下一拍拉回。
     private func setFollowBottom(_ value: Bool) {
-        if value { scrollFollow.settledAway = false }
         if scrollFollow.followBottom != value {
             scrollFollow.followBottom = value
         }
         if followBottomEnabled != value {
             followBottomEnabled = value
         }
+    }
+
+    /// 显式恢复跟随并清 settledAway 闩锁：只用于点回到底部
+    /// 浮钮与发新消息（submit/快捷提问/重试）。滑回底部清闩锁
+    /// 走几何回调的 shouldClearSettledAwayOnScroll。
+    private func resumeFollowBottom() {
+        scrollFollow.settledAway = false
+        setFollowBottom(true)
     }
 
     /// 生成中连续锁底的主路径是系统 sizeChanges 锚底（见 ScrollView
@@ -1152,12 +1163,9 @@ struct AIChatView: View {
     /// 程序滚动只触发 animating/idle 阶段，不关跟随。锚底保留
     /// 为辅助（同目标无动画，不打架），钉底负责强保证。
     private func startPinTimer(_ proxy: ScrollViewProxy) {
-        // 旧任务未退但已属旧会话/旧代次：取消替换，不被吞；
-        // 同会话同代次已在跑才跳过。
-        if scrollFollow.pinTask != nil,
-           scrollFollow.pinSessionID == sessions.currentID {
-            return
-        }
+        // 旧任务一律取消替换（代次递增作废旧任务）：同会话旧
+        // 任务可能正因生成结束退出但引用未清，此时跳过会把新
+        // 一轮启动吞掉、全程无钉；重复启动只是换新任务，无害。
         scrollFollow.pinTask?.cancel()
         let state = scrollFollow
         let generation = state.generation
@@ -1282,6 +1290,7 @@ struct AIChatView: View {
                                         .font(.footnote).foregroundStyle(GlassTheme.statusRed)
                                     if engine.canRetry && !engine.isStreaming {
                                         Button {
+                                            resumeFollowBottom()
                                             engine.retry()
                                         } label: {
                                             Label(L10n.t("chat.retry", language),
@@ -1359,6 +1368,13 @@ struct AIChatView: View {
                     // 只在状态真正变化时写 @State：逐帧写会让整页每帧重绘
                     //（Markdown 重解析+全部 UITextView 重测），是拖影主因
                     scrollFollow.lastDistanceFromBottom = distance
+                    // 滑回距底 30 内显式清闩锁恢复钉底；生成长高/
+                    // 程序滚动（idle/tracking）不清，闩锁不被误清
+                    if AIScrollBottomLogic.shouldClearSettledAwayOnScroll(
+                        distanceFromBottom: distance,
+                        phase: scrollFollow.userPhase) {
+                        scrollFollow.settledAway = false
+                    }
                     let near = AIScrollBottomLogic.isNearBottom(
                         distanceFromBottom: distance, wasNearBottom: isNearBottom)
                     if near != isNearBottom { isNearBottom = near }
@@ -1460,9 +1476,12 @@ struct AIChatView: View {
                                 // 只认用户主动滚动停稳落点：距底超
                                 // 阈值闩锁 settledAway，钉底不再拉回；
                                 // 生成中长高（idle）不走这里不误关。
-                                if distance > AIScrollBottomLogic.hideThreshold {
-                                    scrollFollow.settledAway = true
-                                }
+                                // 置/清闩锁只认停稳落点：超 30 置位，
+                                // 30 内清位；随后 setFollowBottom
+                                // 不再清闩锁，轻 flick 落点不被拉回
+                                scrollFollow.settledAway = AIScrollBottomLogic
+                                    .settledAwayAfterSettle(
+                                        distanceFromBottom: distance)
                                 setFollowBottom(settledFollow)
                                 // 停稳距底 30 以内才补滚到底；停在更远
                                 // 处是手动上滑看历史，不强拉。
@@ -1508,7 +1527,7 @@ struct AIChatView: View {
                         isGenerating: engine.isStreaming || engine.isCompacting,
                         isScrollActive: isScrollActive) {
                         Button {
-                            setFollowBottom(true)
+                            resumeFollowBottom()
                             isNearBottom = true
                             withAnimation { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                         } label: {
@@ -1625,6 +1644,7 @@ struct AIChatView: View {
                     set: { if !$0 { pendingRetryMessageID = nil } })) {
                 Button(L10n.t("chat.retryShort", language)) {
                     if let id = pendingRetryMessageID {
+                        resumeFollowBottom()
                         engine.retryUserMessage(
                             id: id, ai: ai, server: selectedServer,
                             retainedAttachments: attachments)
@@ -1999,6 +2019,7 @@ struct AIChatView: View {
                       spacing: GlassTheme.cardSpacing) {
                 ForEach(AIQuickPrompt.all) { prompt in
                     Button {
+                        resumeFollowBottom()
                         engine.send(text: quickPromptText(prompt), ai: ai, server: selectedServer)
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
@@ -2595,15 +2616,15 @@ struct AIChatView: View {
         input = ""
         editingMessageID = nil
         selectedServerID = nil
-        setFollowBottom(true)
+        resumeFollowBottom()
         isNearBottom = true
     }
 
     private func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        // 发出新消息即恢复跟随，回复流式期间保持贴底
-        setFollowBottom(true)
+        // 发出新消息即恢复跟随并清闩锁，回复流式期间保持贴底
+        resumeFollowBottom()
         input = ""
         if attachments.isEmpty, let command = AISlashCommand.parse(text) {
             editingMessageID = nil

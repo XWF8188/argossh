@@ -1388,7 +1388,12 @@ enum AIAttachmentLoader {
             format.opaque = true
             let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
             // draw(in:) 按 imageOrientation 校正方向，输出不再带旋转标记
-            let resized = renderer.image { _ in
+            let resized = renderer.image { context in
+                // opaque 画布默认黑底：透明图（PNG 截图/贴纸）
+                // 先填白再画，透明区不变成黑块；不透明照片
+                // 全覆盖画布，填白无影响
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: targetSize))
                 image.draw(in: CGRect(origin: .zero, size: targetSize))
             }
             guard let data = resized.jpegData(

@@ -252,24 +252,31 @@ enum AIScrollBottomLogic {
         distanceFromBottom <= hideThreshold
     }
 
+    /// 停稳落点闩锁 settledAway：用户主动滚动停稳距底超
+    /// hideThreshold 置位（轻 flick 停 31-90 不被钉底拉回），
+    /// 停在 30 内清位。只由停稳判定调用，生成长高不置位。
+    static func settledAwayAfterSettle(distanceFromBottom: Double) -> Bool {
+        distanceFromBottom > hideThreshold
+    }
+
+    /// 滚动中滑回距底 hideThreshold 内是否清闩锁：只认用户
+    /// 真实滚动（拖动/惯性/停稳），生成长高与程序滚动（idle）
+    /// 及按住未移动（tracking）不清，避免闩锁刚置位被误清。
+    /// 点浮钮/发新消息清闩锁由调用方显式执行，不走这里。
+    static func shouldClearSettledAwayOnScroll(
+        distanceFromBottom: Double, phase: UserPhase) -> Bool {
+        switch phase {
+        case .interacting, .decelerating, .settled:
+            return distanceFromBottom <= hideThreshold
+        case .tracking, .idle:
+            return false
+        }
+    }
+
     /// 是否应自动滚到底：跟随开且用户不在滚动中（滚动中不与手势抢位置，
     /// 停稳后由停滚回调补滚）。
     static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool) -> Bool {
         followBottom && !userScrolling
-    }
-
-    /// 内容长高时是否用系统 sizeChanges 锚底连续锁底：只在生成中
-    /// （streaming/compacting）启用，跟随开且内容超出一屏才锚底，
-    /// 镜头随输出一起往下走；跟随关（手动上滑看历史）、内容一屏
-    /// 放得下（欢迎区顶锚）、用户实际位移滚动中（拖动/惯性，
-    /// userScrollActive 只含这两者，tracking 按住未移动不算）或
-    /// 非生成时（展开过程卡/附件加载长高）不锚底，避免强拉/跳位。
-    /// 生成结束的落点由落点校验补滚兜底。
-    static func anchorsBottomOnSizeChange(followBottom: Bool,
-                                          contentFits: Bool,
-                                          isGenerating: Bool,
-                                          userScrollActive: Bool = false) -> Bool {
-        followBottom && !contentFits && isGenerating && !userScrollActive
     }
 
     /// 手动滚底通道执行判定：跟随开、用户未滚动、且镜头确实落后
