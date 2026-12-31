@@ -336,12 +336,8 @@ final class AIChatEngine: ObservableObject {
         conversation.serverID = server?.id
         // 服务器名快照：历史分组用；服务器删掉后靠它认出是哪台
         conversation.serverName = server?.displayName
-        // 显式调用需 MCP 的技能即锁定本会话工具模式并随下面落盘；
-        // Plan 模式只出计划不执行，不锁定（退出 Plan 后需重新调用）。
-        if invokesMCPSkill, !planMode {
-            conversation.mcpToolModeEnabled = AIMCPLogic.nextToolMode(
-                current: conversation.mcpToolModeEnabled, skillRequiresMCP: true)
-        }
+        // 工具模式成功才锁：技能调用轮 fetch 拿到可用工具后才在
+        // runTurn 置位落盘；发送时不预锁，失败不锁（Plan 同样不锁）。
         ai.recordSent(text)
         ai.markOpen(conversation.id)
         ai.upsertConversation(conversation)
@@ -417,6 +413,17 @@ final class AIChatEngine: ObservableObject {
                 let fetched = await ai.fetchMCPTools()
                 guard isCurrentGeneration(gen) else { return }
                 mcpResolved = fetched.resolved
+                // 成功才锁：技能调用轮至少拿到一个可用工具才锁定
+                // 本会话工具模式并落盘；全失败/无工具不锁，下次
+                // 再调用技能重试。已锁定会话失败保持锁定不解锁。
+                let nextMode = AIMCPLogic.nextToolMode(
+                    current: conversation.mcpToolModeEnabled,
+                    skillInvoked: invokesMCPSkill,
+                    fetchSucceededWithTools: !mcpResolved.isEmpty)
+                if nextMode != conversation.mcpToolModeEnabled {
+                    conversation.mcpToolModeEnabled = nextMode
+                    upsertIfCurrent(ai: ai, generation: gen)
+                }
                 if !fetched.failures.isEmpty {
                     conversation.messages.append(AIMessage(
                         role: .assistant,
@@ -430,7 +437,8 @@ final class AIChatEngine: ObservableObject {
             let mcpForTurn = AIMCPLogic.toolsForTurn(planMode: planMode, resolved: mcpResolved)
             let system = buildSystemPrompt(
                 ai: ai, server: server, extra: extraSystem,
-                mcpServerNames: Array(Set(mcpForTurn.map(\.server.name))).sorted())
+                mcpServerNames: Array(Set(mcpForTurn.map(\.server.name))).sorted(),
+                invokesMCPSkill: invokesMCPSkill)
             var rounds = 0
             while rounds < maxRounds {
                 guard isCurrentGeneration(gen) else { return }
@@ -623,7 +631,8 @@ final class AIChatEngine: ObservableObject {
     }
 
     private func buildSystemPrompt(ai: AIStore, server: ServerProfile?, extra: String?,
-                                   mcpServerNames: [String] = []) -> String {
+                                   mcpServerNames: [String] = [],
+                                   invokesMCPSkill: Bool = false) -> String {
         AISystemPromptBuilder.build(
             userPrompt: ai.settings.systemPrompt,
             replyLanguage: ai.settings.replyLanguage,
@@ -635,7 +644,9 @@ final class AIChatEngine: ObservableObject {
             memories: ai.memories,
             memoryEnabled: conversation.memoryEnabled,
             mcpServerNames: mcpServerNames,
-            mcpToolModeEnabled: conversation.mcpToolModeEnabled,
+            // 技能调用轮 fetch 失败未锁定也要走「工具不可用」文案，
+            // 不能误导模型说用户还没调用技能。
+            mcpToolModeEnabled: conversation.mcpToolModeEnabled || invokesMCPSkill,
             extra: extra)
     }
 

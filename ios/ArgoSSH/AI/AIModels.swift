@@ -679,9 +679,10 @@ struct AIConversation: Identifiable, Codable, Equatable {
     /// 本对话记忆开关（/memory），默认开：关时不读取也不写入记忆库
     var memoryEnabled: Bool = true
     /// MCP 工具模式（会话级锁定）：新聊天默认关（正常聊天模式，不拉
-    /// MCP 工具）；显式调用需 MCP 的技能（如 /call-muse）后置 true，
-    /// 本会话后续普通消息也继续加载 MCP 工具；新聊天与 /clear 后
-    /// 恢复 false。旧数据无此字段，解码为 false。
+    /// MCP 工具）；显式调用需 MCP 的技能（如 /call-muse）且 fetch
+    /// 成功拿到工具后才置 true（失败不锁），本会话后续普通消息也
+    /// 继续加载 MCP 工具；新聊天与 /clear 后恢复 false。旧数据无
+    /// 此字段，解码为 false。
     var mcpToolModeEnabled: Bool = false
     /// 聊天历史置顶：置顶聊天在所属分类内排最前。旧数据无此字段，解码为 false。
     var isPinned: Bool = false

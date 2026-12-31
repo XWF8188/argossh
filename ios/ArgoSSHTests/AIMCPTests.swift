@@ -276,6 +276,21 @@ final class AIMCPTests: XCTestCase {
         let writing = AISkill(name: "polish", description: "润色文字",
                               instructions: "把用户给的文字改得更通顺，不要改原意")
         XCTAssertFalse(AIMCPLogic.skillRequiresMCP(writing))
+        // 词边界：museum/surgeon 类普通词不误触发
+        let museum = AISkill(name: "museum-guide", description: "博物馆导览",
+                             instructions: "介绍 museum 展品，提到 surgeon 也不触发")
+        XCTAssertFalse(AIMCPLogic.skillRequiresMCP(museum))
+        // 下划线/连字符是边界：mcp_ 前缀与联动桥工具名命中
+        let prefixed = AISkill(name: "bridge", description: "联动",
+                               instructions: "找 mcp_ 开头的工具，调用 check_task_result 查结果")
+        XCTAssertTrue(AIMCPLogic.skillRequiresMCP(prefixed))
+        let sendTask = AISkill(name: "delegate", description: "转交任务",
+                               instructions: "用 send_task_to_muse 发送")
+        XCTAssertTrue(AIMCPLogic.skillRequiresMCP(sendTask))
+        // 纯中文不写明 MCP/Surge/Muse：不触发（名实可预期）
+        let chineseOnly = AISkill(name: "呼叫助手", description: "转交任务",
+                                  instructions: "把任务转交给另一个助手处理")
+        XCTAssertFalse(AIMCPLogic.skillRequiresMCP(chineseOnly))
     }
 
     func testShouldLoadMCPDecision() {
@@ -299,10 +314,20 @@ final class AIMCPTests: XCTestCase {
         XCTAssertFalse(AIMCPLogic.shouldLoadMCP(
             planMode: false, toolModeEnabled: true,
             skillRequiresMCP: true, hasEnabledServers: false))
-        // 锁定状态转移：技能调用开、普通轮保持、普通技能不开
-        XCTAssertTrue(AIMCPLogic.nextToolMode(current: false, skillRequiresMCP: true))
-        XCTAssertTrue(AIMCPLogic.nextToolMode(current: true, skillRequiresMCP: false))
-        XCTAssertFalse(AIMCPLogic.nextToolMode(current: false, skillRequiresMCP: false))
+        // 成功才锁：技能调用且 fetch 拿到工具才锁定
+        XCTAssertTrue(AIMCPLogic.nextToolMode(
+            current: false, skillInvoked: true, fetchSucceededWithTools: true))
+        // fetch 失败/无工具：不锁定，下次再调用技能重试
+        XCTAssertFalse(AIMCPLogic.nextToolMode(
+            current: false, skillInvoked: true, fetchSucceededWithTools: false))
+        // 普通轮/普通技能不锁定
+        XCTAssertFalse(AIMCPLogic.nextToolMode(
+            current: false, skillInvoked: false, fetchSucceededWithTools: true))
+        // 已锁定保持：后续轮 fetch 失败不自动解锁
+        XCTAssertTrue(AIMCPLogic.nextToolMode(
+            current: true, skillInvoked: false, fetchSucceededWithTools: false))
+        XCTAssertTrue(AIMCPLogic.nextToolMode(
+            current: true, skillInvoked: true, fetchSucceededWithTools: false))
     }
 
     func testConversationToolModeDefaultAndLegacyDecode() throws {
