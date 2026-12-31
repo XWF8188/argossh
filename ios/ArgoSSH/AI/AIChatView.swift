@@ -2312,18 +2312,17 @@ struct AIHistoryView: View {
                         }
                     }
                     ForEach(groups) { group in
-                        VStack(spacing: GlassTheme.cardSpacing) {
-                            categoryHeader(group)
-                            if !isCollapsed(group) {
-                                ForEach(group.conversations) {
-                                    row($0, tag: group.tag)
-                                }
-                            }
-                        }
+                        categoryCard(group)
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
                 .padding(.vertical, GlassTheme.cardSpacing)
+                // 折叠/展开只改布局，不做动画：多层玻璃在高度变化时
+                // 若各自补间移动，会出现卡片重影与文字叠加。
+                .transaction { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
             }
             .glassPage()
             .navigationTitle(L10n.t("chat.history", language))
@@ -2347,6 +2346,29 @@ struct AIHistoryView: View {
     private func beginRename(_ conversation: AIConversation) {
         renameDraft = conversation.title
         renameTarget = conversation
+    }
+
+    /// 一个分类只用一张玻璃卡：标题长条在卡顶，聊天记录在同一卡内
+    /// 以分隔线区分。行不再各自带玻璃层与阴影，避免展开/折叠时
+    /// 多张玻璃卡高度变化、移动不同步而重影错位。
+    private func categoryCard(_ group: AIHistoryGrouping.Group) -> some View {
+        VStack(spacing: 0) {
+            categoryHeader(group)
+            if !isCollapsed(group) {
+                Divider()
+                    .padding(.horizontal, GlassTheme.cardPadding)
+                ForEach(Array(group.conversations.enumerated()),
+                        id: \.element.id) { index, conversation in
+                    row(conversation, tag: group.tag)
+                    if index < group.conversations.count - 1 {
+                        Divider()
+                            .padding(.horizontal, GlassTheme.cardPadding)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
     }
 
     private func categoryHeader(_ group: AIHistoryGrouping.Group) -> some View {
@@ -2390,7 +2412,6 @@ struct AIHistoryView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
-        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -2402,42 +2423,50 @@ struct AIHistoryView: View {
 
     private func row(_ conversation: AIConversation,
                      tag: AIHistoryGrouping.ServerTag) -> some View {
-        GlassCard {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(conversation.title).font(.headline).lineLimit(1)
-                    if !conversation.summary.isEmpty {
-                        Text(conversation.summary)
-                            .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
-                    }
-                    AIServerLabelChip(tag: tag)
-                    Text(L10n.tf("chat.history.meta", language, conversation.updatedAt.formatted(date: .abbreviated, time: .shortened), conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens)))
-                        .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        // 行在分类整卡内，不再单独套玻璃卡；整行仍可点开聊天。
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(conversation.title).font(.headline).lineLimit(1)
+                if !conversation.summary.isEmpty {
+                    Text(conversation.summary)
+                        .font(.footnote).foregroundStyle(GlassTheme.readableSecondary).lineLimit(2)
                 }
-                Spacer()
-                Button { togglePin(conversation) } label: {
-                    Image(systemName: conversation.isPinned ? "pin.fill" : "pin")
-                        .foregroundStyle(conversation.isPinned
-                                         ? GlassTheme.accent
-                                         : GlassTheme.readableSecondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.t(conversation.isPinned
-                                           ? "chat.unpin" : "chat.pin", language))
-                Button(role: .destructive) {
-                    ai.deleteConversation(conversation)
-                    onDelete(conversation)
-                } label: { Image(systemName: "trash") }
-                .buttonStyle(.glass)
+                AIServerLabelChip(tag: tag)
+                Text(L10n.tf("chat.history.meta", language, conversation.updatedAt.formatted(date: .abbreviated, time: .shortened), conversation.messages.count, TokenUsage.format(conversation.usage.totalTokens)))
+                    .font(.caption).foregroundStyle(GlassTheme.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                onPick(conversation)
-                dismiss()
+            Spacer()
+            Button { togglePin(conversation) } label: {
+                Image(systemName: conversation.isPinned ? "pin.fill" : "pin")
+                    .foregroundStyle(conversation.isPinned
+                                     ? GlassTheme.accent
+                                     : GlassTheme.readableSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t(conversation.isPinned
+                                       ? "chat.unpin" : "chat.pin", language))
+            Button(role: .destructive) {
+                ai.deleteConversation(conversation)
+                onDelete(conversation)
+            } label: {
+                Image(systemName: "trash")
+                    .foregroundStyle(GlassTheme.statusRed)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("common.delete", language))
+        }
+        .padding(.horizontal, GlassTheme.cardPadding)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onPick(conversation)
+            dismiss()
         }
         // 长按菜单置顶/重命名/删除（删除按钮仍在行内）
         .contextMenu {
