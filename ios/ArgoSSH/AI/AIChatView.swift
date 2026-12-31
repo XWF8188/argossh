@@ -2218,6 +2218,40 @@ struct AIChatView: View {
 
 // MARK: - 历史 / 目标服务器
 
+/// 分类标题整条长条都是按钮：文字、空白、右侧箭头任意位置点按
+/// 都折叠/展开，箭头在长条内部随状态旋转。
+private struct HistoryCategoryDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
+                    configuration.isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    configuration.label
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(GlassTheme.accent)
+                        .frame(width: 28, height: 44)
+                        .rotationEffect(
+                            .degrees(configuration.isExpanded ? 0 : -90))
+                }
+                .padding(.horizontal, GlassTheme.cardPadding)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
+                .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
+            }
+            .buttonStyle(.plain)
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+    }
+}
+
 struct AIHistoryView: View {
     @AppStorage("appLanguage") private var language: AppLanguage = .zhHans
     @EnvironmentObject private var ai: AIStore
@@ -2310,6 +2344,7 @@ struct AIHistoryView: View {
                         } label: {
                             sectionTitle(group)
                         }
+                        .disclosureGroupStyle(HistoryCategoryDisclosureStyle())
                     }
                 }
                 .padding(.horizontal, GlassTheme.pagePadding)
@@ -2363,10 +2398,6 @@ struct AIHistoryView: View {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, GlassTheme.cardPadding)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .themedGlassCard(cornerRadius: GlassTheme.cardRadius)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(group.title)
         .accessibilityValue(L10n.t(isCollapsed(group)
