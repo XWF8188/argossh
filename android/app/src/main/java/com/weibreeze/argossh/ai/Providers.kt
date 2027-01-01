@@ -3,6 +3,7 @@ package com.weibreeze.argossh.ai
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -61,6 +62,11 @@ data class AiProvider(
 
     fun endpoint(path: String): String =
         baseUrl.trim().trimEnd('/') + "/" + path
+
+    /** Only chat-protocol providers can become the active sender;
+     *  Anthropic etc. may be saved but never activated into a dead
+     *  route before their protocol batch lands. */
+    val canActivate: Boolean get() = protocolKind == "openAIChat" && !kind.isOAuth
 
     val chatEndpointPreview: String get() = endpoint("chat/completions")
     val modelsEndpointPreview: String get() = endpoint("models")
@@ -145,6 +151,9 @@ object ModelList {
 
 /** Save-time validation (iOS AIProviderValidation). Null = saveable. */
 object ProviderValidation {
+    const val MAX_MODELS = 1000
+    const val MAX_MODEL_NAME = 256
+
     fun error(provider: AiProvider): String? {
         if (provider.kind.isOAuth) return "OpenAI (OAuth) 尚未接入，请用 OpenAI 服务商填 API Key"
         if (provider.name.isBlank()) return "请填写服务商名称"
@@ -155,13 +164,24 @@ object ProviderValidation {
             uri.host.isNullOrEmpty()) {
             return "Base URL 无效：需 http/https 地址，例如 https://api.openai.com/v1"
         }
+        if (uri.userInfo != null || uri.rawQuery != null ||
+            uri.rawFragment != null) {
+            return "Base URL 不能带账号、查询参数或片段，请只填接口地址"
+        }
         // Same gate as sending: public endpoints HTTPS only.
         McpProtocol.urlAllowed(url, label = "AI 服务商")?.let { return it }
+        if (provider.customUserAgent.any { it == '\r' || it == '\n' }) {
+            return "单独 User Agent 不能含换行"
+        }
         val cleaned = ModelList.dedup(provider.models)
         if (cleaned.isEmpty()) return "请至少添加一个模型（可同步模型或手动添加）"
         if (provider.selectedModel.isBlank()) return "请选择一个模型"
         if (provider.selectedModel !in cleaned) {
             return "已选模型 ${provider.selectedModel} 不在模型列表里"
+        }
+        if (cleaned.size > MAX_MODELS) return "模型数量超过上限 $MAX_MODELS 个"
+        if (cleaned.any { it.length > MAX_MODEL_NAME }) {
+            return "模型名过长（上限 $MAX_MODEL_NAME 字符）"
         }
         return null
     }
@@ -235,6 +255,63 @@ object ProviderBookCodec {
     }
 }
 
+/** Whole-book structural validation for backup import. Null = valid. */
+object ProviderBookValidation {
+    fun error(book: ProviderBook): String? {
+        val ids = book.providers.map { it.id }
+        if (ids.any { it.isBlank() }) return "备份校验失败：providers 含空 id"
+        if (ids.distinct().size != ids.size) {
+            return "备份校验失败：providers id 重复"
+        }
+        for (p in book.providers) {
+            if (p.models.size > ProviderValidation.MAX_MODELS) {
+                return "备份校验失败：服务商 ${p.name} 模型数量超过上限"
+            }
+            if (p.models.any { it.length > ProviderValidation.MAX_MODEL_NAME }) {
+                return "备份校验失败：服务商 ${p.name} 模型名过长"
+            }
+            if (p.selectedModel.isNotBlank() &&
+                p.selectedModel !in p.models) {
+                return "备份校验失败：服务商 ${p.name} 已选模型不在模型列表里"
+            }
+        }
+        return null
+    }
+}
+
+/**
+ * Per-model test result key, bound to endpoint + key fingerprint:
+ * editing the base URL or API key invalidates the red/green dot
+ * instead of carrying a stale result to a different endpoint.
+ */
+object ModelTestKey {
+    fun of(provider: AiProvider, model: String): String {
+        val material = provider.baseUrl.trim().trimEnd('/') + "\n" +
+            provider.apiKey
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(material.toByteArray(Charsets.UTF_8))
+        val fp = digest.take(8).joinToString("") { "%02x".format(it) }
+        return "${provider.id}|$model|$fp"
+    }
+}
+
+/**
+ * Local API-key retention on backup import is bound to the endpoint:
+ * a preserved local key is only kept when the incoming provider
+ * points at the same base URL, never sent to a changed endpoint.
+ */
+object ProviderKeyRetention {
+    fun sameEndpoint(a: String, b: String): Boolean =
+        a.trim().trimEnd('/') == b.trim().trimEnd('/')
+
+    fun mayPreserveLocalKey(
+        existingBaseUrl: String?,
+        incomingBaseUrl: String,
+        localKey: String
+    ): Boolean = localKey.isNotEmpty() && existingBaseUrl != null &&
+        sameEndpoint(existingBaseUrl, incomingBaseUrl)
+}
+
 /** Command confirmation tiers (iOS AICommandConfirmMode). */
 enum class ConfirmMode(val title: String, val detail: String) {
     EVERY_TIME("每次确认", "每条普通命令都弹窗确认"),
@@ -244,6 +321,15 @@ enum class ConfirmMode(val title: String, val detail: String) {
     companion object {
         fun fromName(name: String): ConfirmMode =
             entries.firstOrNull { it.name == name } ?: ONCE_PER_TURN
+
+        /**
+         * Legacy confirmEveryCommand migration without downgrade:
+         * true meant every command confirmed, so it becomes
+         * EVERY_TIME (not the once-per-turn default); false meant
+         * destructive-only and stays that way.
+         */
+        fun migrateLegacy(confirmEveryCommand: Boolean): ConfirmMode =
+            if (confirmEveryCommand) EVERY_TIME else DESTRUCTIVE_ONLY
     }
 }
 

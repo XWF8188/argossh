@@ -66,6 +66,7 @@ import com.weibreeze.argossh.ai.PersonaPrompt
 import com.weibreeze.argossh.ai.AiProvider
 import com.weibreeze.argossh.ai.ConfirmMode
 import com.weibreeze.argossh.ai.ModelList
+import com.weibreeze.argossh.ai.ModelTestKey
 import com.weibreeze.argossh.ai.ProviderBook
 import com.weibreeze.argossh.ai.ProviderClient
 import com.weibreeze.argossh.ai.ProviderKind
@@ -355,7 +356,7 @@ fun SettingsScreen(
         }
         item {
             SettingCard("AI 服务商") {
-                ToggleLine("服务商删除保护（备份恢复跳过）", settings.protectProviders) {
+                ToggleLine("服务商删除保护（只防删除与备份覆盖，不防编辑）", settings.protectProviders) {
                     saveSettings(settings.copy(protectProviders = it))
                 }
                 if (providerBook.providers.isEmpty()) {
@@ -385,8 +386,14 @@ fun SettingsScreen(
                             val selected = isActive && provider.selectedModel == model
                             Row(Modifier.fillMaxWidth()
                                 .clickable {
-                                    saveBook(providerBook.selectModel(provider.id, model),
-                                        "已切换到 ${provider.name} / $model")
+                                    if (!provider.canActivate) {
+                                        onNotice("该服务商协议尚未接入" +
+                                            "（第五批），可保存但不能设为当前")
+                                    } else {
+                                        saveBook(providerBook.selectModel(
+                                            provider.id, model),
+                                            "已切换到 ${provider.name} / $model")
+                                    }
                                 }
                                 .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
@@ -396,7 +403,7 @@ fun SettingsScreen(
                                     else MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.width(8.dp))
                                 Text(model, Modifier.weight(1f), maxLines = 1)
-                                when (modelTests["${provider.id}|$model"]) {
+                                when (modelTests[ModelTestKey.of(provider, model)]) {
                                     true -> Box(Modifier.size(10.dp).clip(CircleShape)
                                         .background(Color(0xFF2E9E5B)))
                                     false -> Box(Modifier.size(10.dp).clip(CircleShape)
@@ -421,6 +428,11 @@ fun SettingsScreen(
                             FilterChip(selected = false, onClick = {
                                 if (kind.isOAuth) {
                                     onNotice("OpenAI (OAuth) 尚未接入，请用 OpenAI 预设填 API Key")
+                                } else if (kind == ProviderKind.ANTHROPIC) {
+                                    onNotice("Anthropic 协议尚未接入（第五批），" +
+                                        "可先保存配置，但不能设为当前服务商")
+                                    editingProvider = AiProvider.preset(kind)
+                                    editingIsNew = true
                                 } else {
                                     editingProvider = AiProvider.preset(kind)
                                     editingIsNew = true
@@ -471,7 +483,9 @@ fun SettingsScreen(
                     AiSettings.REASONING_OPTIONS.forEach { (value, label) ->
                         FilterChip(selected = settings.reasoningEffort == value,
                             onClick = {
-                                saveSettings(settings.copy(reasoningEffort = value))
+                                saveSettings(settings.copy(
+                                    reasoningEffort = value,
+                                    reasoningEffortSet = true))
                             },
                             label = { Text(label) })
                     }
@@ -841,7 +855,7 @@ fun SettingsScreen(
                                     draft = draft.copy(selectedModel = model)
                                 }.padding(6.dp))
                             Text(model, Modifier.weight(1f), maxLines = 1)
-                            when (modelTests["${draft.id}|$model"]) {
+                            when (modelTests[ModelTestKey.of(draft, model)]) {
                                 true -> Box(Modifier.size(10.dp).clip(CircleShape)
                                     .background(Color(0xFF2E9E5B)))
                                 false -> Box(Modifier.size(10.dp).clip(CircleShape)
@@ -861,10 +875,10 @@ fun SettingsScreen(
                                         val ok = result.isSuccess
                                         runCatching {
                                             aiStore.saveModelTestResult(
-                                                target.id, model, ok)
+                                                target, model, ok)
                                         }
                                         modelTests = modelTests +
-                                            ("${target.id}|$model" to ok)
+                                            (ModelTestKey.of(target, model) to ok)
                                         status = if (ok) "模型 $model 测试成功"
                                         else "模型 $model 测试失败：" +
                                             (result.exceptionOrNull()?.message ?: "")
@@ -905,12 +919,15 @@ fun SettingsScreen(
                                 android.os.Looper.getMainLooper()).post {
                                 busy = false
                                 result.onSuccess { fetched ->
-                                    val before = ModelList.dedup(target.models)
-                                    val merged = ModelList.merged(target.models, fetched)
-                                    draft = target.copy(models = merged,
+                                    // Merge into the latest draft, never
+                                    // the stale snapshot from fetch start:
+                                    // edits made during sync survive.
+                                    val before = ModelList.dedup(draft.models)
+                                    val merged = ModelList.merged(draft.models, fetched)
+                                    draft = draft.copy(models = merged,
                                         selectedModel =
-                                            if (target.selectedModel in merged)
-                                                target.selectedModel
+                                            if (draft.selectedModel in merged)
+                                                draft.selectedModel
                                             else merged.firstOrNull() ?: "")
                                     val kept = before.count { it !in fetched }
                                     status = "同步完成：拉取 ${fetched.size} 个，" +
@@ -964,7 +981,8 @@ fun SettingsScreen(
                     if (error != null) {
                         status = error
                     } else {
-                        saveBook(providerBook.upsert(cleaned, activate = editingIsNew),
+                        saveBook(providerBook.upsert(cleaned,
+                                activate = editingIsNew && cleaned.canActivate),
                             "AI 服务商已保存")
                         editingProvider = null
                     }

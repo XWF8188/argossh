@@ -2,7 +2,14 @@ package com.weibreeze.argossh
 
 import com.weibreeze.argossh.ai.AiProvider
 import com.weibreeze.argossh.ai.AiSettings
+import com.weibreeze.argossh.ai.AiStore
+import com.weibreeze.argossh.ai.BackupManager
+import com.weibreeze.argossh.ai.BackupProtection
 import com.weibreeze.argossh.ai.BackupSchema
+import com.weibreeze.argossh.ai.ChatRequestParams
+import com.weibreeze.argossh.ai.ModelTestKey
+import com.weibreeze.argossh.ai.ProviderBookValidation
+import com.weibreeze.argossh.ai.ProviderKeyRetention
 import com.weibreeze.argossh.ai.ConfirmDecision
 import com.weibreeze.argossh.ai.ConfirmMode
 import com.weibreeze.argossh.ai.ConfirmPolicy
@@ -15,6 +22,7 @@ import com.weibreeze.argossh.ai.ProviderValidation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -139,6 +147,116 @@ class ProvidersTest {
             "confirmMode" to "ONCE_PER_TURN", "protectProviders" to true)))
         assertNotNull(BackupSchema.validateCategory("settings", mapOf(
             "temperature" to "hot")))
+    }
+
+    // P1-4: legacy confirm migration must not downgrade.
+    @Test fun confirmMigrationNoDowngrade() {
+        assertEquals(ConfirmMode.EVERY_TIME,
+            ConfirmMode.migrateLegacy(true))
+        assertEquals(ConfirmMode.DESTRUCTIVE_ONLY,
+            ConfirmMode.migrateLegacy(false))
+    }
+
+    // P1-5: defaults are never sent; explicit settings are.
+    @Test fun chatParamsDefaultsNotSent() {
+        val body = org.json.JSONObject()
+        ChatRequestParams.apply(body, AiSettings())
+        assertFalse(body.has("temperature"))
+        assertFalse(body.has("reasoning_effort"))
+        assertFalse(body.has("max_tokens"))
+        // Stored-but-never-picked reasoning level stays off the wire.
+        val stored = org.json.JSONObject()
+        ChatRequestParams.apply(stored,
+            AiSettings(reasoningEffort = "medium"))
+        assertFalse(stored.has("reasoning_effort"))
+        val explicit = org.json.JSONObject()
+        ChatRequestParams.apply(explicit, AiSettings(
+            temperatureEnabled = true, temperature = 0.5,
+            reasoningEffort = "high", reasoningEffortSet = true,
+            maxOutputTokens = 2000))
+        assertEquals(0.5, explicit.getDouble("temperature"), 0.0)
+        assertEquals("high", explicit.getString("reasoning_effort"))
+        assertEquals(2000, explicit.getInt("max_tokens"))
+    }
+
+    // P1-1/2 building blocks: legacy rebuild source + empty book.
+    @Test fun legacyRebuildAndEmptyBook() {
+        val book = ProviderBookCodec.migrateLegacy(ProviderSettings(
+            "https://api.deepseek.com/v1", "deepseek-chat", "sk-old"))
+        assertEquals("sk-old", book.active()!!.apiKey)
+        assertEquals("deepseek-chat", book.active()!!.selectedModel)
+        val empty = ProviderBookCodec.decode(
+            ProviderBookCodec.encode(ProviderBook()))
+        assertTrue(empty.providers.isEmpty())
+        assertNull(empty.active())
+    }
+
+    // P1-6: test dots bind to endpoint + key fingerprint.
+    @Test fun modelTestKeyBindsEndpointAndKey() {
+        val p = AiProvider.preset(ProviderKind.OPENAI).copy(apiKey = "k1")
+        val key = ModelTestKey.of(p, "gpt-4o")
+        assertEquals(key, ModelTestKey.of(p.copy(), "gpt-4o"))
+        assertTrue(key != ModelTestKey.of(
+            p.copy(baseUrl = "https://other.example/v1"), "gpt-4o"))
+        assertTrue(key != ModelTestKey.of(p.copy(apiKey = "k2"), "gpt-4o"))
+        assertFalse(key.contains("k1"))
+    }
+
+    // P1-3: rollback snapshot covers providers + model tests.
+    @Test fun snapshotCoversProvidersAndModelTests() {
+        assertTrue(AiStore.KEY_PROVIDERS in BackupManager.SNAPSHOT_AI_KEYS)
+        assertTrue(AiStore.KEY_MODEL_TESTS in BackupManager.SNAPSHOT_AI_KEYS)
+        assertTrue(AiStore.KEY_PROVIDER in BackupManager.SNAPSHOT_AI_KEYS)
+    }
+
+    // Supplement 1: local key retention bound to endpoint.
+    @Test fun keyRetentionBoundToEndpoint() {
+        assertTrue(ProviderKeyRetention.mayPreserveLocalKey(
+            "https://api.openai.com/v1/", "https://api.openai.com/v1", "k"))
+        assertFalse(ProviderKeyRetention.mayPreserveLocalKey(
+            "https://api.openai.com/v1", "https://evil.example/v1", "k"))
+        assertFalse(ProviderKeyRetention.mayPreserveLocalKey(
+            null, "https://api.openai.com/v1", "k"))
+        assertFalse(ProviderKeyRetention.mayPreserveLocalKey(
+            "https://api.openai.com/v1", "https://api.openai.com/v1", ""))
+    }
+
+    // Supplement 2: damaged settings fully protect providers.
+    @Test fun damagedSettingsProtectProviders() {
+        val resolved = BackupProtection.resolve(
+            settingsDamaged = true, storedFlags = emptySet())
+        assertTrue("providers" in resolved)
+        assertTrue("settings" in resolved)
+    }
+
+    // P1-7: Anthropic preset saveable but never activatable.
+    @Test fun anthropicNotActivatable() {
+        assertFalse(AiProvider.preset(ProviderKind.ANTHROPIC).canActivate)
+        assertTrue(AiProvider.preset(ProviderKind.OPENAI).canActivate)
+        assertNull(ProviderValidation.error(
+            AiProvider.preset(ProviderKind.ANTHROPIC)))
+    }
+
+    // P2: URL/UA validation and book structural validation.
+    @Test fun validationRejectsUserinfoQueryFragmentAndUaNewline() {
+        for (url in listOf("https://user:pass@api.openai.com/v1",
+            "https://api.openai.com/v1?x=1",
+            "https://api.openai.com/v1#frag")) {
+            assertNotNull(url, ProviderValidation.error(
+                AiProvider.preset(ProviderKind.CUSTOM).copy(
+                    name = "x", baseUrl = url,
+                    models = listOf("m"), selectedModel = "m")))
+        }
+        assertNotNull(ProviderValidation.error(
+            AiProvider.preset(ProviderKind.OPENAI)
+                .copy(customUserAgent = "UA\r\nInjected: 1")))
+        val dup = AiProvider.preset(ProviderKind.OPENAI)
+        assertNotNull(ProviderBookValidation.error(
+            ProviderBook(listOf(dup, dup.copy()), dup.id)))
+        assertNotNull(ProviderBookValidation.error(ProviderBook(
+            listOf(dup.copy(selectedModel = "nope")), dup.id)))
+        assertNull(ProviderBookValidation.error(
+            ProviderBook(listOf(dup), dup.id)))
     }
 
     @Test fun settingsClamps() {

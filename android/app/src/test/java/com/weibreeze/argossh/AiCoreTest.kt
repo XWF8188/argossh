@@ -435,7 +435,7 @@ class AiCoreTest {
     @Test
     fun damagedSettingsProtectsEverything() {
         assertEquals(
-            setOf("chats", "persona", "memory", "skills", "mcp", "settings"),
+            setOf("chats", "persona", "memory", "skills", "mcp", "providers", "settings"),
             BackupProtection.resolve(settingsDamaged = true, storedFlags = emptySet()))
         assertEquals(setOf("memory"),
             BackupProtection.resolve(settingsDamaged = false, storedFlags = setOf("memory")))

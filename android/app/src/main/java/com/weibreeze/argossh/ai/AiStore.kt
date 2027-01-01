@@ -35,7 +35,12 @@ class AiStore(private val store: ArgoStore) {
      */
     fun loadProviderBook(): ProviderBook = load(KEY_PROVIDERS) {
         store.getEncrypted(KEY_PROVIDERS)?.let {
-            return ProviderBookCodec.decode(it)
+            val book = ProviderBookCodec.decode(it)
+            // An empty book means the user deleted every provider:
+            // clear any stale legacy slot so its key cannot revive
+            // via downgrade or export.
+            if (book.providers.isEmpty()) store.removeEncrypted(KEY_PROVIDER)
+            return book
         }
         val legacyRaw = store.getEncrypted(KEY_PROVIDER)
             ?: return ProviderBook()
@@ -51,7 +56,12 @@ class AiStore(private val store: ArgoStore) {
         store.putEncrypted(KEY_PROVIDERS, ProviderBookCodec.encode(book))
         // Keep the legacy slot mirroring the active provider so older
         // builds / old backups still find a usable single config.
-        book.active()?.let { active ->
+        val active = book.active()
+        if (active == null) {
+            // Deleted every provider: the legacy mirror must go too,
+            // otherwise the deleted key revives on downgrade/export.
+            store.removeEncrypted(KEY_PROVIDER)
+        } else {
             store.putEncrypted(KEY_PROVIDER, JSONObject()
                 .put("baseUrl", active.baseUrl)
                 .put("model", active.selectedModel)
@@ -89,8 +99,9 @@ class AiStore(private val store: ArgoStore) {
         return out
     }
 
-    fun saveModelTestResult(providerId: String, model: String, ok: Boolean) {
-        val next = loadModelTestResults() + ("$providerId|$model" to ok)
+    fun saveModelTestResult(provider: AiProvider, model: String, ok: Boolean) {
+        val next = loadModelTestResults() +
+            (ModelTestKey.of(provider, model) to ok)
         val o = JSONObject()
         next.forEach { (k, v) -> o.put(k, v) }
         store.putEncrypted(KEY_MODEL_TESTS, o.toString())
@@ -113,21 +124,21 @@ class AiStore(private val store: ArgoStore) {
             confirmEveryCommand = o.optBoolean("confirmEveryCommand", true),
             systemPrompt = o.optString("systemPrompt",
                 AiSettings.DEFAULT_SYSTEM_PROMPT),
-            temperatureEnabled = o.optBoolean("temperatureEnabled", true),
+            temperatureEnabled = o.optBoolean("temperatureEnabled", false),
             temperature = o.optDouble("temperature", 0.8).coerceIn(0.0, 1.0),
             maxOutputTokens = o.optInt("maxOutputTokens", 0)
                 .takeIf { it in AiSettings.MAX_OUTPUT_OPTIONS } ?: 0,
-            reasoningEffort = o.optString("reasoningEffort", "medium")
-                .takeIf { it in setOf("off", "low", "medium", "high") } ?: "medium",
+            reasoningEffort = o.optString("reasoningEffort", "off")
+                .takeIf { it in setOf("off", "low", "medium", "high") } ?: "off",
+            reasoningEffortSet = o.optBoolean("reasoningEffortSet", false),
             replyLanguage = o.optString("replyLanguage", "自动")
                 .takeIf { it in AiSettings.LANGUAGE_OPTIONS } ?: "自动",
-            // Legacy confirmEveryCommand=false meant destructive-only;
-            // true/absent becomes the new once-per-turn default (iOS).
+            // Legacy confirmEveryCommand migrates without downgrade:
+            // true -> EVERY_TIME, false -> DESTRUCTIVE_ONLY.
             confirmMode = if (o.has("confirmMode")) {
                 ConfirmMode.fromName(o.optString("confirmMode")).name
-            } else if (!o.optBoolean("confirmEveryCommand", true)) {
-                ConfirmMode.DESTRUCTIVE_ONLY.name
-            } else ConfirmMode.ONCE_PER_TURN.name,
+            } else ConfirmMode.migrateLegacy(
+                o.optBoolean("confirmEveryCommand", true)).name,
             commandTimeoutSeconds = o.optInt("commandTimeoutSeconds", 180)
                 .coerceIn(5, 3600),
             maxToolRounds = o.optInt("maxToolRounds", 50).coerceIn(1, 500),
@@ -153,6 +164,7 @@ class AiStore(private val store: ArgoStore) {
             .put("temperature", s.temperature)
             .put("maxOutputTokens", s.maxOutputTokens)
             .put("reasoningEffort", s.reasoningEffort)
+            .put("reasoningEffortSet", s.reasoningEffortSet)
             .put("replyLanguage", s.replyLanguage)
             .put("confirmMode", s.confirmMode)
             .put("commandTimeoutSeconds", s.commandTimeoutSeconds)

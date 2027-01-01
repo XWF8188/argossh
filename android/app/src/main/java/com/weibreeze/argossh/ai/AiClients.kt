@@ -11,6 +11,27 @@ data class ToolCall(val id: String, val name: String, val argumentsJson: String)
 open class AiException(message: String) : Exception(message)
 
 /**
+ * Optional chat parameters. Defaults are never sent: temperature
+ * only when the user enabled it, reasoning_effort only after the
+ * user explicitly picked a level, max_tokens only when capped.
+ * Sending defaults breaks providers that reject unknown fields.
+ */
+object ChatRequestParams {
+    fun apply(body: JSONObject, settings: AiSettings) {
+        if (settings.temperatureEnabled) {
+            body.put("temperature", settings.temperature)
+        }
+        if (settings.maxOutputTokens > 0) {
+            body.put("max_tokens", settings.maxOutputTokens)
+        }
+        if (settings.reasoningEffortSet &&
+            settings.reasoningEffort != "off") {
+            body.put("reasoning_effort", settings.reasoningEffort)
+        }
+    }
+}
+
+/**
  * OpenAI-compatible chat completions with SSE streaming and tools.
  * The API key is only placed in the Authorization header, never logged.
  */
@@ -55,15 +76,7 @@ class OpenAiClient(
             .put("model", provider.model)
             .put("messages", history)
             .put("stream", true)
-        if (chatSettings.temperatureEnabled) {
-            body.put("temperature", chatSettings.temperature)
-        }
-        if (chatSettings.maxOutputTokens > 0) {
-            body.put("max_tokens", chatSettings.maxOutputTokens)
-        }
-        if (chatSettings.reasoningEffort != "off") {
-            body.put("reasoning_effort", chatSettings.reasoningEffort)
-        }
+        ChatRequestParams.apply(body, chatSettings)
         if (toolsJson != null) {
             body.put("tools", JSONArray(toolsJson))
             body.put("tool_choice", "auto")

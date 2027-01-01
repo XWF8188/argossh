@@ -76,10 +76,13 @@ data class AiSettings(
     var confirmEveryCommand: Boolean = true,
     // Chat settings aligned with iOS AIChatSettings (batch 1).
     var systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
-    var temperatureEnabled: Boolean = true,
+    var temperatureEnabled: Boolean = false,
     var temperature: Double = 0.8,
     var maxOutputTokens: Int = 0, // 0 = 无限制；500/2000/8000
-    var reasoningEffort: String = "medium", // off/low/medium/high
+    var reasoningEffort: String = "off", // off/low/medium/high
+    // Reasoning effort is only sent after the user explicitly picks
+    // a level; the stored default never goes on the wire.
+    var reasoningEffortSet: Boolean = false,
     var replyLanguage: String = "自动",
     var confirmMode: String = ConfirmMode.ONCE_PER_TURN.name,
     var commandTimeoutSeconds: Int = 180,
@@ -486,7 +489,7 @@ object BackupPlanner {
  * never silently overwrite the provider key or protected data.
  */
 object BackupProtection {
-    val PROTECTABLE = setOf("chats", "persona", "memory", "skills", "mcp")
+    val PROTECTABLE = setOf("chats", "persona", "memory", "skills", "mcp", "providers")
 
     fun resolve(settingsDamaged: Boolean, storedFlags: Set<String>): Set<String> =
         if (settingsDamaged) PROTECTABLE + "settings" else storedFlags
@@ -626,7 +629,8 @@ object BackupSchema {
                 "confirmMode", "userAgentMode", "customUserAgent"),
             boolFields = setOf("planMode", "memoryDefaultOn", "protectMemory",
                 "protectSkills", "protectPersona", "protectMcp", "protectChats",
-                "confirmEveryCommand", "temperatureEnabled", "protectProviders"),
+                "confirmEveryCommand", "temperatureEnabled", "protectProviders",
+                "reasoningEffortSet"),
             numberFields = setOf("temperature", "maxOutputTokens",
                 "commandTimeoutSeconds", "maxToolRounds"))
         "providers" -> {
