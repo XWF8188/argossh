@@ -320,20 +320,27 @@ enum AIScrollBottomLogic {
         return distanceFromBottom <= hideThreshold
     }
 
-    /// 是否应自动滚到底：生成中（思考/工具/正文/附件
-    /// 解析）强制锁底，不查跟随开关与近底距离；只有
-    /// 用户手指拖动/惯性上滑期间暂停。非生成时才看
-    /// 跟随开关。
+    /// 是否应自动滚到底（Wentao 2027-01-01 确认口径）：
+    /// 运行中与最后输出锁底部的前提是仍在锁底态
+    /// （followBottom）。运行中可手动上滑离底停看，
+    /// 松手停稳不自动拉回；只有用户滑回底部近底阈值
+    /// 内、点浮钮或再发消息才恢复锁底。输入法打开/
+    /// 缩掉改变容器高时，锁底态重贴底、停看态不拉回，
+    /// 同走此判定，不受输入法影响。isGenerating 只
+    /// 标识锁底活跃期，不绕过停看。
     static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool,
                                  isGenerating: Bool = false) -> Bool {
-        !userScrolling && (isGenerating || followBottom)
+        _ = isGenerating
+        return !userScrolling && followBottom
     }
 
-    /// 生成中强制锁底判定：与 shouldAutoScroll 同口径，
-    /// 供高度/签名/容器/停稳各通道统一调用。
-    static func shouldForceLockBottom(isGenerating: Bool,
+    /// 生成中强制锁底判定：生成中且仍在锁底态、
+    /// 手指不在拖动/惯性期才锁；手动上滑离底后
+    /// 生成内容不强拉。
+    static func shouldForceLockBottom(isFollowing: Bool,
+                                      isGenerating: Bool,
                                       userScrolling: Bool) -> Bool {
-        isGenerating && !userScrolling
+        isFollowing && isGenerating && !userScrolling
     }
 
     /// 初始定位锚：内容一屏放得下顶锚，超一屏底锚。
@@ -341,8 +348,9 @@ enum AIScrollBottomLogic {
         contentFits
     }
 
-    /// 内容高度变化是否补滚底：生成中强制锁底一律贴，
-    /// 不查跟随开关/近底（手指暂停由执行器另查）；
+    /// 内容高度变化是否补滚底：生成中锁底态一律贴
+    /// （不查近底，手指暂停由执行器另查），手动上滑
+    /// 停看态不强拉；
     /// 非生成时只认跟随态贴底附近的附件卡异步长高/
     /// 折叠（文件解析完成、图片解码、视频比例修正、
     /// 运行结束思考折叠），距底约等于本次增量说明
@@ -351,7 +359,7 @@ enum AIScrollBottomLogic {
                                          isGenerating: Bool,
                                          distanceFromBottom: Double,
                                          heightDelta: Double) -> Bool {
-        if isGenerating { return true }
+        if isGenerating { return isFollowing }
         guard isFollowing else { return false }
         return distanceFromBottom
             <= max(hideThreshold, abs(heightDelta) + hideThreshold)

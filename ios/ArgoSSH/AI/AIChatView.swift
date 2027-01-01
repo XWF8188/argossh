@@ -1381,11 +1381,12 @@ struct AIChatView: View {
 
     /// 延后一帧再滚底：流式/附件高度还没测完时立即
     /// scrollTo 落点偏短；等布局落定后滚才准，高频
-    /// 触发合并为最后一次。生成中强制锁底：不查近底、
-    /// 不查 followBottom、一屏放得下也滚哨兵，只有
-    /// 用户手指拖动/惯性上滑期间暂停，执行前复查
-    /// 实时生成状态。force 用于打开历史定位/扩窗/
-    /// 运行结束收尾，同走强制通道（手指暂停仍生效）。
+    /// 触发合并为最后一次。锁底态生成中不查近底、
+    /// 一屏放得下也滚哨兵；手动上滑离底停看后，
+    /// 生成内容/最后输出/输入法容器缩放都不强拉，
+    /// 滑回底部/浮钮/再发恢复 followBottom 才再锁。
+    /// force 只绕过一屏放得下守卫（打开定位/扩窗/
+    /// 运行结束收尾），不绕过停看与手指暂停。
     private func scrollToBottomDeferred(_ proxy: ScrollViewProxy,
                                         force: Bool = false) {
         let forced = force || isForceLockActive
@@ -1544,14 +1545,11 @@ struct AIChatView: View {
                     let changed = abs(containerHeight
                         - scrollFollow.containerHeight) > 1
                     scrollFollow.containerHeight = containerHeight
-                    // 容器缩放（键盘弹出/收起、待发附件区
-                    // 出现/发送后清空、多行输入收起）改变
-                    // 可视高：跟随态重贴底，提示词与 AI
-                    // 输出不被键盘/待发区顶出屏外。用户
-                    // 滚动中不抢，停稳后补位；
-                    // 打开历史定位期不抢。
-                    // 生成中强制锁底不查 followBottom；
-                    // 非生成由执行器查跟随开关
+                    // 容器缩放（输入法打开/缩掉、候选栏
+                    // 变化、待发附件区出现/发送后清空、
+                    // 多行输入收起）改变可视高：锁底态
+                    // 重贴底不受输入法影响，停看态执行器
+                    // 挡下不拉回；打开历史定位期不抢。
                     if changed, !isOpeningConversation {
                         scrollToBottomDeferred(proxy)
                     }
@@ -1607,10 +1605,12 @@ struct AIChatView: View {
                         current: scrollFollow.followBottom,
                         distanceFromBottom: distance,
                         userScrolling: scrollFollow.userScrolling)
-                    // 强制锁底兜底：生成中内容长高/容器缩放
-                    // 把镜头甩离底部（距底超阈值）且手指不在
-                    // 屏上，立即补滚哨兵，不等下一签名帧
+                    // 强制锁底兜底：锁底态生成中内容长高/
+                    // 容器缩放把镜头甩离底部（距底超阈值）
+                    // 且手指不在屏上，立即补滚哨兵；手动
+                    // 上滑停看态不强拉
                     if AIScrollBottomLogic.shouldForceLockBottom(
+                        isFollowing: scrollFollow.followBottom,
                         isGenerating: isForceLockActive,
                         userScrolling: scrollFollow.userScrolling),
                        distance > AIScrollBottomLogic.hideThreshold {
@@ -1669,15 +1669,27 @@ struct AIChatView: View {
                         scrollIdleTask?.cancel()
                         if !isScrollActive { isScrollActive = true }
                     } else {
-                        // 松手停稳仍生成中：恢复强制锁底，
-                        // 不管停在历史何处都滚回输出底部；
-                        // 已贴底（距底<=1）不重复滚防相位循环
-                        if phase == .idle, isForceLockActive {
+                        // 松手停稳不自动拉回：只有停在底部
+                        // 近底阈值内（用户滑回底部）才恢复
+                        // 锁底并补滚；停在历史中间保持停看，
+                        // 生成内容不强拉。相位与几何回调
+                        // 顺序不定，用实测距底判定不靠滞回。
+                        if phase == .idle,
+                           scrollFollow.lastDistanceFromBottom
+                            <= AIScrollBottomLogic.hideThreshold {
                             scrollFollow.followBottom = true
+                            if visibleMessageLimit
+                                < AIHistoryWindowLogic.initialLimit,
+                               !engine.conversation.messages.isEmpty {
+                                withoutAnimation {
+                                    visibleMessageLimit =
+                                        AIHistoryWindowLogic.initialLimit
+                                }
+                            }
                             if scrollFollow.lastDistanceFromBottom > 1 {
                                 scrollToBottomDeferred(proxy)
                             }
-                        } else if isNearBottom {
+                        } else if phase != .idle, isNearBottom {
                             // 非生成停稳且在底部附近才补滚；
                             // 停在历史中间不强拉。打开扩窗
                             // 延后到滑回底部恢复跟随后。
@@ -1826,17 +1838,16 @@ struct AIChatView: View {
                         isOpeningConversation = false
                         openingConversationID = nil
                         proxy.scrollTo("chat-top", anchor: .top)
-                    } else if scrollFollow.followBottom
-                                || isForceLockActive {
+                    } else if scrollFollow.followBottom {
                         proxy.scrollTo(Self.bottomSentinelID,
                                        anchor: .bottom)
                         // 懒加载高度测准后再补一次落底；
-                        // 生成中强制锁底不查近底，手指
-                        // 拖动中放弃（停稳通道会恢复）
+                        // 停看态（手动上滑离底）不强拉，
+                        // 手指拖动中放弃
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 350_000_000)
                             guard !scrollFollow.userScrolling,
-                                  isForceLockActive || isNearBottom
+                                  scrollFollow.followBottom
                             else { return }
                             proxy.scrollTo(Self.bottomSentinelID,
                                            anchor: .bottom)

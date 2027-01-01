@@ -596,19 +596,30 @@ final class AIFeatureTests: XCTestCase {
             followBottom: true, userScrolling: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: false, userScrolling: false))
-        // 生成中强制锁底：跟随关也贴，手指拖动/惯性暂停
+        // 运行中锁底：锁底态贴，手动上滑停看后生成
+        // 内容不强拉，松手停稳不自动恢复；滑回底部
+        // （followBottom 恢复）才再锁
         XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: false,
+            isGenerating: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: false, userScrolling: false,
             isGenerating: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
-            followBottom: false, userScrolling: true,
+            followBottom: true, userScrolling: true,
             isGenerating: true))
         XCTAssertTrue(AIScrollBottomLogic.shouldForceLockBottom(
-            isGenerating: true, userScrolling: false))
+            isFollowing: true, isGenerating: true,
+            userScrolling: false))
         XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
-            isGenerating: true, userScrolling: true))
+            isFollowing: false, isGenerating: true,
+            userScrolling: false))
         XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
-            isGenerating: false, userScrolling: false))
+            isFollowing: true, isGenerating: true,
+            userScrolling: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
+            isFollowing: true, isGenerating: false,
+            userScrolling: false))
     }
 
     func testFollowHeightChangeScenes() {
@@ -636,9 +647,8 @@ final class AIFeatureTests: XCTestCase {
                                       isGenerating: false,
                                       distanceFromBottom: 2400,
                                       heightDelta: 800))
-        // 生成中强制锁底：跟随关/距底远也贴（手指拖动
-        // 暂停由 shouldAutoScroll 的 userScrolling 查）
-        XCTAssertTrue(AIScrollBottomLogic
+        // 生成中手动上滑停看：内容长高不强拉
+        XCTAssertFalse(AIScrollBottomLogic
             .shouldFollowHeightChange(isFollowing: false,
                                       isGenerating: true,
                                       distanceFromBottom: 600,
