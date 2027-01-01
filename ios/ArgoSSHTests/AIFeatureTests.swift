@@ -677,6 +677,28 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertTrue(machine.isFollowing)
     }
 
+    func testAwayCandidateOnlyDuringUserPhase() {
+        // idle 期布局钳制偏移减小不记候选，不误入停看
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldRecordAwayCandidate(userPhaseActive: false,
+                                       offsetDelta: -120,
+                                       inProgrammaticWindow: false))
+        // 用户手势期真实上滑记候选
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldRecordAwayCandidate(userPhaseActive: true,
+                                       offsetDelta: -120,
+                                       inProgrammaticWindow: false))
+        // 程序滚动窗口与偏移增大不记
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldRecordAwayCandidate(userPhaseActive: true,
+                                       offsetDelta: -120,
+                                       inProgrammaticWindow: true))
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldRecordAwayCandidate(userPhaseActive: true,
+                                       offsetDelta: 120,
+                                       inProgrammaticWindow: false))
+    }
+
     // MARK: - 设置名实一致审计
 
     func testAnthropicThinkingBudget() {

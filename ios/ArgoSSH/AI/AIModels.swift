@@ -318,6 +318,18 @@ enum AIScrollBottomLogic {
     static func shouldUseTopInitialAnchor(contentFits: Bool) -> Bool {
         contentFits
     }
+
+    /// 候选位移只认用户手势期（tracking/interacting/
+    /// decelerating）的偏移减小。idle 期偏移减小是布局
+    /// 钳制（输入栏收起/键盘变化容器变高、思考卡折叠
+    /// 内容变矮、懒加载实测修正），不是用户上滑；旧逻辑
+    /// idle 也记候选，执行器收尾误判 manualHold，生成中
+    /// 贴底全被挡，镜头锁在用户提示词、AI 输出在屏外。
+    static func shouldRecordAwayCandidate(userPhaseActive: Bool,
+                                          offsetDelta: Double,
+                                          inProgrammaticWindow: Bool) -> Bool {
+        userPhaseActive && offsetDelta < 0 && !inProgrammaticWindow
+    }
 }
 
 /// 聊天屏幕跟随状态机（纯逻辑，可单测）：只有两态。

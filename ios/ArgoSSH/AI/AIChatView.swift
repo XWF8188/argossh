@@ -1836,7 +1836,13 @@ struct AIChatView: View {
                     let inProgrammaticWindow =
                         scrollFollow.programmaticScrollAt
                             .map { uptime - $0 < 0.4 } ?? false
-                    if offsetDelta < 0, !inProgrammaticWindow {
+                    if AIScrollBottomLogic
+                        .shouldRecordAwayCandidate(
+                            userPhaseActive:
+                                scrollFollow.fingerActive,
+                            offsetDelta: offsetDelta,
+                            inProgrammaticWindow:
+                                inProgrammaticWindow) {
                         scrollFollow.awayRun += -offsetDelta
                         if scrollFollow.awayRun > 8 {
                             scrollFollow.pendingAwayAt = uptime
