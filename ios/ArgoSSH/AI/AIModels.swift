@@ -320,9 +320,20 @@ enum AIScrollBottomLogic {
         return distanceFromBottom <= hideThreshold
     }
 
-    /// 是否应自动滚到底：跟随开且用户不在滚动中。
-    static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool) -> Bool {
-        followBottom && !userScrolling
+    /// 是否应自动滚到底：生成中（思考/工具/正文/附件
+    /// 解析）强制锁底，不查跟随开关与近底距离；只有
+    /// 用户手指拖动/惯性上滑期间暂停。非生成时才看
+    /// 跟随开关。
+    static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool,
+                                 isGenerating: Bool = false) -> Bool {
+        !userScrolling && (isGenerating || followBottom)
+    }
+
+    /// 生成中强制锁底判定：与 shouldAutoScroll 同口径，
+    /// 供高度/签名/容器/停稳各通道统一调用。
+    static func shouldForceLockBottom(isGenerating: Bool,
+                                      userScrolling: Bool) -> Bool {
+        isGenerating && !userScrolling
     }
 
     /// 初始定位锚：内容一屏放得下顶锚，超一屏底锚。
@@ -330,17 +341,18 @@ enum AIScrollBottomLogic {
         contentFits
     }
 
-    /// 内容高度变化是否补滚底：跟随态生成中一律贴；
-    /// 非生成时只认贴底附近的附件卡异步长高/折叠
-    /// （文件解析完成、图片解码、视频比例修正、运行
-    /// 结束思考折叠），距底约等于本次增量说明变化前
-    /// 就在底部。加载更早距底远大于增量不抢位。
+    /// 内容高度变化是否补滚底：生成中强制锁底一律贴，
+    /// 不查跟随开关/近底（手指暂停由执行器另查）；
+    /// 非生成时只认跟随态贴底附近的附件卡异步长高/
+    /// 折叠（文件解析完成、图片解码、视频比例修正、
+    /// 运行结束思考折叠），距底约等于本次增量说明
+    /// 变化前就在底部。加载更早距底远大于增量不抢位。
     static func shouldFollowHeightChange(isFollowing: Bool,
                                          isGenerating: Bool,
                                          distanceFromBottom: Double,
                                          heightDelta: Double) -> Bool {
-        guard isFollowing else { return false }
         if isGenerating { return true }
+        guard isFollowing else { return false }
         return distanceFromBottom
             <= max(hideThreshold, abs(heightDelta) + hideThreshold)
     }

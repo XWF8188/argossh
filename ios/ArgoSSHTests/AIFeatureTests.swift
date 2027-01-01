@@ -596,6 +596,19 @@ final class AIFeatureTests: XCTestCase {
             followBottom: true, userScrolling: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: false, userScrolling: false))
+        // 生成中强制锁底：跟随关也贴，手指拖动/惯性暂停
+        XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: false, userScrolling: false,
+            isGenerating: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: false, userScrolling: true,
+            isGenerating: true))
+        XCTAssertTrue(AIScrollBottomLogic.shouldForceLockBottom(
+            isGenerating: true, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
+            isGenerating: true, userScrolling: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
+            isGenerating: false, userScrolling: false))
     }
 
     func testFollowHeightChangeScenes() {
@@ -623,10 +636,17 @@ final class AIFeatureTests: XCTestCase {
                                       isGenerating: false,
                                       distanceFromBottom: 2400,
                                       heightDelta: 800))
-        // 手动停看任何高度变化都不拉回
-        XCTAssertFalse(AIScrollBottomLogic
+        // 生成中强制锁底：跟随关/距底远也贴（手指拖动
+        // 暂停由 shouldAutoScroll 的 userScrolling 查）
+        XCTAssertTrue(AIScrollBottomLogic
             .shouldFollowHeightChange(isFollowing: false,
                                       isGenerating: true,
+                                      distanceFromBottom: 600,
+                                      heightDelta: 220))
+        // 非生成手动停看不拉回
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: false,
+                                      isGenerating: false,
                                       distanceFromBottom: 0,
                                       heightDelta: 220))
     }
