@@ -330,6 +330,22 @@ enum AIScrollBottomLogic {
                                           inProgrammaticWindow: Bool) -> Bool {
         userPhaseActive && offsetDelta < 0 && !inProgrammaticWindow
     }
+
+    /// 内容高度变化是否贴底：跟随态生成中一律贴；
+    /// 非生成时只认贴底附近的异步长高/折叠变矮
+    /// （附件卡解析完成、图片解码、视频比例修正、
+    /// 运行结束思考折叠），距底约等于本次高度变化
+    /// 说明变化前就在底部。加载更早前置插入时距底
+    /// 远大于增量，不贴底不抢阅读位；停看态不贴。
+    static func shouldFollowHeightChange(isFollowing: Bool,
+                                         isGenerating: Bool,
+                                         distanceFromBottom: Double,
+                                         heightDelta: Double) -> Bool {
+        guard isFollowing else { return false }
+        if isGenerating { return true }
+        return distanceFromBottom
+            <= max(hideThreshold, abs(heightDelta) + hideThreshold)
+    }
 }
 
 /// 聊天屏幕跟随状态机（纯逻辑，可单测）：只有两态。

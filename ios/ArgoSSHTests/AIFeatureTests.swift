@@ -699,6 +699,39 @@ final class AIFeatureTests: XCTestCase {
                                        inProgrammaticWindow: false))
     }
 
+    func testFollowHeightChangeScenes() {
+        // 生成中长高一律贴底（文本/附件/思考）
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: true,
+                                      distanceFromBottom: 600,
+                                      heightDelta: 40))
+        // 生成结束附件卡异步长高：距底≈增量，贴底
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: false,
+                                      distanceFromBottom: 220,
+                                      heightDelta: 220))
+        // 运行结束思考折叠变矮：距底小，贴底
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: false,
+                                      distanceFromBottom: 10,
+                                      heightDelta: -180))
+        // 加载更早前置插入：距底远大于增量，不抢位
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: false,
+                                      distanceFromBottom: 2400,
+                                      heightDelta: 800))
+        // 手动停看任何高度变化都不拉回
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: false,
+                                      isGenerating: true,
+                                      distanceFromBottom: 0,
+                                      heightDelta: 220))
+    }
+
     // MARK: - 设置名实一致审计
 
     func testAnthropicThinkingBudget() {

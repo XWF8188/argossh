@@ -1761,20 +1761,32 @@ struct AIChatView: View {
                     let wasFits = scrollFollow.contentFits
                     scrollFollow.contentFits = fits
                     if fits != scrollContentFits { scrollContentFits = fits }
-                    // 生成中内容刚超出一屏（文件发送后附件卡+
-                    // 思考把短会话顶过一屏）：高度回调可能已
-                    // 先于本回调按旧 fits=true 被挡下，折叠
-                    // 思考高度又不再变化，不补这一次贴底镜头
-                    // 就停在半空。执行器守卫保手动停看。
-                    if wasFits, !fits,
-                       engine.isStreaming || engine.isCompacting {
+                    // 内容刚超出一屏（附件卡+思考把短会话
+                    // 顶过一屏，或生成结束/报错卡/解析完成
+                    // 才超）：高度回调可能已先于本回调按旧
+                    // fits=true 被挡下，之后高度不再变化，
+                    // 不补这一次贴底镜头就停在半空、AI 输出
+                    // 在屏外。不限生成中，执行器守卫保停看。
+                    if wasFits, !fits {
                         requestFollowBottom(proxy)
                     }
                 }
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.containerSize.height)
                 } action: { _, containerHeight in
+                    let changed = abs(containerHeight
+                        - scrollFollow.containerHeight) > 1
                     scrollFollow.containerHeight = containerHeight
+                    // 容器缩放（键盘弹出/收起、待发附件区
+                    // 出现/发送后清空、多行输入收起）改变
+                    // 可视高：跟随态重贴底，提示词与 AI
+                    // 输出不被键盘/待发区顶出屏外。手指
+                    // 操作中执行器守卫挡下，松手 idle 补位；
+                    // 打开历史定位期不抢。
+                    if changed, !isOpeningConversation,
+                       scrollFollow.machine.isFollowing {
+                        requestFollowBottom(proxy)
+                    }
                 }
                 .offset(x: swipeHomeOffset)
                 .opacity(1 - min(Double(swipeHomeOffset) / 600, 0.35))
@@ -1916,14 +1928,23 @@ struct AIChatView: View {
                         }
                         return
                     }
-                    // 生成中内容高度任何变化（长高/工具卡/
-                    // 附件卡/懒加载实测修正）统一贴底；
-                    // 折叠思考高度不变由签名变化同路触发。
+                    // 内容高度任何变化统一贴底：生成中长高
+                    // （思考/正文/工具卡/附件卡），以及非
+                    // 生成时贴底附近的异步变化（文件解析
+                    // 完成卡长高、图片解码、视频比例修正、
+                    // 运行结束思考折叠变矮）——旧逻辑只认
+                    // 生成中，快速回复结束后再长高就把最
+                    // 终答案顶出屏外。停看/加载更早不抢。
                     if newHeight != oldHeight,
-                       scrollFollow.machine
-                        .shouldFollowContentChange(
+                       AIScrollBottomLogic
+                        .shouldFollowHeightChange(
+                            isFollowing: scrollFollow.machine
+                                .isFollowing,
                             isGenerating: engine.isStreaming
-                                || engine.isCompacting) {
+                                || engine.isCompacting,
+                            distanceFromBottom: scrollFollow
+                                .lastDistanceFromBottom,
+                            heightDelta: newHeight - oldHeight) {
                         requestFollowBottom(proxy)
                     }
                 }
