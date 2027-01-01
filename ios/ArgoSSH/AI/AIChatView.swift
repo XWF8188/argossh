@@ -1123,82 +1123,20 @@ final class AIChatSessionManager: ObservableObject {
 
 // MARK: - 聊天页
 
-/// 单一滚动执行器的目标：聊天页全部程序滚动
-/// （跟随贴底/打开定位/扩窗贴底/浮钮/加载更早锚定/
-/// 欢迎区顶锚）只走执行器，无直达 scrollTo 旁路。
-enum AIChatScrollTarget: Equatable {
-    case bottom
-    case top
-    case message(UUID)
-}
-
-/// 滚动跟随状态盒（引用型）：延后滚底任务执行前读实时值，
-/// 用户刚上滑查看历史时待执行的滚底不会按旧状态强拉；
-/// 且状态变化不触发整页重绘。
+/// 滚动跟随状态盒（v1.0.13 口径）：延后滚底任务执行前
+/// 读实时值，用户刚上滑查看历史时待执行的滚底不按旧
+/// 状态强拉；状态变化不触发整页重绘。
 final class AIChatScrollFollowState {
-    /// 跟随状态机：贴底跟随/手动停看两态，全部跟随
-    /// 判定只读它（见 AIScrollFollowMachine）。
-    var machine = AIScrollFollowMachine()
-    /// 用户手势阶段：tracking/interacting/decelerating
-    /// 期间执行器不滚（不在手指下跳），松手回 idle 时
-    /// 若仍在跟随态补一次贴底；不记待执行队列。
-    var userPhase: ScrollPhase = .idle
-    var coalescer = AIScrollCoalescer()
-    var lastDistanceFromBottom: Double = 0
+    var followBottom = true
+    var userScrolling = false
+    var scrollToBottomTask: Task<Void, Never>?
+    /// 内容/容器高度与距底实测：附件卡异步长高、键盘
+    /// 容器缩放时判定是否仍在底部附近（最小适配）。
     var lastContentHeight: Double = 0
     var containerHeight: Double = 0
-    var contentFits = true
-    /// 打开历史会话的几何定位是否已发出：首帧高度一
-    /// 上报就主动滚到哨兵实现最近内容，不等手滑动。
+    var lastDistanceFromBottom: Double = 0
+    /// 打开历史首帧定位是否已发出，防重复定位。
     var openingScrollIssued = false
-    /// 底部哨兵是否已进入可视区（onAppear/onDisappear
-    /// 实时值）：打开指示只认这个内容可见信号或落点
-    /// 复核的距底实测，不认「已发出滚动」。
-    var sentinelVisible = false
-    /// 距底几何是否已实测上报（初始 0 不是实测值，
-    /// 落点复核不得拿它当已到底）。
-    var distanceReported = false
-    /// 上一帧滚动偏移：区分用户位移与内容长高——
-    /// 偏移减小才是用户把内容往上推，距底变大也可能
-    /// 只是生成中内容长高。
-    var lastContentOffsetY: Double?
-    /// 偏移几何回调自记的上一帧容器高：与偏移同帧
-    /// 取值算容器增量，抵消键盘/输入法高度变化的
-    /// 偏移钳制（不依赖容器回调与偏移回调的先后）。
-    var lastGeometryContainerHeight: Double?
-    /// 顺序无关收尾：几何回调与阶段回调到达顺序不定
-    /// （末次几何可能 idle 后才到、拖动几何可能先于
-    /// phase 到）。偏移累计减小超阈值先记候选位移，
-    /// 执行器执行前与 idle 收尾时统一复核判定，
-    /// 不依赖两者谁先谁后。
-    var awayRun: Double = 0
-    var pendingAwayAt: TimeInterval?
-    var pendingAwayDistance: Double = 0
-    var pendingAwayPreviousDistance: Double = 0
-    /// 程序滚动时刻：其后短窗口内的偏移减小是定位
-    /// 锚点（加载更早/欢迎区）造成的，不记用户位移。
-    var programmaticScrollAt: TimeInterval?
-    /// 执行器排队/尾随目标（单一执行器，见 requestScroll）。
-    var queuedScroll: (target: AIChatScrollTarget,
-                       animated: Bool,
-                       requiresFollowing: Bool,
-                       bypassContentFits: Bool)?
-    var trailingScroll: (target: AIChatScrollTarget,
-                         animated: Bool,
-                         requiresFollowing: Bool,
-                         bypassContentFits: Bool)?
-    /// 落点复核代次：新复核（扩窗）取代旧复核
-    /// （打开），多路触发不叠加补发。
-    var verifyToken = 0
-    /// 代次：reset 时递增，旧排队闭包作废。
-    var generation = 0
-
-    var fingerActive: Bool {
-        switch userPhase {
-        case .tracking, .interacting, .decelerating: return true
-        default: return false
-        }
-    }
 }
 
 /// 胶囊行自然尺寸 / 可用宽度上报（单行等比缩放用）
@@ -1244,8 +1182,7 @@ struct AIChatView: View {
     /// 不让用户对着空白等懒加载测量完成。这是可见变化
     /// （新增中央转圈胶囊），口径如实：布局/玻璃未动，
     /// 新增打开指示。指示只由内容可见信号清除——底部
-    /// 哨兵进入可视区，或落点复核实测距底已贴近；
-    /// 发出滚动不算已显示，不按固定时长猜。
+    /// 哨兵进入可视区才清，不按固定时长猜。
     @State private var isOpeningConversation = false
     /// 正在打开的会话 id：哨兵出现时核对，旧会话残留
     /// onAppear 不误清新会话指示、不误扩窗口。
@@ -1280,15 +1217,12 @@ struct AIChatView: View {
     @State private var videoItem: PhotosPickerItem?
     @State private var selectedServerID: UUID?
     /// 自动滚动跟随状态：流式时跟到底；手动上滑后停，滑回底部/点浮钮
-    /// 恢复。只由用户真实上滑改变，见 AIScrollFollowMachine
+    /// 恢复。只由用户滚动阶段（拖动/惯性）改变，
+    /// 见 AIScrollBottomLogic.followBottom
     @State private var scrollFollow = AIChatScrollFollowState()
-    /// 底部哨兵 id：执行器贴底落点之一兼内容可见信号
-    /// （onAppear 进可视区），不做 scrollPosition 绑定。
+    /// 底部哨兵 id：滚底落点兼打开历史内容可见信号。
     private static let bottomSentinelID =
         UUID(uuidString: "B0770B07-7B07-7B07-7B07-B0770B0770B0")!
-    /// 生成中思考指示行 id：生成贴底落点（见执行器）。
-    private static let streamingIndicatorID =
-        UUID(uuidString: "B0770B07-7B07-7B07-7B07-B0770B0770B1")!
     /// 是否在底部（只由滚动位置决定，带滞回防闪烁）
     @State private var isNearBottom = true
     /// 内容一屏放得下（空会话欢迎区/少量提示）：禁滚顶锚定，
@@ -1322,8 +1256,7 @@ struct AIChatView: View {
     /// 旧 String.count 逐 grapheme 扫描，长思考每帧全扫）。
     /// 折叠思考卡高度不变、总高不增时高度通道不触发，靠
     /// 签名变化补贴底；末条变工具结果时仍盯最近助手消息，
-    /// 口径不跳变。触发侧 150ms 节流+尾随（见 onChange），
-    /// 不再按 40 字分桶——思考暂停在小增量也补滚到底。
+    /// 口径不跳变。
     private struct StreamingSignature: Equatable {
         var messageCount = 0
         var utf8Length = 0
@@ -1342,8 +1275,8 @@ struct AIChatView: View {
                 + (assistant?.content.utf8.count ?? 0))
     }
 
-    /// 打开历史会话内容已可见（哨兵进可视区或落点
-    /// 复核实测贴底后才调用）：清加载指示，后台预解析
+    /// 打开历史会话内容已可见（哨兵进可视区）：
+    /// 清加载指示，后台预解析
     /// 待扩窗口几条 Markdown 再无动画扩到 initialLimit
     /// 并贴底。用户已手动停看则只清指示不扩窗不贴底，
     /// 阅读位不动；滑回底部恢复跟随后由几何回调扩窗。
@@ -1355,7 +1288,7 @@ struct AIChatView: View {
         openingConversationID = nil
         guard visibleMessageLimit
                 < AIHistoryWindowLogic.initialLimit,
-              scrollFollow.machine.isFollowing
+              scrollFollow.followBottom
         else { return }
         let openingID = sessions.currentID
         let messages = engine.conversation.messages
@@ -1376,8 +1309,8 @@ struct AIChatView: View {
                 guard sessions.currentID == openingID,
                       visibleMessageLimit
                         < AIHistoryWindowLogic.initialLimit,
-                      scrollFollow.machine.isFollowing,
-                      !scrollFollow.fingerActive
+                      scrollFollow.followBottom,
+                      !scrollFollow.userScrolling
                 else { return }
                 withoutAnimation {
                     visibleMessageLimit =
@@ -1385,14 +1318,9 @@ struct AIChatView: View {
                 }
                 DispatchQueue.main.async { [self] in
                     guard sessions.currentID == openingID,
-                          scrollFollow.machine.isFollowing
+                          scrollFollow.followBottom
                     else { return }
-                    // 扩窗贴底走单一执行器并做落点复核：
-                    // 前置插入后没落到底就补发，不单发不管
-                    requestFollowBottom(proxy)
-                    verifyBottomLanding(proxy,
-                                        conversationID: openingID,
-                                        attemptsLeft: 3)
+                    scrollToBottomDeferred(proxy, force: true)
                 }
             }
         }
@@ -1416,224 +1344,52 @@ struct AIChatView: View {
         serverStore.servers.first { $0.id == selectedServerID }
     }
 
-    /// 切会话/新聊天/清屏：状态机回跟随态，重建
-    /// ScrollView 清残留偏移，打开即定位底部。
+    /// 切会话/新聊天/清屏：重置滚动与贴底状态并重建
+    /// ScrollView 清残留偏移（v1.0.13 口径）。
     private func resetScrollState() {
-        scrollFollow.generation += 1
-        scrollFollow.coalescer.reset()
-        scrollFollow.machine.reset()
-        scrollFollow.userPhase = .idle
-        scrollFollow.openingScrollIssued = false
-        scrollFollow.sentinelVisible = false
-        scrollFollow.distanceReported = false
-        scrollFollow.lastContentOffsetY = nil
-        scrollFollow.lastGeometryContainerHeight = nil
-        scrollFollow.awayRun = 0
-        scrollFollow.pendingAwayAt = nil
-        scrollFollow.programmaticScrollAt = nil
-        scrollFollow.queuedScroll = nil
-        scrollFollow.trailingScroll = nil
-        scrollFollow.lastDistanceFromBottom = 0
+        scrollFollow.scrollToBottomTask?.cancel()
+        scrollFollow.scrollToBottomTask = nil
+        scrollFollow.followBottom = true
+        scrollFollow.userScrolling = false
         scrollFollow.lastContentHeight = 0
+        scrollFollow.lastDistanceFromBottom = 0
+        scrollFollow.openingScrollIssued = false
         scrollContentFits = engine.conversation.messages.isEmpty
-        scrollFollow.contentFits = scrollContentFits
         scrollIdleTask?.cancel()
         isScrollActive = false
         isNearBottom = true
         scrollResetToken += 1
     }
 
-    /// 发新消息/点浮钮/重试：显式恢复跟随。
+    /// 发新消息/点浮钮/重试：显式恢复跟随（发送贴底）。
     private func resumeFollowBottom() {
-        scrollFollow.machine.resume()
-        scrollFollow.pendingAwayAt = nil
-        scrollFollow.awayRun = 0
+        scrollFollow.followBottom = true
     }
 
-    private var uptime: TimeInterval {
-        ProcessInfo.processInfo.systemUptime
-    }
-
-    /// 顺序无关收尾判定（执行器执行前与 idle 时调用）：
-    /// 候选位移（偏移累计减小超阈值、非程序滚动窗口）
-    /// 若仍新鲜且当前实测未回底，补判手动停看——末次
-    /// 几何 idle 后才到、或拖动几何先于 phase 到，
-    /// 都在这里闭环，不被补贴底拉回/手指下贴底。
-    /// 返回 true 表示已判停看，调用方不得滚动。
-    @discardableResult
-    private func finalizePendingAwayDisplacement() -> Bool {
-        guard let at = scrollFollow.pendingAwayAt,
-              uptime - at < 1.5
-        else {
-            scrollFollow.pendingAwayAt = nil
-            return false
-        }
-        // 已实测回底：候选作废，不停看
-        if scrollFollow.distanceReported,
-           scrollFollow.lastDistanceFromBottom
-            <= AIScrollBottomLogic.bottomDistance {
-            scrollFollow.pendingAwayAt = nil
-            scrollFollow.awayRun = 0
-            return false
-        }
-        scrollFollow.machine.userScrolled(
-            distanceFromBottom: scrollFollow.pendingAwayDistance,
-            previousDistance:
-                scrollFollow.pendingAwayPreviousDistance,
-            contentOverflow: scrollFollow.lastContentHeight
-                - scrollFollow.containerHeight,
-            movedAwayFromBottom: true)
-        scrollFollow.pendingAwayAt = nil
-        scrollFollow.awayRun = 0
-        return !scrollFollow.machine.isFollowing
-    }
-
-    /// 落点复核：打开定位/扩窗贴底发出后不假设已到，
-    /// 150ms 后实测——哨兵可见或距底贴近才算内容已
-    /// 显示（打开场景据此清指示扩窗）；没落到底且仍
-    /// 跟随、手指不在屏上就经执行器补发再复核。
-    /// 手动停看/手指操作中立即停，不与用户抢。
-    private func verifyBottomLanding(_ proxy: ScrollViewProxy,
-                                     conversationID: UUID,
-                                     attemptsLeft: Int) {
-        scrollFollow.verifyToken += 1
-        let token = scrollFollow.verifyToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in
-            guard sessions.currentID == conversationID,
-                  token == scrollFollow.verifyToken
+    /// 延后一帧再滚底（v1.0.13 口径）：流式/附件高度
+    /// 还没测完时立即 scrollTo 落点偏短；等布局落定后
+    /// 滚才准，高频触发合并为最后一次，执行前复查
+    /// 跟随状态，用户已上滑查看历史时不强拉。
+    /// force 用于打开历史定位/扩窗（内容一屏放得下
+    /// 也要定位到底部哨兵）。
+    private func scrollToBottomDeferred(_ proxy: ScrollViewProxy,
+                                        force: Bool = false) {
+        guard force || !scrollContentFits else { return }
+        guard AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: scrollFollow.followBottom,
+            userScrolling: scrollFollow.userScrolling) else { return }
+        scrollFollow.scrollToBottomTask?.cancel()
+        let state = scrollFollow
+        let sentinelID = Self.bottomSentinelID
+        state.scrollToBottomTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            guard !Task.isCancelled,
+                  AIScrollBottomLogic.shouldAutoScroll(
+                    followBottom: state.followBottom,
+                    userScrolling: state.userScrolling)
             else { return }
-            let landed = scrollFollow.sentinelVisible
-                || (scrollFollow.distanceReported
-                    && scrollFollow.lastDistanceFromBottom
-                        <= AIScrollBottomLogic.hideThreshold)
-            if landed {
-                if isOpeningConversation,
-                   openingConversationID == conversationID {
-                    openingContentDisplayed(proxy)
-                }
-                return
-            }
-            guard attemptsLeft > 0,
-                  scrollFollow.machine.isFollowing,
-                  !scrollFollow.fingerActive
-            else { return }
-            requestScroll(proxy, target: .bottom,
-                          requiresFollowing: true,
-                          bypassContentFits: true)
-            verifyBottomLanding(proxy,
-                                conversationID: conversationID,
-                                attemptsLeft: attemptsLeft - 1)
+            proxy.scrollTo(sentinelID, anchor: .bottom)
         }
-    }
-
-    /// 单一滚动执行器：聊天页全部程序滚动只走这里
-    /// （生成中内容变化、新消息、生成开始结束、报错、
-    /// 松手补位、打开定位、扩窗贴底、回到底部浮钮、
-    /// 加载更早锚定、欢迎区顶锚），无直达 scrollTo
-    /// 旁路。守卫在请求与执行两时点都查：顺序无关
-    /// 收尾先补判候选位移，停看态（requiresFollowing
-    /// 时）、手指按住/拖动/惯性中、一屏放得下（贴底
-    /// 且未 bypass 时）一律不滚且不记待执行。请求经
-    /// 合并器 120ms 节流尾随合并，逐 token 不逐次滚，
-    /// 最后一帧必贴底。生成中贴思考指示行（真实行已
-    /// 实测高度），否则贴末条消息/底部哨兵。跟随贴底
-    /// 无动画，动画追赶会被输出甩开；浮钮显式动画。
-    private func requestScroll(_ proxy: ScrollViewProxy,
-                               target: AIChatScrollTarget,
-                               animated: Bool = false,
-                               requiresFollowing: Bool = true,
-                               bypassContentFits: Bool = false) {
-        // 拖动几何先于 phase 到达时 fingerActive 可能
-        // 还是 false：先收尾候选位移再判守卫
-        if requiresFollowing {
-            finalizePendingAwayDisplacement()
-        }
-        guard !scrollFollow.fingerActive,
-              !requiresFollowing
-                || scrollFollow.machine.isFollowing,
-              target != .bottom || bypassContentFits
-                || !scrollFollow.contentFits
-        else { return }
-        let item = (target: target, animated: animated,
-                    requiresFollowing: requiresFollowing,
-                    bypassContentFits: bypassContentFits)
-        guard let delay = scrollFollow.coalescer
-            .request(now: uptime)
-        else {
-            scrollFollow.trailingScroll = item
-            return
-        }
-        scrollFollow.queuedScroll = item
-        let generation = scrollFollow.generation
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + delay) { [self] in
-            // 代次守卫必须在 consume/取排队项之前：reset
-            // 后旧闭包迟到时，排队项与合并器已属新会话，
-            // 先 consume 会吃掉新会话的排队滚动并污染节流。
-            guard generation == scrollFollow.generation
-            else { return }
-            let trailing = scrollFollow.coalescer
-                .consume(now: uptime)
-            let queued = scrollFollow.queuedScroll
-            scrollFollow.queuedScroll = nil
-            if let queued {
-                if queued.requiresFollowing {
-                    finalizePendingAwayDisplacement()
-                }
-                if !scrollFollow.fingerActive,
-                   !queued.requiresFollowing
-                    || scrollFollow.machine.isFollowing,
-                   queued.target != .bottom
-                    || queued.bypassContentFits
-                    || !scrollFollow.contentFits {
-                    scrollFollow.programmaticScrollAt = uptime
-                    scrollFollow.pendingAwayAt = nil
-                    scrollFollow.awayRun = 0
-                    let perform = {
-                        switch queued.target {
-                        case .bottom:
-                            if engine.isStreaming
-                                || engine.isCompacting {
-                                proxy.scrollTo(
-                                    Self.streamingIndicatorID,
-                                    anchor: .bottom)
-                            } else if let lastID = engine
-                                .conversation.messages.last?.id {
-                                proxy.scrollTo(lastID,
-                                               anchor: .bottom)
-                            } else {
-                                proxy.scrollTo(
-                                    Self.bottomSentinelID,
-                                    anchor: .bottom)
-                            }
-                        case .top:
-                            proxy.scrollTo("chat-top",
-                                           anchor: .top)
-                        case .message(let id):
-                            proxy.scrollTo(id, anchor: .top)
-                        }
-                    }
-                    if queued.animated {
-                        withAnimation { perform() }
-                    } else {
-                        perform()
-                    }
-                }
-            }
-            if trailing, let next = scrollFollow.trailingScroll {
-                scrollFollow.trailingScroll = nil
-                requestScroll(proxy, target: next.target,
-                              animated: next.animated,
-                              requiresFollowing:
-                                next.requiresFollowing,
-                              bypassContentFits:
-                                next.bypassContentFits)
-            }
-        }
-    }
-
-    private func requestFollowBottom(_ proxy: ScrollViewProxy) {
-        requestScroll(proxy, target: .bottom)
     }
 
     var body: some View {
@@ -1669,13 +1425,9 @@ struct AIChatView: View {
                                     AIHistoryWindowLogic.expandedLimit(
                                         current: visibleMessageLimit,
                                         total: allMessages.count)
-                                DispatchQueue.main.async { [self] in
-                                    // 锚定走单一执行器（不要求
-                                    // 跟随态，用户正在停看阅读）
-                                    requestScroll(
-                                        proxy,
-                                        target: .message(anchorID),
-                                        requiresFollowing: false)
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo(anchorID,
+                                                   anchor: .top)
                                 }
                             } label: {
                                 Label(
@@ -1701,8 +1453,7 @@ struct AIChatView: View {
                                     .font(.footnote).foregroundStyle(GlassTheme.readableSecondary)
                                 Spacer()
                             }
-                            .id(Self.streamingIndicatorID)
-                        }
+                                                    }
                         if let error = engine.errorMessage {
                             GlassCard {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -1729,11 +1480,7 @@ struct AIChatView: View {
                             .onAppear {
                                 // 内容可见信号：底部哨兵进入
                                 // 可视区，打开指示据此清除
-                                scrollFollow.sentinelVisible = true
                                 openingContentDisplayed(proxy)
-                            }
-                            .onDisappear {
-                                scrollFollow.sentinelVisible = false
                             }
                     }
                     .scrollTargetLayout()
@@ -1745,8 +1492,7 @@ struct AIChatView: View {
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
                 .id("\(sessions.currentID)-\(scrollResetToken)")
                 // 初始定位与短内容对齐保持顶锚（欢迎区/进会话定位不变）；
-                // 生成中跟随不靠系统锚底/哨兵绑定，走内容高度
-                // 增量单一通道（见下方高度几何回调）。
+                // 生成中跟随走延后滚底（v1.0.13 口径）。
                 .defaultScrollAnchor(
                     AIScrollBottomLogic.shouldUseTopInitialAnchor(
                         contentFits: scrollContentFits)
@@ -1763,17 +1509,13 @@ struct AIChatView: View {
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     geo.contentSize.height <= geo.containerSize.height + 1
                 } action: { _, fits in
-                    let wasFits = scrollFollow.contentFits
-                    scrollFollow.contentFits = fits
+                    let wasFits = scrollContentFits
                     if fits != scrollContentFits { scrollContentFits = fits }
                     // 内容刚超出一屏（附件卡+思考把短会话
                     // 顶过一屏，或生成结束/报错卡/解析完成
-                    // 才超）：高度回调可能已先于本回调按旧
-                    // fits=true 被挡下，之后高度不再变化，
-                    // 不补这一次贴底镜头就停在半空、AI 输出
-                    // 在屏外。不限生成中，执行器守卫保停看。
+                    // 才超一屏时补一次贴底，停看态不拉回。
                     if wasFits, !fits {
-                        requestFollowBottom(proxy)
+                        scrollToBottomDeferred(proxy)
                     }
                 }
                 .onScrollGeometryChange(for: Double.self) { geo in
@@ -1785,12 +1527,12 @@ struct AIChatView: View {
                     // 容器缩放（键盘弹出/收起、待发附件区
                     // 出现/发送后清空、多行输入收起）改变
                     // 可视高：跟随态重贴底，提示词与 AI
-                    // 输出不被键盘/待发区顶出屏外。手指
-                    // 操作中执行器守卫挡下，松手 idle 补位；
+                    // 输出不被键盘/待发区顶出屏外。用户
+                    // 滚动中不抢，停稳后补位；
                     // 打开历史定位期不抢。
                     if changed, !isOpeningConversation,
-                       scrollFollow.machine.isFollowing {
-                        requestFollowBottom(proxy)
+                       scrollFollow.followBottom {
+                        scrollToBottomDeferred(proxy)
                     }
                 }
                 .offset(x: swipeHomeOffset)
@@ -1828,153 +1570,63 @@ struct AIChatView: View {
                                 }
                             }
                         })
-                .onScrollGeometryChange(
-                    for: [Double].self) { geo in
-                    [Double(geo.contentSize.height
-                        - geo.contentOffset.y
-                        - geo.containerSize.height),
-                     Double(geo.contentOffset.y),
-                     Double(geo.containerSize.height)]
-                } action: { _, values in
-                    let distance = values[0]
-                    let offsetY = values[1]
-                    let geometryContainerHeight = values[2]
-                    let containerDelta =
-                        scrollFollow.lastGeometryContainerHeight
-                        .map { geometryContainerHeight - $0 } ?? 0
-                    scrollFollow.lastGeometryContainerHeight =
-                        geometryContainerHeight
-                    let previousDistance =
-                        scrollFollow.lastDistanceFromBottom
-                    let previousOffsetY =
-                        scrollFollow.lastContentOffsetY
+                .onScrollGeometryChange(for: Double.self) { geo in
+                    Double(geo.contentSize.height - geo.contentOffset.y
+                        - geo.containerSize.height)
+                } action: { _, distance in
                     scrollFollow.lastDistanceFromBottom = distance
-                    scrollFollow.lastContentOffsetY = offsetY
-                    scrollFollow.distanceReported = true
-                    // 偏移减小 = 用户把内容往上推；距底
-                    // 变大也可能只是内容长高，不算位移。
-                    // 累计减小超 8pt 记候选位移供顺序
-                    // 无关收尾（程序滚动窗口内不记）。
-                    // 键盘/输入法同帧变高（候选栏/键盘
-                    // 收起）的偏移钳制不算用户位移，
-                    // 惯性期也不误判停看；超出容器
-                    // 增量的减小仍是真实上滑
-                    let offsetDelta = AIScrollBottomLogic
-                        .adjustedOffsetDelta(
-                            offsetDelta: previousOffsetY
-                                .map { offsetY - $0 } ?? 0,
-                            containerDelta: containerDelta)
-                    let inProgrammaticWindow =
-                        scrollFollow.programmaticScrollAt
-                            .map { uptime - $0 < 0.4 } ?? false
-                    if AIScrollBottomLogic
-                        .shouldRecordAwayCandidate(
-                            userPhaseActive:
-                                scrollFollow.fingerActive,
-                            offsetDelta: offsetDelta,
-                            inProgrammaticWindow:
-                                inProgrammaticWindow) {
-                        scrollFollow.awayRun += -offsetDelta
-                        if scrollFollow.awayRun > 8 {
-                            scrollFollow.pendingAwayAt = uptime
-                            scrollFollow.pendingAwayDistance =
-                                distance
-                            scrollFollow
-                                .pendingAwayPreviousDistance =
-                                previousDistance
-                        }
-                    } else if offsetDelta > 0 {
-                        scrollFollow.awayRun = 0
-                    }
-                    let movedAway = offsetDelta < -0.5
+                    // 只在状态真正变化时写 @State，逐帧写会整页重绘
                     let near = AIScrollBottomLogic.isNearBottom(
                         distanceFromBottom: distance, wasNearBottom: isNearBottom)
                     if near != isNearBottom { isNearBottom = near }
-                    // 状态机唯一入口：只认用户真实滚动位移
-                    // （拖动/惯性）。上滑立即停看，滑回底部
-                    // 恢复跟随；程序滚动、内容长高、按住
-                    // 未移动不改变状态。
-                    switch scrollFollow.userPhase {
-                    case .interacting, .decelerating:
-                        // 惯性滑回底部时内容长高让距底变大
-                        // 不是用户位移：movedAway 只认偏移
-                        // 减小，此时只恢复不新进入停看
-                        scrollFollow.machine.userScrolled(
-                            distanceFromBottom: distance,
-                            previousDistance: previousDistance,
-                            contentOverflow:
-                                scrollFollow.lastContentHeight
-                                - scrollFollow.containerHeight,
-                            movedAwayFromBottom: movedAway)
-                        if scrollFollow.machine.isFollowing {
-                            scrollFollow.pendingAwayAt = nil
-                            scrollFollow.awayRun = 0
-                        }
-                    default:
-                        // idle/tracking 到达的几何不直接判
-                        // 状态，候选位移由执行器/idle 收尾
-                        // 统一判定（顺序无关）
-                        break
-                    }
+                    // v1.0.13 口径：只有用户本人滚动（拖动/惯性）
+                    // 才改变跟随——上滑离底停跟随，滑回底部恢复；
+                    // 程序滚动、内容长高、键盘容器缩放不算上滑。
+                    scrollFollow.followBottom = AIScrollBottomLogic.followBottom(
+                        current: scrollFollow.followBottom,
+                        distanceFromBottom: distance,
+                        userScrolling: scrollFollow.userScrolling)
                 }
                 .onScrollGeometryChange(for: Double.self) { geo in
                     Double(geo.contentSize.height)
                 } action: { _, newHeight in
                     let oldHeight = scrollFollow.lastContentHeight
                     scrollFollow.lastContentHeight = newHeight
-                    // 打开历史首帧高度一上报就主动定位底部
-                    // 哨兵实现最近内容，无需手滑动；已手动
-                    // 停看只清指示不拉回。
+                    // 打开历史首帧高度一上报就定位底部哨兵，
+                    // 无需手滑动；哨兵出现清打开指示。
                     if isOpeningConversation,
                        openingConversationID == sessions.currentID,
                        newHeight > 0,
                        !scrollFollow.openingScrollIssued {
                         scrollFollow.openingScrollIssued = true
-                        let openingID = sessions.currentID
-                        DispatchQueue.main.async { [self] in
-                            guard openingConversationID == openingID,
-                                  sessions.currentID == openingID
-                            else { return }
-                            // 打开定位走执行器；发出滚动不算
-                            // 已显示，落点复核实测后才清指示
-                            requestScroll(
-                                proxy, target: .bottom,
-                                requiresFollowing: true,
-                                bypassContentFits: true)
-                            verifyBottomLanding(
-                                proxy, conversationID: openingID,
-                                attemptsLeft: 6)
-                        }
+                        scrollToBottomDeferred(proxy, force: true)
                         return
                     }
-                    // 内容高度任何变化统一贴底：生成中长高
-                    // （思考/正文/工具卡/附件卡），以及非
-                    // 生成时贴底附近的异步变化（文件解析
-                    // 完成卡长高、图片解码、视频比例修正、
-                    // 运行结束思考折叠变矮）——旧逻辑只认
-                    // 生成中，快速回复结束后再长高就把最
-                    // 终答案顶出屏外。停看/加载更早不抢。
+                    // 高度变化补滚底（v1.0.13 近底补滚 +
+                    // 附件最小适配）：生成中长高贴底；非
+                    // 生成时贴底附近的附件卡异步长高/折叠
+                    // （文件解析完成、图片解码、视频比例）
+                    // 也贴底。停看/加载更早不抢。
                     if newHeight != oldHeight,
                        AIScrollBottomLogic
                         .shouldFollowHeightChange(
-                            isFollowing: scrollFollow.machine
-                                .isFollowing,
+                            isFollowing: scrollFollow.followBottom,
                             isGenerating: engine.isStreaming
                                 || engine.isCompacting,
                             distanceFromBottom: scrollFollow
                                 .lastDistanceFromBottom,
                             heightDelta: newHeight - oldHeight) {
-                        requestFollowBottom(proxy)
+                        scrollToBottomDeferred(proxy)
                     }
                 }
                 .onScrollPhaseChange { _, phase in
-                    scrollFollow.userPhase = phase
-                    switch phase {
-                    case .tracking, .interacting, .decelerating:
-                        scrollIdleTask?.cancel()
-                        if !isScrollActive { isScrollActive = true }
+                    // 只认用户手势滚动（拖动+惯性），程序
+                    // 自动跟随滚动不算（v1.0.13 口径）
+                    let scrolling = phase == .interacting
+                        || phase == .decelerating
+                    scrollFollow.userScrolling = scrolling
+                    if scrolling {
                         if phase == .interacting {
-                            // 用户已能滚动 = 内容已呈现
                             if isOpeningConversation {
                                 isOpeningConversation = false
                                 openingConversationID = nil
@@ -1982,25 +1634,23 @@ struct AIChatView: View {
                             NotificationCenter.default.post(
                                 name: .argosshChatScrollBegan, object: nil)
                         }
-                    case .idle:
-                        // 顺序无关收尾：先补判候选位移
-                        // （末次几何可能还没到，执行器执行
-                        // 前还会再复核），判停看就不补位，
-                        // 轻甩不被拉回。仍跟随才补一次贴底
-                        // （按住期间增长未滚）。
-                        finalizePendingAwayDisplacement()
-                        if scrollFollow.machine.isFollowing {
-                            // 打开时停看延后的扩窗：滑回底部
-                            // 恢复跟随后扩并保持贴底
+                        scrollIdleTask?.cancel()
+                        if !isScrollActive { isScrollActive = true }
+                    } else {
+                        // 停稳且在底部附近才补滚到底；停在
+                        // 历史中间不强拉。打开扩窗延后到
+                        // 滑回底部恢复跟随后。
+                        if isNearBottom {
                             if visibleMessageLimit
                                 < AIHistoryWindowLogic.initialLimit,
+                               scrollFollow.followBottom,
                                !engine.conversation.messages.isEmpty {
                                 withoutAnimation {
                                     visibleMessageLimit =
                                         AIHistoryWindowLogic.initialLimit
                                 }
                             }
-                            requestFollowBottom(proxy)
+                            scrollToBottomDeferred(proxy)
                         }
                         if isScrollActive {
                             scrollIdleTask?.cancel()
@@ -2011,8 +1661,6 @@ struct AIChatView: View {
                                 }
                             }
                         }
-                    default:
-                        break
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -2024,9 +1672,10 @@ struct AIChatView: View {
                         Button {
                             resumeFollowBottom()
                             isNearBottom = true
-                            requestScroll(proxy, target: .bottom,
-                                          animated: true,
-                                          bypassContentFits: true)
+                            withAnimation {
+                                proxy.scrollTo(Self.bottomSentinelID,
+                                               anchor: .bottom)
+                            }
                         } label: {
                             Label(L10n.t("chat.backToBottom", language), systemImage: "arrow.down")
                                 .font(.caption.bold())
@@ -2051,45 +1700,25 @@ struct AIChatView: View {
                         AIHistoryWindowLogic.limitAfterCountChange(
                             currentLimit: visibleMessageLimit,
                             oldTotal: oldCount, newTotal: newCount)
-                    // 新消息/工具卡追加离散贴底，停看态不拉回
-                    if scrollFollow.machine
-                        .shouldFollowDiscreteEvent() {
-                        requestFollowBottom(proxy)
-                    }
-                }
-                .onChange(of: engine.isStreaming) { _, _ in
-                    if scrollFollow.machine
-                        .shouldFollowDiscreteEvent() {
-                        requestFollowBottom(proxy)
-                    }
-                }
-                .onChange(of: engine.isCompacting) { _, _ in
-                    if scrollFollow.machine
-                        .shouldFollowDiscreteEvent() {
-                        requestFollowBottom(proxy)
-                    }
+                    scrollToBottomDeferred(proxy)
                 }
                 .onChange(of: streamingContentSignature) { _, _ in
-                    // 思考/正文增长（折叠卡高度不变）与高度
-                    // 变化统一走单一执行器，合并器去重
-                    if scrollFollow.machine
-                        .shouldFollowContentChange(
-                            isGenerating: engine.isStreaming
-                                || engine.isCompacting) {
-                        requestFollowBottom(proxy)
-                    }
+                    scrollToBottomDeferred(proxy)
+                }
+                .onChange(of: engine.isStreaming) { _, _ in
+                    scrollToBottomDeferred(proxy)
+                }
+                .onChange(of: engine.isCompacting) { _, _ in
+                    scrollToBottomDeferred(proxy)
                 }
                 .onChange(of: engine.errorMessage) { _, _ in
-                    if scrollFollow.machine
-                        .shouldFollowDiscreteEvent() {
-                        requestFollowBottom(proxy)
-                    }
+                    scrollToBottomDeferred(proxy)
                 }
                 .onChange(of: sessions.currentID) { _, _ in
                     editingMessageID = nil
                     // 首帧只渲染最近几条降首帧同步成本
                     // （Markdown 解析+富文本+排版测量），
-                    // 内容可见（哨兵/落点复核）后扩到 initialLimit
+                    // 内容可见（哨兵出现）后扩到 initialLimit
                     // （见哨兵 onAppear 的 openingContentDisplayed）
                     // 空会话（新聊天）直接给完整窗口，不压到
                     // 首帧条数，否则聊几条就冒「加载更早」
@@ -2120,8 +1749,7 @@ struct AIChatView: View {
                 .onChange(of: scrollResetToken) { _, _ in
                     // 打开定位兜底：几何高度回调若因高度与上一
                     // 会话相同未触发，100ms 后主动定位实现
-                    // 最近内容，不等手滑动；几何已定位则跳过，
-                    // 用户已手动位移只清指示不拉回
+                    // 最近内容，不等手滑动；几何已定位则跳过
                     guard isOpeningConversation,
                           let openingID = openingConversationID
                     else { return }
@@ -2132,12 +1760,7 @@ struct AIChatView: View {
                               !scrollFollow.openingScrollIssued
                         else { return }
                         scrollFollow.openingScrollIssued = true
-                        requestScroll(proxy, target: .bottom,
-                                      requiresFollowing: true,
-                                      bypassContentFits: true)
-                        verifyBottomLanding(
-                            proxy, conversationID: openingID,
-                            attemptsLeft: 6)
+                        scrollToBottomDeferred(proxy, force: true)
                     }
                 }
                 .overlay(alignment: .center) {
@@ -2153,20 +1776,18 @@ struct AIChatView: View {
                     if engine.conversation.messages.isEmpty {
                         isOpeningConversation = false
                         openingConversationID = nil
-                        requestScroll(proxy, target: .top,
-                                      requiresFollowing: false)
-                    } else if scrollFollow.machine.isFollowing {
-                        // 首次出现定位底部走执行器；停看态
-                        // 切页返回不拉回。打开场景落点复核
-                        // 实测后才清指示，不单发不管。
-                        requestScroll(proxy, target: .bottom,
-                                      requiresFollowing: true,
-                                      bypassContentFits: true)
-                        if isOpeningConversation,
-                           let openingID = openingConversationID {
-                            verifyBottomLanding(
-                                proxy, conversationID: openingID,
-                                attemptsLeft: 6)
+                        proxy.scrollTo("chat-top", anchor: .top)
+                    } else if scrollFollow.followBottom {
+                        proxy.scrollTo(Self.bottomSentinelID,
+                                       anchor: .bottom)
+                        // 懒加载高度测准后再补一次落底，
+                        // 用户已上滑则放弃（v1.0.13 口径）
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !scrollFollow.userScrolling, isNearBottom
+                            else { return }
+                            proxy.scrollTo(Self.bottomSentinelID,
+                                           anchor: .bottom)
                         }
                     }
                 }

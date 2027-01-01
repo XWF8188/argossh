@@ -296,61 +296,31 @@ enum AIProcessGroupLogic {
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
-    /// 回到底部判定距离（pt）：用户真实滚动距底在此内
-    /// 视为已滑回底部，恢复贴底跟随。
-    static let bottomDistance: Double = 8
-
-    static func isNearBottom(distanceFromBottom: Double, wasNearBottom: Bool) -> Bool {
-        if distanceFromBottom <= hideThreshold { return true }
-        if distanceFromBottom >= showThreshold { return false }
-        return wasNearBottom
+    /// 流式跟随开关（v1.0.13 口径）：只有用户本人滚动
+    /// （拖动/惯性）才改变跟随状态——上滑离底超过
+    /// hideThreshold 即停跟随，滑回以内恢复。程序自动
+    /// 滚动、内容长高、键盘容器缩放不算用户上滑。
+    static func followBottom(current: Bool, distanceFromBottom: Double,
+                             userScrolling: Bool) -> Bool {
+        guard userScrolling else { return current }
+        return distanceFromBottom <= hideThreshold
     }
 
-    static func showsBackToBottomButton(distanceFromBottom: Double, wasNearBottom: Bool,
-                                        isGenerating: Bool = false,
-                                        isScrollActive: Bool = true) -> Bool {
-        if isGenerating || !isScrollActive { return false }
-        return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
+    /// 是否应自动滚到底：跟随开且用户不在滚动中。
+    static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool) -> Bool {
+        followBottom && !userScrolling
     }
 
-    /// 初始定位锚：内容一屏放得下（短会话/欢迎区）顶锚，
-    /// 与原布局一致；超一屏才底锚，进历史定位最新消息。
+    /// 初始定位锚：内容一屏放得下顶锚，超一屏底锚。
     static func shouldUseTopInitialAnchor(contentFits: Bool) -> Bool {
         contentFits
     }
 
-    /// 候选位移只认用户手势期（tracking/interacting/
-    /// decelerating）的偏移减小。idle 期偏移减小是布局
-    /// 钳制（输入栏收起/键盘变化容器变高、思考卡折叠
-    /// 内容变矮、懒加载实测修正），不是用户上滑；旧逻辑
-    /// idle 也记候选，执行器收尾误判 manualHold，生成中
-    /// 贴底全被挡，镜头锁在用户提示词、AI 输出在屏外。
-    static func shouldRecordAwayCandidate(userPhaseActive: Bool,
-                                          offsetDelta: Double,
-                                          inProgrammaticWindow: Bool) -> Bool {
-        userPhaseActive && offsetDelta < 0 && !inProgrammaticWindow
-    }
-
-    /// 键盘/输入法高度变化同帧的偏移修正：候选栏展开
-    /// 收起、键盘收起、accessory 显隐使容器变高时，
-    /// 系统把偏移钳制减小至多容器增量，这不是用户
-    /// 上滑——即使用户正处惯性/拖动期也不能误判停看。
-    /// 只抵消偏移减小中不超过容器增量的部分，超出
-    /// 部分仍是真实位移；容器变矮（键盘弹出）不修正。
-    static func adjustedOffsetDelta(offsetDelta: Double,
-                                    containerDelta: Double) -> Double {
-        guard offsetDelta < 0, containerDelta > 0 else {
-            return offsetDelta
-        }
-        return offsetDelta + min(containerDelta, -offsetDelta)
-    }
-
-    /// 内容高度变化是否贴底：跟随态生成中一律贴；
-    /// 非生成时只认贴底附近的异步长高/折叠变矮
-    /// （附件卡解析完成、图片解码、视频比例修正、
-    /// 运行结束思考折叠），距底约等于本次高度变化
-    /// 说明变化前就在底部。加载更早前置插入时距底
-    /// 远大于增量，不贴底不抢阅读位；停看态不贴。
+    /// 内容高度变化是否补滚底：跟随态生成中一律贴；
+    /// 非生成时只认贴底附近的附件卡异步长高/折叠
+    /// （文件解析完成、图片解码、视频比例修正、运行
+    /// 结束思考折叠），距底约等于本次增量说明变化前
+    /// 就在底部。加载更早距底远大于增量不抢位。
     static func shouldFollowHeightChange(isFollowing: Bool,
                                          isGenerating: Bool,
                                          distanceFromBottom: Double,
@@ -359,130 +329,6 @@ enum AIScrollBottomLogic {
         if isGenerating { return true }
         return distanceFromBottom
             <= max(hideThreshold, abs(heightDelta) + hideThreshold)
-    }
-}
-
-/// 聊天屏幕跟随状态机（纯逻辑，可单测）：只有两态。
-/// - following：贴底跟随。生成中内容任何增长（思考/正文/
-///   工具/附件，高度变化或签名变化统一为 contentChanged
-///   事件）立即贴底；离散事件（新消息/生成开始结束/报错）
-///   同样贴底。
-/// - manualHold：手动停看。用户真实上滑（拖动/惯性位移）
-///   立即进入，此后任何内容增长与延迟任务都不拉回；
-///   只有滑回底部、发新消息、点回到底部浮钮才恢复。
-/// 旧实现高度/签名双通道加 pendingForce、停稳延迟判定、
-/// settledAway/userHeldAway/userDisplaced 三闩锁互相让路，
-/// 思考不跟、短内容跳回、历史空屏反复出现，故全部删除，
-/// 只保留这一台状态机加单一贴底执行器（合并器同帧合并）。
-struct AIScrollFollowMachine {
-    enum State: Equatable {
-        case following
-        case manualHold
-    }
-
-    private(set) var state: State = .following
-
-    var isFollowing: Bool { state == .following }
-
-    /// 切会话/新聊天：回到贴底跟随，打开即定位底部。
-    mutating func reset() {
-        state = .following
-    }
-
-    /// 发新消息/点回到底部浮钮/重试：显式恢复跟随。
-    mutating func resume() {
-        state = .following
-    }
-
-    /// 用户真实滚动位移（拖动 interacting 或惯性
-    /// decelerating，调用方只在这两阶段上报；程序滚动、
-    /// 内容长高、按住未移动都不上报，不误判）。
-    /// 滑回底部恢复跟随：长内容距底 <= bottomDistance
-    /// 即算；短内容总溢出小、滑到顶部距底也小，须距底
-    /// 正在减小且贴到 2pt 内才算滑回底部，滑到顶部
-    /// 进入停看并停留，不被任何延迟任务拉回。
-    /// 其余真实位移一律进入手动停看，立即生效不等停稳。
-    /// movedAwayFromBottom 只认滚动偏移本身减小（用户把
-    /// 内容往上推）：滑回底部惯性期内容长高会让距底变大，
-    /// 偏移并未减小，那不是用户位移，不得误入停看——
-    /// 此时只允许恢复跟随，不新进入停看。
-    mutating func userScrolled(distanceFromBottom: Double,
-                               previousDistance: Double,
-                               contentOverflow: Double,
-                               movedAwayFromBottom: Bool = true) {
-        let backAtBottom: Bool
-        if contentOverflow > AIScrollBottomLogic.hideThreshold {
-            backAtBottom = distanceFromBottom
-                <= AIScrollBottomLogic.bottomDistance
-        } else {
-            backAtBottom = distanceFromBottom <= 2
-                && previousDistance > distanceFromBottom
-        }
-        if backAtBottom {
-            state = .following
-        } else if movedAwayFromBottom {
-            state = .manualHold
-        }
-        // 非用户位移（内容长高/程序滚动）且未回底：状态不变
-    }
-
-    /// 内容变化是否应贴底：跟随态且生成中，任何增长
-    /// （思考折叠卡行数涨高度不变、文件发送后附件卡
-    /// 高度大涨、工具卡追加）都贴底，不设增量阈值、
-    /// 不分通道。非生成的内容变化（懒加载高度修正）
-    /// 不贴底，进历史不强拉。
-    func shouldFollowContentChange(isGenerating: Bool) -> Bool {
-        isFollowing && isGenerating
-    }
-
-    /// 离散事件是否应贴底：跟随态才贴，停看态不拉回。
-    func shouldFollowDiscreteEvent() -> Bool {
-        isFollowing
-    }
-}
-
-/// 滚底请求合并器（纯逻辑，可单测）：单一贴底执行器的
-/// 节流合并。逐 token 请求不逐次 scrollTo：两次实际
-/// 执行至少间隔 throttleInterval，间隔内的请求合并为
-/// 一次尾随执行（尾随不丢，最后一帧必贴底）；排队中
-/// 的重复请求只记尾随，不反复取消已排队的执行。
-struct AIScrollCoalescer {
-    static let throttleInterval: TimeInterval = 0.12
-
-    private(set) var queued = false
-    private var trailing = false
-    private var lastExecutedAt: TimeInterval?
-
-    /// 请求一次滚底：返回调用方应等待的秒数（0 = 下一
-    /// runloop 执行）；已有排队时返回 nil 并记住尾随。
-    mutating func request(now: TimeInterval) -> TimeInterval? {
-        if queued {
-            trailing = true
-            return nil
-        }
-        queued = true
-        guard let lastExecutedAt else { return 0 }
-        return max(0, Self.throttleInterval - (now - lastExecutedAt))
-    }
-
-    /// 排队的滚底已执行：记执行时刻供节流，返回是否有
-    /// 尾随需求（尾随经 request 重新按节流排队）。
-    /// 无排队时 consume 是空操作：不记执行时刻——reset
-    /// 后旧排队闭包迟到调用 consume 若记时刻，会污染
-    /// 新会话节流、首个请求被无故延后一个间隔。
-    mutating func consume(now: TimeInterval) -> Bool {
-        guard queued else { return false }
-        queued = false
-        lastExecutedAt = now
-        let result = trailing
-        trailing = false
-        return result
-    }
-
-    mutating func reset() {
-        queued = false
-        trailing = false
-        lastExecutedAt = nil
     }
 }
 

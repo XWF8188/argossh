@@ -574,148 +574,28 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: AIScrollBottomLogic.showThreshold, wasNearBottom: true))
     }
 
-    func testScrollFollowMachineTwoStates() {
-        var machine = AIScrollFollowMachine()
-        XCTAssertTrue(machine.isFollowing)
-        // 生成中任何内容变化都跟随，非生成不跟
-        XCTAssertTrue(machine.shouldFollowContentChange(isGenerating: true))
-        XCTAssertFalse(machine.shouldFollowContentChange(isGenerating: false))
-        XCTAssertTrue(machine.shouldFollowDiscreteEvent())
-        // 长内容上滑立即停看，内容增长/离散事件都不拉回
-        machine.userScrolled(distanceFromBottom: 200,
-                             previousDistance: 0, contentOverflow: 2000)
-        XCTAssertEqual(machine.state, .manualHold)
-        XCTAssertFalse(machine.shouldFollowContentChange(isGenerating: true))
-        XCTAssertFalse(machine.shouldFollowDiscreteEvent())
-        // 滑回底部恢复跟随
-        machine.userScrolled(distanceFromBottom: 4,
-                             previousDistance: 200, contentOverflow: 2000)
-        XCTAssertTrue(machine.isFollowing)
-        // 微滑停在距底 20 也是停看，不被拉回
-        machine.userScrolled(distanceFromBottom: 20,
-                             previousDistance: 4, contentOverflow: 2000)
-        XCTAssertEqual(machine.state, .manualHold)
-        // 发消息/点浮钮显式恢复
-        machine.resume()
-        XCTAssertTrue(machine.isFollowing)
-        // 切会话重置回跟随
-        machine.userScrolled(distanceFromBottom: 500,
-                             previousDistance: 0, contentOverflow: 2000)
-        machine.reset()
-        XCTAssertTrue(machine.isFollowing)
-    }
-
-    func testScrollFollowMachineShortContentStaysAtTop() {
-        var machine = AIScrollFollowMachine()
-        // 短内容总溢出 20，滑到顶部距底 20：停看停留
-        machine.userScrolled(distanceFromBottom: 20,
-                             previousDistance: 0, contentOverflow: 20)
-        XCTAssertEqual(machine.state, .manualHold)
-        // 顶部附近小幅移动距底减小但未贴到 2 内仍停看
-        machine.userScrolled(distanceFromBottom: 10,
-                             previousDistance: 20, contentOverflow: 20)
-        XCTAssertEqual(machine.state, .manualHold)
-        // 手动滑回底部方向贴到 2 内恢复跟随
-        machine.userScrolled(distanceFromBottom: 1,
-                             previousDistance: 10, contentOverflow: 20)
-        XCTAssertTrue(machine.isFollowing)
-        // 短内容在底部附近距底增大（上滑）立即停看
-        machine.userScrolled(distanceFromBottom: 15,
-                             previousDistance: 1, contentOverflow: 20)
-        XCTAssertEqual(machine.state, .manualHold)
-    }
-
-    func testScrollCoalescer() {
-        var coalescer = AIScrollCoalescer()
-        // 首次请求立即执行；排队中重复请求只记尾随
-        XCTAssertEqual(coalescer.request(now: 0), 0)
-        XCTAssertNil(coalescer.request(now: 0.01))
-        XCTAssertNil(coalescer.request(now: 0.02))
-        XCTAssertTrue(coalescer.consume(now: 0.02))
-        // 节流：距上次执行不足 120ms 的请求延后补齐，
-        // 逐 token 不逐次滚、尾随最后一帧不丢
-        let delay = coalescer.request(now: 0.05)
-        XCTAssertNotNil(delay)
-        XCTAssertEqual(delay ?? -1, 0.09, accuracy: 0.001)
-        XCTAssertFalse(coalescer.consume(now: 0.14))
-        // 间隔已满立即执行
-        XCTAssertEqual(coalescer.request(now: 1), 0)
-        XCTAssertFalse(coalescer.consume(now: 1))
-        // reset 清排队/尾随/节流时刻，新会话不被污染
-        XCTAssertEqual(coalescer.request(now: 1.01) ?? -1, 0.11,
-                       accuracy: 0.001)
-        XCTAssertNil(coalescer.request(now: 1.02))
-        coalescer.reset()
-        XCTAssertFalse(coalescer.consume(now: 1.03))
-        XCTAssertEqual(coalescer.request(now: 1.04), 0)
-    }
-
-    func testScrollFollowMachineContentGrowthNotDisplacement() {
-        var machine = AIScrollFollowMachine()
-        // 滑回底部惯性期内容长高：距底变大但偏移未减小
-        // （movedAway=false），不误入手动停看
-        machine.userScrolled(distanceFromBottom: 120,
-                             previousDistance: 4, contentOverflow: 2000,
-                             movedAwayFromBottom: false)
-        XCTAssertTrue(machine.isFollowing)
-        // 真实上滑（偏移减小）立即停看
-        machine.userScrolled(distanceFromBottom: 120,
-                             previousDistance: 4, contentOverflow: 2000,
-                             movedAwayFromBottom: true)
-        XCTAssertEqual(machine.state, .manualHold)
-        // 停看中内容长高不改变状态、不拉回
-        machine.userScrolled(distanceFromBottom: 300,
-                             previousDistance: 120,
-                             contentOverflow: 2000,
-                             movedAwayFromBottom: false)
-        XCTAssertEqual(machine.state, .manualHold)
-        // 滑回底部恢复（长高与否都不影响回底判定）
-        machine.userScrolled(distanceFromBottom: 4,
-                             previousDistance: 300,
-                             contentOverflow: 2000,
-                             movedAwayFromBottom: false)
-        XCTAssertTrue(machine.isFollowing)
-    }
-
-    func testAwayCandidateOnlyDuringUserPhase() {
-        // idle 期布局钳制偏移减小不记候选，不误入停看
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldRecordAwayCandidate(userPhaseActive: false,
-                                       offsetDelta: -120,
-                                       inProgrammaticWindow: false))
-        // 用户手势期真实上滑记候选
-        XCTAssertTrue(AIScrollBottomLogic
-            .shouldRecordAwayCandidate(userPhaseActive: true,
-                                       offsetDelta: -120,
-                                       inProgrammaticWindow: false))
-        // 程序滚动窗口与偏移增大不记
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldRecordAwayCandidate(userPhaseActive: true,
-                                       offsetDelta: -120,
-                                       inProgrammaticWindow: true))
-        XCTAssertFalse(AIScrollBottomLogic
-            .shouldRecordAwayCandidate(userPhaseActive: true,
-                                       offsetDelta: 120,
-                                       inProgrammaticWindow: false))
-    }
-
-    func testKeyboardResizeOffsetAdjustment() {
-        // 键盘收起/候选栏收起容器变高，偏移钳制减小
-        // 不超过增量：不是用户上滑
-        XCTAssertEqual(AIScrollBottomLogic
-            .adjustedOffsetDelta(offsetDelta: -40,
-                                 containerDelta: 44), 0)
-        // 同帧真实上滑超出容器增量：超出部分保留
-        XCTAssertEqual(AIScrollBottomLogic
-            .adjustedOffsetDelta(offsetDelta: -90,
-                                 containerDelta: 44), -46)
-        // 键盘弹出容器变矮、偏移增大：不修正
-        XCTAssertEqual(AIScrollBottomLogic
-            .adjustedOffsetDelta(offsetDelta: -40,
-                                 containerDelta: -300), -40)
-        XCTAssertEqual(AIScrollBottomLogic
-            .adjustedOffsetDelta(offsetDelta: 40,
-                                 containerDelta: 44), 40)
+    func testScrollFollowBottomV1013Logic() {
+        // 非用户滚动（程序滚动/内容长高/键盘缩放）不改跟随
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 600,
+            userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 0,
+            userScrolling: false))
+        // 用户上滑离底停跟随，滑回底部附近恢复
+        XCTAssertFalse(AIScrollBottomLogic.followBottom(
+            current: true, distanceFromBottom: 200,
+            userScrolling: true))
+        XCTAssertTrue(AIScrollBottomLogic.followBottom(
+            current: false, distanceFromBottom: 10,
+            userScrolling: true))
+        // 自动滚底：跟随开且用户不在滚动中
+        XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: false, userScrolling: false))
     }
 
     func testFollowHeightChangeScenes() {
@@ -1620,21 +1500,35 @@ final class AIFeatureTests: XCTestCase {
     }
 
     @MainActor
-    func testConversationPinPersistenceAndStaleCopy() {
+    func testConversationPinPersistenceAndStaleCopy() async {
         let suite = "pin-test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AIStore(defaults: defaults)
+        // 落盘已异步化：重读 defaults 前等在途写落完，
+        // 异步让出主 actor（同步自旋不执行完成回调）
+        func waitSaveDrained() async {
+            let deadline = Date().addingTimeInterval(10)
+            while store.hasPendingSave, Date() < deadline {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertFalse(store.hasPendingSave)
+        }
         var conversation = AIConversation()
         conversation.messages = [AIMessage(role: .user, content: "置顶测试")]
         store.upsertConversation(conversation)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: true))
+        await waitSaveDrained()
         XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, true)
         // 引擎旧副本未置顶，落盘不覆盖库里的置顶状态
         store.upsertConversation(conversation)
         XCTAssertEqual(store.conversations.first?.isPinned, true)
+        await waitSaveDrained()
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, true)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: false))
         XCTAssertNil(store.conversations.first?.pinnedAt)
+        await waitSaveDrained()
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, false)
         XCTAssertFalse(store.setConversationPinned(id: UUID(), pinned: true))
     }
 
