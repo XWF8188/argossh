@@ -44,14 +44,26 @@ jobs:
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: ./gradlew testDebugUnitTest lintDebug --no-daemon
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/argossh-release.keystore"
+          chmod 600 "$RUNNER_TEMP/argossh-release.keystore"
 
-      - name: Upload debug APK
+      - name: Build release APK (signed)
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/argossh-release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ArgoSSH-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: ArgoSSH-android-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
