@@ -47,7 +47,8 @@ data class Conversation(
 data class ProviderSettings(
     var baseUrl: String = "https://api.openai.com/v1",
     var model: String = "",
-    var apiKey: String = ""
+    var apiKey: String = "",
+    var userAgent: String = ""
 ) {
     override fun toString() = "ProviderSettings(baseUrl=$baseUrl, model=$model, apiKey=${if (apiKey.isEmpty()) "" else "***"})"
 }
@@ -72,8 +73,39 @@ data class AiSettings(
     var userName: String = "",
     var aiAvatarBase64: String = "",
     var userAvatarBase64: String = "",
-    var confirmEveryCommand: Boolean = true
-)
+    var confirmEveryCommand: Boolean = true,
+    // Chat settings aligned with iOS AIChatSettings (batch 1).
+    var systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    var temperatureEnabled: Boolean = true,
+    var temperature: Double = 0.8,
+    var maxOutputTokens: Int = 0, // 0 = 无限制；500/2000/8000
+    var reasoningEffort: String = "medium", // off/low/medium/high
+    var replyLanguage: String = "自动",
+    var confirmMode: String = ConfirmMode.ONCE_PER_TURN.name,
+    var commandTimeoutSeconds: Int = 180,
+    var maxToolRounds: Int = 50,
+    var userAgentMode: String = "默认", // 默认 / 自定义
+    var customUserAgent: String = "",
+    var protectProviders: Boolean = false
+) {
+    val confirmModeEnum: ConfirmMode get() = ConfirmMode.fromName(confirmMode)
+    val effectiveMaxToolRounds: Int get() = maxToolRounds.coerceIn(1, 500)
+    val effectiveCommandTimeoutSeconds: Int
+        get() = commandTimeoutSeconds.coerceIn(5, 3600)
+
+    companion object {
+        const val DEFAULT_SYSTEM_PROMPT =
+            "你是 ArgoSSH 内置的服务器运维助手。回答简洁准确；" +
+                "涉及服务器操作时先说明再执行，优先只读巡检。"
+        val MAX_OUTPUT_OPTIONS = listOf(0, 500, 2000, 8000)
+        val TIMEOUT_OPTIONS = listOf(60, 120, 180, 300, 600, 1200, 1800)
+        val TOOL_ROUND_OPTIONS = listOf(10, 25, 50, 100, 200, 500)
+        val LANGUAGE_OPTIONS =
+            listOf("自动", "英语", "中文", "日语", "韩语", "西班牙语", "法语", "德语")
+        val REASONING_OPTIONS =
+            listOf("off" to "关闭", "low" to "低", "medium" to "中", "high" to "高")
+    }
+}
 
 /**
  * Bottom-lock state machine (iOS v1.0.14 settled behaviour):
@@ -589,10 +621,34 @@ object BackupSchema {
             null
         }
         "settings" -> validateFlatObject(name, value,
-            stringFields = setOf("appearance", "aiName", "userName", "aiAvatar", "userAvatar"),
+            stringFields = setOf("appearance", "aiName", "userName", "aiAvatar",
+                "userAvatar", "systemPrompt", "reasoningEffort", "replyLanguage",
+                "confirmMode", "userAgentMode", "customUserAgent"),
             boolFields = setOf("planMode", "memoryDefaultOn", "protectMemory",
                 "protectSkills", "protectPersona", "protectMcp", "protectChats",
-                "confirmEveryCommand"))
+                "confirmEveryCommand", "temperatureEnabled", "protectProviders"),
+            numberFields = setOf("temperature", "maxOutputTokens",
+                "commandTimeoutSeconds", "maxToolRounds"))
+        "providers" -> {
+            val map = value as? Map<*, *>
+                ?: return "备份校验失败：providers 不是对象"
+            val list = map["providers"]
+            if (list != null && list !is List<*>)
+                return "备份校验失败：providers.providers 类型无效"
+            (list as? List<*>)?.firstNotNullOfOrNull { item ->
+                val o = item as? Map<*, *>
+                    ?: return@firstNotNullOfOrNull "备份校验失败：providers 条目不是对象"
+                listOf("id", "kind", "name", "baseUrl", "selectedModel",
+                    "protocolKind", "customUserAgent", "apiKey")
+                    .firstNotNullOfOrNull { f ->
+                        if (o[f] != null && o[f] !is String)
+                            "备份校验失败：providers.$f 类型无效" else null
+                    } ?: if (o["models"] != null && o["models"] !is List<*>)
+                        "备份校验失败：providers.models 类型无效" else null
+            } ?: if (map["activeProviderId"] != null &&
+                map["activeProviderId"] !is String)
+                "备份校验失败：providers.activeProviderId 类型无效" else null
+        }
         "provider" -> validateFlatObject(name, value,
             stringFields = setOf("baseUrl", "model", "apiKey"), boolFields = emptySet())
         "presets" -> {
@@ -665,7 +721,8 @@ object BackupSchema {
         name: String,
         value: Any?,
         stringFields: Set<String>,
-        boolFields: Set<String>
+        boolFields: Set<String>,
+        numberFields: Set<String> = emptySet()
     ): String? {
         val map = value as? Map<*, *>
             ?: return "备份校验失败：$name 不是对象"
@@ -675,6 +732,8 @@ object BackupSchema {
                 in stringFields -> if (v !is String)
                     return "备份校验失败：$name.$k 类型无效"
                 in boolFields -> if (v !is Boolean)
+                    return "备份校验失败：$name.$k 类型无效"
+                in numberFields -> if (v !is Number)
                     return "备份校验失败：$name.$k 类型无效"
             }
         }
@@ -738,7 +797,7 @@ object McpProtocol {
         """{"jsonrpc":"2.0","id":$id,"method":${jsonString(method)},"params":$paramsJson}"""
 
     fun initializeParams(): String =
-        """{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ArgoSSH Android","version":"1.0.15"}}"""
+        """{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ArgoSSH Android","version":"1.0.16"}}"""
 
     fun callParams(tool: String, argumentsJson: String): String =
         """{"name":${jsonString(tool)},"arguments":${argumentsJson.ifBlank { "{}" }}}"""

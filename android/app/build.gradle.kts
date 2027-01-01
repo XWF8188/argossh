@@ -11,8 +11,8 @@ android {
         applicationId = "com.weibreeze.argossh"
         minSdk = 29
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.0.15"
+        versionCode = 4
+        versionName = "1.0.16"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -84,4 +84,5 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.86")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

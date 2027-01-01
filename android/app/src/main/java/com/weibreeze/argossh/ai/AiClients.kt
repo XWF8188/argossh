@@ -17,7 +17,8 @@ open class AiException(message: String) : Exception(message)
 class OpenAiClient(
     private val provider: ProviderSettings,
     private val secrets: Collection<String> = emptyList(),
-    private val stopToken: StopToken? = null
+    private val stopToken: StopToken? = null,
+    private val chatSettings: AiSettings = AiSettings()
 ) {
     private val cancelled = AtomicBoolean(false)
     fun isCancelled(): Boolean = cancelled.get() || stopToken?.stopped == true
@@ -54,6 +55,15 @@ class OpenAiClient(
             .put("model", provider.model)
             .put("messages", history)
             .put("stream", true)
+        if (chatSettings.temperatureEnabled) {
+            body.put("temperature", chatSettings.temperature)
+        }
+        if (chatSettings.maxOutputTokens > 0) {
+            body.put("max_tokens", chatSettings.maxOutputTokens)
+        }
+        if (chatSettings.reasoningEffort != "off") {
+            body.put("reasoning_effort", chatSettings.reasoningEffort)
+        }
         if (toolsJson != null) {
             body.put("tools", JSONArray(toolsJson))
             body.put("tool_choice", "auto")
@@ -67,6 +77,9 @@ class OpenAiClient(
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Accept", "text/event-stream")
+        if (provider.userAgent.isNotBlank()) {
+            conn.setRequestProperty("User-Agent", provider.userAgent)
+        }
         if (provider.apiKey.isNotBlank()) {
             conn.setRequestProperty("Authorization", "Bearer ${provider.apiKey}")
         }
@@ -216,5 +229,71 @@ class McpClient(
             if (item.optString("type") == "text") sb.append(item.optString("text")).append("\n")
         }
         return sb.toString().ifBlank { res.optJSONObject("result")?.toString() ?: "" }
+    }
+}
+
+/**
+ * Provider model sync + per-model connection test (iOS AIClient
+ * fetchModels/testModel). Keys only in the Authorization header,
+ * errors redacted, redirects never followed with credentials.
+ */
+object ProviderClient {
+    private fun open(provider: AiProvider, settings: AiSettings, path: String,
+                     method: String): HttpURLConnection {
+        if (provider.kind.isOAuth) {
+            throw AiException("OpenAI (OAuth) 尚未接入，请用 OpenAI 服务商填 API Key")
+        }
+        if (provider.protocolKind != "openAIChat") {
+            throw AiException("该服务商协议（${provider.protocolKind}）尚未接入，" +
+                "本批只支持 OpenAI Chat Completions")
+        }
+        val base = provider.baseUrl.trim().trimEnd('/')
+        if (base.isEmpty()) throw AiException("请先填写 Base URL")
+        McpProtocol.urlAllowed(base, label = "AI 服务商")?.let { throw AiException(it) }
+        val conn = URL("$base/$path").openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("User-Agent", provider.effectiveUserAgent(settings))
+        if (provider.apiKey.isNotBlank()) {
+            conn.setRequestProperty("Authorization", "Bearer ${provider.apiKey}")
+        }
+        return conn
+    }
+
+    private fun readChecked(conn: HttpURLConnection, secrets: Collection<String>): String {
+        val code = conn.responseCode
+        val text = runCatching {
+            (if (code in 200..299) conn.inputStream else conn.errorStream)?.use {
+                String(LimitedReader.readLimited(it, 1024 * 1024, "服务商响应"),
+                    Charsets.UTF_8)
+            } ?: ""
+        }.getOrDefault("")
+        if (code !in 200..299) {
+            throw AiException("AI 服务返回 HTTP $code：" +
+                Redactor.redact(text, secrets).take(300))
+        }
+        return text
+    }
+
+    /** GET {base}/models -> sorted deduped model ids. */
+    fun fetchModels(provider: AiProvider, settings: AiSettings): List<String> {
+        val conn = open(provider, settings, "models", "GET")
+        return ModelList.parseFetched(readChecked(conn, listOf(provider.apiKey)))
+    }
+
+    /** Minimal chat probe for one model (max_tokens=1, "ping"). */
+    fun testModel(provider: AiProvider, settings: AiSettings, model: String) {
+        val conn = open(provider, settings, "chat/completions", "POST")
+        conn.doOutput = true
+        val body = JSONObject()
+            .put("model", model)
+            .put("max_tokens", 1)
+            .put("messages", JSONArray().put(
+                JSONObject().put("role", "user").put("content", "ping")))
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        readChecked(conn, listOf(provider.apiKey))
     }
 }

@@ -18,6 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -29,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,7 +63,14 @@ import com.weibreeze.argossh.ai.McpServer
 import com.weibreeze.argossh.ai.MemoryEntry
 import com.weibreeze.argossh.ai.PersonaDoc
 import com.weibreeze.argossh.ai.PersonaPrompt
+import com.weibreeze.argossh.ai.AiProvider
+import com.weibreeze.argossh.ai.ConfirmMode
+import com.weibreeze.argossh.ai.ModelList
+import com.weibreeze.argossh.ai.ProviderBook
+import com.weibreeze.argossh.ai.ProviderClient
+import com.weibreeze.argossh.ai.ProviderKind
 import com.weibreeze.argossh.ai.ProviderSettings
+import com.weibreeze.argossh.ai.ProviderValidation
 import com.weibreeze.argossh.ai.Skill
 import com.weibreeze.argossh.core.ServerProfile
 import com.weibreeze.argossh.data.ArgoStore
@@ -96,12 +111,18 @@ fun SettingsScreen(
     val context = LocalContext.current
     val executor = remember { Executors.newCachedThreadPool() }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var provider by remember {
-        mutableStateOf(try { aiStore.loadProvider() } catch (error: Exception) {
+    var providerBook by remember {
+        mutableStateOf(try { aiStore.loadProviderBook() } catch (error: Exception) {
             loadError = error.message
-            ProviderSettings()
+            ProviderBook()
         })
     }
+    var modelTests by remember {
+        mutableStateOf(runCatching { aiStore.loadModelTestResults() }
+            .getOrDefault(emptyMap()))
+    }
+    var editingProvider by remember { mutableStateOf<AiProvider?>(null) }
+    var editingIsNew by remember { mutableStateOf(false) }
     var persona by remember {
         mutableStateOf(try { aiStore.loadPersona() } catch (error: Exception) {
             if (loadError == null) loadError = error.message
@@ -142,9 +163,11 @@ fun SettingsScreen(
     LaunchedEffect(reloadTick) {
         if (reloadTick > 0) {
             loadError = null
-            provider = try { aiStore.loadProvider() } catch (error: Exception) {
-                loadError = error.message; ProviderSettings()
+            providerBook = try { aiStore.loadProviderBook() } catch (error: Exception) {
+                loadError = error.message; ProviderBook()
             }
+            modelTests = runCatching { aiStore.loadModelTestResults() }
+                .getOrDefault(emptyMap())
             persona = try { aiStore.loadPersona() } catch (error: Exception) {
                 if (loadError == null) loadError = error.message; emptyList()
             }
@@ -161,6 +184,13 @@ fun SettingsScreen(
             emptyConfirm.clear()
             confirmEmptyArmed = false
         }
+    }
+
+    fun saveBook(next: ProviderBook, notice: String? = null) {
+        providerBook = next
+        runCatching { aiStore.saveProviderBook(next) }
+            .onSuccess { notice?.let(onNotice) }
+            .onFailure { onNotice(it.message ?: "服务商保存失败") }
     }
 
     fun saveSettings(next: AiSettings) {
@@ -324,30 +354,213 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("AI 服务商（OpenAI 兼容）") {
-                OutlinedTextField(provider.baseUrl, { provider = provider.copy(baseUrl = it) },
-                    label = { Text("Base URL") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true)
-                OutlinedTextField(provider.model, { provider = provider.copy(model = it) },
-                    label = { Text("模型") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true)
-                OutlinedTextField(provider.apiKey, { provider = provider.copy(apiKey = it) },
-                    label = { Text("API Key（Keystore 加密，不进日志/历史）") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    visualTransformation = PasswordVisualTransformation())
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = {
-                    runCatching { aiStore.saveProvider(provider) }
-                        .onSuccess { onNotice("AI 服务商已保存") }
-                        .onFailure { onNotice(it.message ?: "保存失败") }
-                }) { Text("保存服务商") }
+            SettingCard("AI 服务商") {
+                ToggleLine("服务商删除保护（备份恢复跳过）", settings.protectProviders) {
+                    saveSettings(settings.copy(protectProviders = it))
+                }
+                if (providerBook.providers.isEmpty()) {
+                    Text("还没有服务商，点下方预设添加。API Key 只存本机 Keystore 加密存储。",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                providerBook.providers.forEach { provider ->
+                    val isActive = providerBook.active()?.id == provider.id
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Row(Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(provider.name.ifBlank { provider.kind.title },
+                                    fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(provider.baseUrl, fontSize = 12.sp, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = {
+                                editingProvider = provider; editingIsNew = false
+                            }) { Text("编辑") }
+                        }
+                        if (provider.models.isEmpty()) {
+                            Text("暂无模型，编辑里同步或手动添加", fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        provider.models.forEach { model ->
+                            val selected = isActive && provider.selectedModel == model
+                            Row(Modifier.fillMaxWidth()
+                                .clickable {
+                                    saveBook(providerBook.selectModel(provider.id, model),
+                                        "已切换到 ${provider.name} / $model")
+                                }
+                                .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (selected) "◉" else "○",
+                                    color = if (selected)
+                                        MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(8.dp))
+                                Text(model, Modifier.weight(1f), maxLines = 1)
+                                when (modelTests["${provider.id}|$model"]) {
+                                    true -> Box(Modifier.size(10.dp).clip(CircleShape)
+                                        .background(Color(0xFF2E9E5B)))
+                                    false -> Box(Modifier.size(10.dp).clip(CircleShape)
+                                        .background(Color(0xFFD64545)))
+                                    null -> Unit
+                                }
+                                if (selected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("使用中", fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+                Text("添加服务商（预设）", fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold)
+                ProviderKind.entries.chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { kind ->
+                            FilterChip(selected = false, onClick = {
+                                if (kind.isOAuth) {
+                                    onNotice("OpenAI (OAuth) 尚未接入，请用 OpenAI 预设填 API Key")
+                                } else {
+                                    editingProvider = AiProvider.preset(kind)
+                                    editingIsNew = true
+                                }
+                            }, label = { Text(kind.title, fontSize = 12.sp) })
+                        }
+                    }
+                }
                 ToggleLine("Plan 模式（零工具调用）", settings.planMode) {
                     saveSettings(settings.copy(planMode = it))
                 }
-                ToggleLine("每条命令都确认（关：仅白名单只读自动，其余仍确认，破坏性二次）",
-                    settings.confirmEveryCommand) {
-                    saveSettings(settings.copy(confirmEveryCommand = it))
+            }
+        }
+        item {
+            SettingCard("聊天设置") {
+                ToggleLine("启用温度", settings.temperatureEnabled) {
+                    saveSettings(settings.copy(temperatureEnabled = it))
                 }
+                if (settings.temperatureEnabled) {
+                    var tempText by remember(settings.temperature) {
+                        mutableStateOf("%.2f".format(settings.temperature))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Slider(value = settings.temperature.toFloat(),
+                            onValueChange = { tempText = "%.2f".format(it) },
+                            onValueChangeFinished = {
+                                saveSettings(settings.copy(
+                                    temperature = tempText.toDoubleOrNull()
+                                        ?: settings.temperature))
+                            },
+                            valueRange = 0f..1f, steps = 99,
+                            modifier = Modifier.weight(1f))
+                        Text(tempText)
+                    }
+                }
+                Text("最大输出", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiSettings.MAX_OUTPUT_OPTIONS.forEach { option ->
+                        FilterChip(selected = settings.maxOutputTokens == option,
+                            onClick = {
+                                saveSettings(settings.copy(maxOutputTokens = option))
+                            },
+                            label = { Text(if (option == 0) "无限制" else "$option") })
+                    }
+                }
+                Text("推理强度", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiSettings.REASONING_OPTIONS.forEach { (value, label) ->
+                        FilterChip(selected = settings.reasoningEffort == value,
+                            onClick = {
+                                saveSettings(settings.copy(reasoningEffort = value))
+                            },
+                            label = { Text(label) })
+                    }
+                }
+                Text("回复语言", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                AiSettings.LANGUAGE_OPTIONS.chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { lang ->
+                            FilterChip(selected = settings.replyLanguage == lang,
+                                onClick = {
+                                    saveSettings(settings.copy(replyLanguage = lang))
+                                },
+                                label = { Text(lang, fontSize = 12.sp) })
+                        }
+                    }
+                }
+                Text("命令确认", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                ConfirmMode.entries.forEach { mode ->
+                    Row(Modifier.fillMaxWidth()
+                        .clickable {
+                            saveSettings(settings.copy(confirmMode = mode.name))
+                        }
+                        .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (settings.confirmModeEnum == mode) "◉" else "○",
+                            color = if (settings.confirmModeEnum == mode)
+                                MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(mode.title)
+                            Text(mode.detail, fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Text("命令超时（秒）", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                AiSettings.TIMEOUT_OPTIONS.chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { option ->
+                            FilterChip(
+                                selected = settings.commandTimeoutSeconds == option,
+                                onClick = {
+                                    saveSettings(settings.copy(
+                                        commandTimeoutSeconds = option))
+                                },
+                                label = { Text("$option") })
+                        }
+                    }
+                }
+                Text("工具轮数上限", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                AiSettings.TOOL_ROUND_OPTIONS.chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { option ->
+                            FilterChip(selected = settings.maxToolRounds == option,
+                                onClick = {
+                                    saveSettings(settings.copy(maxToolRounds = option))
+                                },
+                                label = { Text("$option") })
+                        }
+                    }
+                }
+                Text("全局 User Agent（用户代理）", fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("默认", "自定义").forEach { mode ->
+                        FilterChip(selected = settings.userAgentMode == mode,
+                            onClick = {
+                                saveSettings(settings.copy(userAgentMode = mode))
+                            },
+                            label = { Text(mode) })
+                    }
+                }
+                if (settings.userAgentMode == "自定义") {
+                    OutlinedTextField(settings.customUserAgent,
+                        { saveSettings(settings.copy(customUserAgent = it)) },
+                        label = { Text("自定义 User Agent（服务商单独设置优先）") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                }
+                var promptDraft by remember(settings.systemPrompt) {
+                    mutableStateOf(settings.systemPrompt)
+                }
+                OutlinedTextField(promptDraft, { promptDraft = it },
+                    label = { Text("系统提示词") },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp))
+                OutlinedButton(onClick = {
+                    saveSettings(settings.copy(systemPrompt = promptDraft))
+                    onNotice("系统提示词已保存")
+                }) { Text("保存系统提示词") }
             }
         }
         item {
@@ -568,12 +781,199 @@ fun SettingsScreen(
                     }
                 }) { Text("清理缓存") }
                 Spacer(Modifier.height(8.dp))
-                Text("ArgoSSH Android v1.0.15（versionCode 3）")
+                Text("ArgoSSH Android v1.0.16（versionCode 4）")
                 Text("全量复刻 iOS：服务器/部署/AI 聊天/终端/备份。" +
                     "Android 10（API 29）及以上，未真机验证。",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+
+    editingProvider?.let { initial ->
+        var draft by remember(initial.id, editingIsNew) { mutableStateOf(initial) }
+        var newModel by remember(initial.id) { mutableStateOf("") }
+        var status by remember(initial.id) { mutableStateOf<String?>(null) }
+        var busy by remember(initial.id) { mutableStateOf(false) }
+        var confirmDelete by remember(initial.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { editingProvider = null },
+            title = { Text(if (editingIsNew) "添加服务商" else "编辑服务商") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(draft.name,
+                        { draft = draft.copy(name = it) },
+                        label = { Text("名称") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(draft.baseUrl,
+                        { draft = draft.copy(baseUrl = it) },
+                        label = { Text("Base URL（接口地址）") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(draft.apiKey,
+                        { draft = draft.copy(apiKey = it) },
+                        label = { Text("API Key（Keystore 加密，不进日志/历史）") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(draft.customUserAgent,
+                        { draft = draft.copy(customUserAgent = it) },
+                        label = { Text("单独 User Agent（留空用全局）") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Text("聊天接口：${draft.chatEndpointPreview}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("模型接口：${draft.modelsEndpointPreview}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (draft.protocolKind != "openAIChat") {
+                        Text("协议 ${draft.protocolKind} 尚未接入发送，本批只支持 " +
+                            "OpenAI Chat Completions",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("模型", fontWeight = FontWeight.Bold)
+                    draft.models.forEach { model ->
+                        Row(Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (draft.selectedModel == model) "◉" else "○",
+                                color = if (draft.selectedModel == model)
+                                    MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable {
+                                    draft = draft.copy(selectedModel = model)
+                                }.padding(6.dp))
+                            Text(model, Modifier.weight(1f), maxLines = 1)
+                            when (modelTests["${draft.id}|$model"]) {
+                                true -> Box(Modifier.size(10.dp).clip(CircleShape)
+                                    .background(Color(0xFF2E9E5B)))
+                                false -> Box(Modifier.size(10.dp).clip(CircleShape)
+                                    .background(Color(0xFFD64545)))
+                                null -> Unit
+                            }
+                            TextButton(enabled = !busy, onClick = {
+                                busy = true
+                                val target = draft
+                                executor.execute {
+                                    val result = runCatching {
+                                        ProviderClient.testModel(target, settings, model)
+                                    }
+                                    android.os.Handler(
+                                        android.os.Looper.getMainLooper()).post {
+                                        busy = false
+                                        val ok = result.isSuccess
+                                        runCatching {
+                                            aiStore.saveModelTestResult(
+                                                target.id, model, ok)
+                                        }
+                                        modelTests = modelTests +
+                                            ("${target.id}|$model" to ok)
+                                        status = if (ok) "模型 $model 测试成功"
+                                        else "模型 $model 测试失败：" +
+                                            (result.exceptionOrNull()?.message ?: "")
+                                    }
+                                }
+                            }) { Text("测试") }
+                            TextButton(onClick = {
+                                val next = draft.models.filter { it != model }
+                                draft = draft.copy(models = next,
+                                    selectedModel = if (draft.selectedModel == model)
+                                        next.firstOrNull() ?: ""
+                                    else draft.selectedModel)
+                            }) { Text("删除") }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(newModel, { newModel = it },
+                            label = { Text("手动添加模型") },
+                            modifier = Modifier.weight(1f), singleLine = true)
+                        TextButton(onClick = {
+                            val m = newModel.trim()
+                            if (m.isNotEmpty() && m !in draft.models) {
+                                draft = draft.copy(
+                                    models = draft.models + m,
+                                    selectedModel = draft.selectedModel.ifEmpty { m })
+                                newModel = ""
+                            }
+                        }) { Text("添加") }
+                    }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        val target = draft
+                        executor.execute {
+                            val result = runCatching {
+                                ProviderClient.fetchModels(target, settings)
+                            }
+                            android.os.Handler(
+                                android.os.Looper.getMainLooper()).post {
+                                busy = false
+                                result.onSuccess { fetched ->
+                                    val before = ModelList.dedup(target.models)
+                                    val merged = ModelList.merged(target.models, fetched)
+                                    draft = target.copy(models = merged,
+                                        selectedModel =
+                                            if (target.selectedModel in merged)
+                                                target.selectedModel
+                                            else merged.firstOrNull() ?: "")
+                                    val kept = before.count { it !in fetched }
+                                    status = "同步完成：拉取 ${fetched.size} 个，" +
+                                        "共 ${merged.size} 个" +
+                                        if (kept > 0) "，保留手动模型 $kept 个" else ""
+                                }.onFailure { error ->
+                                    status = "同步模型失败：${error.message}。" +
+                                        "可手动添加模型，不影响已保存配置。"
+                                }
+                            }
+                        }
+                    }) { Text(if (busy) "处理中…" else "同步模型") }
+                    status?.let {
+                        Text(it, fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!editingIsNew) {
+                        Spacer(Modifier.height(8.dp))
+                        if (confirmDelete) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = !settings.protectProviders,
+                                    onClick = {
+                                        saveBook(providerBook.delete(draft.id),
+                                            "服务商已删除")
+                                        editingProvider = null
+                                    }) { Text("确认删除") }
+                                OutlinedButton(onClick = { confirmDelete = false }) {
+                                    Text("取消")
+                                }
+                            }
+                            if (settings.protectProviders) {
+                                Text("服务商删除保护开启，先关闭保护才能删除",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.error)
+                            }
+                        } else {
+                            OutlinedButton(onClick = { confirmDelete = true }) {
+                                Text("删除服务商")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val cleaned = draft.copy(
+                        name = draft.name.trim(),
+                        baseUrl = draft.baseUrl.trim(),
+                        models = ModelList.dedup(draft.models))
+                    val error = ProviderValidation.error(cleaned)
+                    if (error != null) {
+                        status = error
+                    } else {
+                        saveBook(providerBook.upsert(cleaned, activate = editingIsNew),
+                            "AI 服务商已保存")
+                        editingProvider = null
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingProvider = null }) { Text("取消") }
+            }
+        )
     }
 
     editingDoc?.let { doc ->

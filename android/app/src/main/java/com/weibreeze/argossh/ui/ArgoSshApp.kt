@@ -425,7 +425,7 @@ private fun ArgoSshRoot(
                     Screen.TERMINAL -> "终端"
                 },
                 subtitle = when (screen) {
-                    Screen.SERVERS -> "Android v1.0.15 · 全量复刻 iOS"
+                    Screen.SERVERS -> "Android v1.0.16 · 全量复刻 iOS"
                     Screen.DEPLOY -> "协议部署 · 预设按服务器隔离"
                     Screen.EDIT -> "凭据加密保存在本机"
                     Screen.AI -> "流式输出 · 锁底跟随 · 附件真实识别"

@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weibreeze.argossh.ai.AiException
 import com.weibreeze.argossh.ai.AiSettings
+import com.weibreeze.argossh.ai.ConfirmDecision
+import com.weibreeze.argossh.ai.ConfirmPolicy
 import com.weibreeze.argossh.ai.AiStore
 import com.weibreeze.argossh.ai.Attachment
 import com.weibreeze.argossh.ai.AttachmentExtractor
@@ -166,7 +168,7 @@ fun AiChatScreen(
     fun collectSecrets(): List<String> {
         val sources = mutableListOf<Pair<String, () -> List<String>>>()
         sources += "AI 服务商 Key" to {
-            listOf(aiStore.loadProvider().apiKey)
+            aiStore.loadProviderBook().providers.map { it.apiKey }
         }
         sources += "MCP 令牌" to {
             aiStore.loadMcpServers().map { it.token }
@@ -363,6 +365,9 @@ fun AiChatScreen(
      *        Destructive always confirms twice. The latch times out as a
      *        rejection and Stop releases it immediately.
      */
+    // Once-per-turn confirmation latch, reset on every send (iOS).
+    val confirmedThisTurn = remember { AtomicBoolean(false) }
+
     fun confirmTool(
         title: String,
         message: String,
@@ -371,7 +376,14 @@ fun AiChatScreen(
         token: StopToken? = null
     ): Boolean {
         if (token?.stopped == true || stopRequested.get()) return false
-        if (autoAllowed && !destructive && !settings.confirmEveryCommand) return true
+        // MCP calls pass destructive=true (stricter than iOS, kept);
+        // whitelisted read-only passes autoAllowed. Policy decides.
+        val decision = ConfirmPolicy.decide(
+            mode = settings.confirmModeEnum,
+            isReadOnly = autoAllowed,
+            isDestructive = destructive,
+            alreadyConfirmedThisTurn = confirmedThisTurn.get())
+        if (decision == ConfirmDecision.EXECUTE) return true
         val latch = CountDownLatch(1)
         val approved = AtomicBoolean(false)
         confirmLatchRef.set(latch)
@@ -386,8 +398,10 @@ fun AiChatScreen(
             if (toolConfirm?.latch === latch) toolConfirm = null
         }
         // Stop pressed after confirming still prevents execution.
-        return answered && approved.get() && !stopRequested.get() &&
+        val ok = answered && approved.get() && !stopRequested.get() &&
             token?.stopped != true
+        if (ok && !destructive) confirmedThisTurn.set(true)
+        return ok
     }
 
     fun executeTool(call: ToolCall, conv: Conversation, token: StopToken): String {
@@ -425,6 +439,8 @@ fun AiChatScreen(
                 activeSshRef.set(service)
                 try {
                     val result = service.runCommand(server, credentials, command,
+                        totalTimeoutMillis =
+                            settings.effectiveCommandTimeoutSeconds * 1000L,
                         isStopped = { token.stopped })
                     "退出码 ${result.exitCode ?: "未知"}\n" +
                         Redactor.redact(result.output, secrets).take(8000)
@@ -512,7 +528,15 @@ fun AiChatScreen(
             onNotice(it.message ?: "服务商配置读取失败"); return
         }
         if (provider.model.isBlank()) {
-            onNotice("请先在设置里填写 AI 服务商与模型"); return
+            onNotice("请先在设置里添加 AI 服务商并选择模型"); return
+        }
+        val activeProtocol = runCatching {
+            aiStore.loadProviderBook().active()?.protocolKind
+        }.getOrNull()
+        if (activeProtocol != null && activeProtocol != "openAIChat") {
+            onNotice("当前服务商协议（$activeProtocol）尚未接入发送，" +
+                "请切换到 OpenAI Chat Completions 服务商")
+            return
         }
         val plan = settings.planMode
         // Fresh skill state; Plan mode never locks MCP (zero tool calls).
@@ -542,6 +566,7 @@ fun AiChatScreen(
         persist()
 
         stopRequested.set(false)
+        confirmedThisTurn.set(false)
         val token = StopToken()
         stopTokenRef.set(token)
         val myGeneration = generation.incrementAndGet()
@@ -553,15 +578,18 @@ fun AiChatScreen(
             try {
                 token.throwIfStopped("发送前")
                 secrets = collectSecrets()
-                client = OpenAiClient(provider, secrets, token)
+                client = OpenAiClient(provider, secrets, token, settings)
                 clientRef.set(client)
                 // Decrypt/parse failure propagates: never send with a
                 // silently emptied persona/memory.
                 val persona = aiStore.loadPersona()
                 val memory = aiStore.loadMemory()
                 val system = Redactor.redact(
-                    PersonaPrompt.build(persona, memory, conv.memoryEnabled, skill),
+                    settings.systemPrompt.trim() + "\n" +
+                        PersonaPrompt.build(persona, memory, conv.memoryEnabled, skill),
                     secrets) +
+                    (if (settings.replyLanguage != "自动")
+                        "\n请用${settings.replyLanguage}回复。\n" else "") +
                     (if (plan) "\n当前为 Plan 模式：只给计划，不调用任何工具、不执行命令。\n" else "") +
                     "\n可用服务器（仅名称与地址，无凭据）：" +
                     servers.joinToString("；") { "${it.displayName} ${it.username}@${it.host}:${it.port}" }
@@ -632,7 +660,8 @@ fun AiChatScreen(
                     toolsJson = tools.toString()
                 }
                 var rounds = 0
-                while (rounds < 6 && !stopRequested.get() && !token.stopped &&
+                while (rounds < settings.effectiveMaxToolRounds &&
+                    !stopRequested.get() && !token.stopped &&
                     generation.get() == myGeneration) {
                     rounds++
                     val calls = client!!.streamChat(history, toolsJson,

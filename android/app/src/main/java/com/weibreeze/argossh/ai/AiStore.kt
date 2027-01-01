@@ -27,15 +27,73 @@ class AiStore(private val store: ArgoStore) {
 
     fun isWriteBlocked(key: String): Boolean = store.isEncryptedWriteBlocked(key)
 
-    fun loadProvider(): ProviderSettings = load(KEY_PROVIDER) {
-        val raw = store.getEncrypted(KEY_PROVIDER) ?: return ProviderSettings()
-        val o = JSONObject(raw)
-        return ProviderSettings(o.optString("baseUrl"), o.optString("model"), o.optString("apiKey"))
+    /**
+     * Provider book (multi-provider, iOS-aligned). First load after
+     * upgrade migrates the legacy single-provider slot into the list
+     * and persists the book; the legacy slot is kept untouched so a
+     * downgrade still sees the old config. Keys stay Keystore-encrypted.
+     */
+    fun loadProviderBook(): ProviderBook = load(KEY_PROVIDERS) {
+        store.getEncrypted(KEY_PROVIDERS)?.let {
+            return ProviderBookCodec.decode(it)
+        }
+        val legacyRaw = store.getEncrypted(KEY_PROVIDER)
+            ?: return ProviderBook()
+        val o = JSONObject(legacyRaw)
+        val legacy = ProviderSettings(
+            o.optString("baseUrl"), o.optString("model"), o.optString("apiKey"))
+        val book = ProviderBookCodec.migrateLegacy(legacy)
+        store.putEncrypted(KEY_PROVIDERS, ProviderBookCodec.encode(book))
+        return book
+    }
+
+    fun saveProviderBook(book: ProviderBook) {
+        store.putEncrypted(KEY_PROVIDERS, ProviderBookCodec.encode(book))
+        // Keep the legacy slot mirroring the active provider so older
+        // builds / old backups still find a usable single config.
+        book.active()?.let { active ->
+            store.putEncrypted(KEY_PROVIDER, JSONObject()
+                .put("baseUrl", active.baseUrl)
+                .put("model", active.selectedModel)
+                .put("apiKey", active.apiKey).toString())
+        }
+    }
+
+    /** Active provider as legacy settings (chat sending path). */
+    fun loadProvider(): ProviderSettings {
+        val book = loadProviderBook()
+        val active = book.active() ?: return ProviderSettings()
+        return active.toLegacySettings(loadSettings())
     }
 
     fun saveProvider(p: ProviderSettings) {
-        store.putEncrypted(KEY_PROVIDER, JSONObject()
-            .put("baseUrl", p.baseUrl).put("model", p.model).put("apiKey", p.apiKey).toString())
+        val book = loadProviderBook()
+        val active = book.active()
+        if (active == null) {
+            saveProviderBook(ProviderBookCodec.migrateLegacy(p))
+        } else {
+            saveProviderBook(book.upsert(active.copy(
+                baseUrl = p.baseUrl, selectedModel = p.model,
+                models = ModelList.merged(active.models,
+                    listOf(p.model).filter { it.isNotBlank() }),
+                apiKey = p.apiKey), activate = true))
+        }
+    }
+
+    /** Per-model test results, keyed "providerId|model" (iOS red/green). */
+    fun loadModelTestResults(): Map<String, Boolean> = load(KEY_MODEL_TESTS) {
+        val raw = store.getEncrypted(KEY_MODEL_TESTS) ?: return emptyMap()
+        val o = JSONObject(raw)
+        val out = mutableMapOf<String, Boolean>()
+        o.keys().forEach { out[it] = o.optBoolean(it) }
+        return out
+    }
+
+    fun saveModelTestResult(providerId: String, model: String, ok: Boolean) {
+        val next = loadModelTestResults() + ("$providerId|$model" to ok)
+        val o = JSONObject()
+        next.forEach { (k, v) -> o.put(k, v) }
+        store.putEncrypted(KEY_MODEL_TESTS, o.toString())
     }
 
     fun loadSettings(): AiSettings = load(KEY_SETTINGS) {
@@ -52,7 +110,30 @@ class AiStore(private val store: ArgoStore) {
             protectChats = o.optBoolean("protectChats"),
             aiName = o.optString("aiName"), userName = o.optString("userName"),
             aiAvatarBase64 = o.optString("aiAvatar"), userAvatarBase64 = o.optString("userAvatar"),
-            confirmEveryCommand = o.optBoolean("confirmEveryCommand", true)
+            confirmEveryCommand = o.optBoolean("confirmEveryCommand", true),
+            systemPrompt = o.optString("systemPrompt",
+                AiSettings.DEFAULT_SYSTEM_PROMPT),
+            temperatureEnabled = o.optBoolean("temperatureEnabled", true),
+            temperature = o.optDouble("temperature", 0.8).coerceIn(0.0, 1.0),
+            maxOutputTokens = o.optInt("maxOutputTokens", 0)
+                .takeIf { it in AiSettings.MAX_OUTPUT_OPTIONS } ?: 0,
+            reasoningEffort = o.optString("reasoningEffort", "medium")
+                .takeIf { it in setOf("off", "low", "medium", "high") } ?: "medium",
+            replyLanguage = o.optString("replyLanguage", "自动")
+                .takeIf { it in AiSettings.LANGUAGE_OPTIONS } ?: "自动",
+            // Legacy confirmEveryCommand=false meant destructive-only;
+            // true/absent becomes the new once-per-turn default (iOS).
+            confirmMode = if (o.has("confirmMode")) {
+                ConfirmMode.fromName(o.optString("confirmMode")).name
+            } else if (!o.optBoolean("confirmEveryCommand", true)) {
+                ConfirmMode.DESTRUCTIVE_ONLY.name
+            } else ConfirmMode.ONCE_PER_TURN.name,
+            commandTimeoutSeconds = o.optInt("commandTimeoutSeconds", 180)
+                .coerceIn(5, 3600),
+            maxToolRounds = o.optInt("maxToolRounds", 50).coerceIn(1, 500),
+            userAgentMode = o.optString("userAgentMode", "默认"),
+            customUserAgent = o.optString("customUserAgent"),
+            protectProviders = o.optBoolean("protectProviders")
         )
     }
 
@@ -65,7 +146,20 @@ class AiStore(private val store: ArgoStore) {
             .put("protectChats", s.protectChats)
             .put("aiName", s.aiName).put("userName", s.userName)
             .put("aiAvatar", s.aiAvatarBase64).put("userAvatar", s.userAvatarBase64)
-            .put("confirmEveryCommand", s.confirmEveryCommand).toString())
+            .put("confirmEveryCommand",
+                s.confirmModeEnum != ConfirmMode.DESTRUCTIVE_ONLY)
+            .put("systemPrompt", s.systemPrompt)
+            .put("temperatureEnabled", s.temperatureEnabled)
+            .put("temperature", s.temperature)
+            .put("maxOutputTokens", s.maxOutputTokens)
+            .put("reasoningEffort", s.reasoningEffort)
+            .put("replyLanguage", s.replyLanguage)
+            .put("confirmMode", s.confirmMode)
+            .put("commandTimeoutSeconds", s.commandTimeoutSeconds)
+            .put("maxToolRounds", s.maxToolRounds)
+            .put("userAgentMode", s.userAgentMode)
+            .put("customUserAgent", s.customUserAgent)
+            .put("protectProviders", s.protectProviders).toString())
     }
 
     fun loadConversations(): MutableList<Conversation> = load(KEY_CHATS) {
@@ -193,6 +287,8 @@ class AiStore(private val store: ArgoStore) {
 
     companion object {
         const val KEY_PROVIDER = "ai.provider.v1"
+        const val KEY_PROVIDERS = "ai.providers.v1"
+        const val KEY_MODEL_TESTS = "ai.modelTests.v1"
         const val KEY_SETTINGS = "ai.settings.v1"
         const val KEY_CHATS = "ai.chats.v1"
         const val KEY_PERSONA = "ai.persona.v1"

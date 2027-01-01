@@ -22,7 +22,7 @@ object BackupManager {
         "memory" to "记忆库",
         "skills" to "技能",
         "mcp" to "MCP 服务器",
-        "settings" to "AI 设置与服务商"
+        "settings" to "AI 设置与服务商列表"
     )
 
     /** Backup categories explicitly empty; user has not confirmed clearing. */
@@ -77,6 +77,7 @@ object BackupManager {
         if ("settings" in selected) {
             store.getEncrypted(AiStore.KEY_SETTINGS)?.let { root.put("settings", it) }
             store.getEncrypted(AiStore.KEY_PROVIDER)?.let { root.put("provider", it) }
+            store.getEncrypted(AiStore.KEY_PROVIDERS)?.let { root.put("providers", it) }
         }
         val encrypted = BackupCrypto.encrypt(root.toString().toByteArray(Charsets.UTF_8), password)
         return JSONObject()
@@ -173,9 +174,10 @@ object BackupManager {
                 ?.let { throw AiException(it) }
             markPresent("persona", count == 0)
         }
-        if (root.has("settings") || root.has("provider")) {
+        if (root.has("settings") || root.has("provider") || root.has("providers")) {
             val settingsCount = validateJsonStringCategory(root, "settings", array = false)
             val providerCount = validateJsonStringCategory(root, "provider", array = false)
+            val providersCount = validateJsonStringCategory(root, "providers", array = false)
             if (root.has("settings")) {
                 BackupSchema.validateCategory("settings",
                     toGeneric(JSONObject(root.getString("settings"))))
@@ -186,7 +188,16 @@ object BackupManager {
                     toGeneric(JSONObject(root.getString("provider"))))
                     ?.let { throw AiException(it) }
             }
-            val bothEmpty = (settingsCount ?: 0) == 0 && (providerCount ?: 0) == 0
+            if (root.has("providers")) {
+                BackupSchema.validateCategory("providers",
+                    toGeneric(JSONObject(root.getString("providers"))))
+                    ?.let { throw AiException(it) }
+                // Whole-book decode must succeed before any write.
+                runCatching { ProviderBookCodec.decode(root.getString("providers")) }
+                    .getOrElse { throw AiException("备份校验失败：providers 内容损坏") }
+            }
+            val bothEmpty = (settingsCount ?: 0) == 0 &&
+                (providerCount ?: 0) == 0 && (providersCount ?: 0) == 0
             markPresent("settings", bothEmpty)
         }
 
@@ -204,6 +215,7 @@ object BackupManager {
                 if (o.optBoolean("protectMemory")) storedFlags += "memory"
                 if (o.optBoolean("protectSkills")) storedFlags += "skills"
                 if (o.optBoolean("protectMcp")) storedFlags += "mcp"
+                if (o.optBoolean("protectProviders")) storedFlags += "providers"
             }
         } catch (error: Exception) {
             settingsDamaged = true
@@ -213,6 +225,7 @@ object BackupManager {
         if (settings.protectMemory) storedFlags += "memory"
         if (settings.protectSkills) storedFlags += "skills"
         if (settings.protectMcp) storedFlags += "mcp"
+        if (settings.protectProviders) storedFlags += "providers"
         val protectedCategories = BackupProtection.resolve(settingsDamaged, storedFlags)
 
         val plan = BackupPlanner.plan(
@@ -297,11 +310,14 @@ object BackupManager {
             incoming.put("protectPersona", current.protectPersona)
             incoming.put("protectMcp", current.protectMcp)
             incoming.put("protectChats", current.protectChats)
+            incoming.put("protectProviders", current.protectProviders)
             store.putEncryptedForce(AiStore.KEY_SETTINGS, incoming.toString())
             warnings += "settings（删除保护开关保留本机设置，未被备份覆盖）"
         }
         if (root.has("provider") && JSONObject(root.getString("provider")).length() == 0) {
             warnings += "provider（备份中为空对象，已跳过，不覆盖本机服务商与 Key）"
+        } else if (root.has("provider") && current.protectProviders) {
+            warnings += "provider（服务商删除保护开启，已跳过，不覆盖本机服务商与 Key）"
         } else if (root.has("provider")) {
             val incoming = JSONObject(root.getString("provider"))
             // Decrypt failure of the existing provider aborts (and rolls
@@ -320,6 +336,66 @@ object BackupManager {
                 }
             }
             store.putEncryptedForce(AiStore.KEY_PROVIDER, incoming.toString())
+        }
+        applyProviders(store, root, current, anyProtection, warnings)
+    }
+
+    /**
+     * Provider-list import. Delete protection on providers skips the
+     * whole list; other protection keeps local keys; an empty incoming
+     * key never overwrites the stored key of the same provider id.
+     * Old backups without "providers" skip here and migrate from the
+     * legacy single-provider slot on next load.
+     */
+    private fun applyProviders(
+        store: ArgoStore,
+        root: JSONObject,
+        current: AiSettings,
+        anyProtection: Boolean,
+        warnings: MutableList<String>
+    ) {
+        if (!root.has("providers")) return
+        if (current.protectProviders) {
+            warnings += "providers（服务商删除保护开启，已跳过，不覆盖本机服务商列表）"
+            return
+        }
+        if (JSONObject(root.getString("providers")).length() == 0) {
+            warnings += "providers（备份中为空对象，已跳过，不覆盖本机服务商列表）"
+            return
+        }
+        val incoming = ProviderBookCodec.decode(root.getString("providers"))
+        if (incoming.providers.isEmpty()) {
+            warnings += "providers（备份中服务商列表为空，已跳过，不清空本机服务商）"
+            return
+        }
+        val existing = store.getEncrypted(AiStore.KEY_PROVIDERS)?.let {
+            ProviderBookCodec.decode(it)
+        }
+        val existingKeys = existing?.providers?.associate { it.id to it.apiKey }
+            ?: emptyMap()
+        var preserved = 0
+        val merged = incoming.copy(providers = incoming.providers.map { p ->
+            val localKey = existingKeys[p.id].orEmpty()
+            when {
+                anyProtection && localKey.isNotEmpty() && p.apiKey != localKey -> {
+                    preserved++; p.copy(apiKey = localKey)
+                }
+                p.apiKey.isEmpty() && localKey.isNotEmpty() -> {
+                    preserved++; p.copy(apiKey = localKey)
+                }
+                else -> p
+            }
+        })
+        if (preserved > 0) {
+            warnings += "providers（$preserved 个服务商保留本机 API Key，未被备份覆盖）"
+        }
+        store.putEncryptedForce(AiStore.KEY_PROVIDERS, ProviderBookCodec.encode(merged))
+        // Mirror active into the legacy slot for downgrade compatibility.
+        merged.active()?.let { active ->
+            store.putEncryptedForce(AiStore.KEY_PROVIDER, JSONObject()
+                .put("baseUrl", active.baseUrl)
+                .put("model", active.selectedModel)
+                .put("apiKey", active.apiKey).toString())
         }
     }
 
