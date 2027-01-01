@@ -200,6 +200,99 @@ enum AIConfirmPolicy {
 /// （含停滚后约 1 秒的淡出窗口）才显示；思考/压缩运行中、屏幕静止
 /// 时一律隐藏。距底部判定带滞回：离底超过 90 才算不在底部，
 /// 回到 30 以内才算到底，中间距离保持原状态防闪烁。
+/// 历史长会话分页窗口：打开只渲染最近 N 条，向上加载更早，
+/// 避免全量 Markdown/附件同步渲染整屏空白数秒。
+enum AIHistoryWindowLogic {
+    static let initialLimit = 8
+    /// 打开历史会话首帧只渲染最近几条：8 条里每条助手
+    /// 消息都要同步做 Markdown 解析+行内富文本+UITextView
+    /// 排版测量，首帧全做完才出画面是整屏空白数秒的
+    /// 成本来源。首帧先出最近 3 条（够满一屏底部），
+    /// 内容已显示后再后台预解析其余几条并扩到 initialLimit。
+    static let openingFirstFrameLimit = 3
+    static let pageSize = 16
+    /// 当前窗口起始下标（suffix 窗口）
+    static func startIndex(total: Int, limit: Int) -> Int {
+        max(0, total - max(limit, 0))
+    }
+    static func hiddenCount(total: Int, limit: Int) -> Int {
+        startIndex(total: total, limit: limit)
+    }
+    static func expandedLimit(current: Int, total: Int) -> Int {
+        min(total, current + pageSize)
+    }
+    /// 消息数增长时同步扩窗口：窗口已截断（total > limit）时
+    /// limit 随新增条数等量增长，起始下标不变——生成中新
+    /// 消息不把最旧可见条逐条顶出窗口上方消失。未截断
+    /// （全量可见）或条数减少时 limit 不变。
+    static func limitAfterCountChange(currentLimit: Int,
+                                      oldTotal: Int,
+                                      newTotal: Int) -> Int {
+        guard oldTotal > currentLimit, newTotal > oldTotal
+        else { return currentLimit }
+        return currentLimit + (newTotal - oldTotal)
+    }
+}
+
+/// 一轮过程分组纯逻辑：用户消息之后、最终答复之前的
+/// 思考/工具/网页动作，运行结束后收成一条小栏；最终
+/// 答复本身的思考也算过程。只算渲染窗口所在段起的
+/// 消息——此前每帧全量扫描全部历史（长会话流式 30fps
+/// 重算整表分组），是发送/流式卡顿与空屏的阻塞点之一。
+/// 窗口外更早段的分组行不在渲染范围，不需要计算；
+/// 窗口首行所在段从其段首（上一条用户消息之后）算起，
+/// 分组结果与全量计算对窗口行完全一致。
+enum AIProcessGroupLogic {
+    /// 窗口首行所在段的段首下标：向前只扫角色找上一条
+    /// 用户消息，不读正文。窗口从头开始时为 0。
+    static func segmentStartIndex(messages: [AIMessage],
+                                  windowStart: Int) -> Int {
+        var index = min(max(windowStart, 0), messages.count)
+        // 窗口首行就是用户消息：段首即它本身，不回退上一段
+        if index < messages.count, messages[index].role == .user {
+            return index
+        }
+        while index > 0 {
+            if messages[index - 1].role == .user { break }
+            index -= 1
+        }
+        return index
+    }
+
+    /// 对段首起的消息切片做过程分组，返回 messageID ->
+    /// 过程组映射，行渲染只查字典。
+    static func groups(
+        messages: ArraySlice<AIMessage>,
+        isGenerating: Bool) -> [UUID: (key: UUID, items: [AIMessage])] {
+        var groups: [UUID: (key: UUID, items: [AIMessage])] = [:]
+        var segment: [AIMessage] = []
+        func finish(_ segment: [AIMessage]) {
+            guard let finalIndex = segment.lastIndex(where: {
+                $0.role == .assistant && $0.hasVisibleContent && !$0.isLocalOnly
+            }) else { return }
+            var process = Array(segment[..<finalIndex]).filter {
+                $0.role == .tool || ($0.role == .assistant && !$0.isLocalOnly
+                    && ($0.hasVisibleContent || $0.hasVisibleReasoning))
+            }
+            if segment[finalIndex].hasVisibleReasoning {
+                process.append(segment[finalIndex])
+            }
+            if let first = process.first {
+                for item in process { groups[item.id] = (first.id, process) }
+            }
+        }
+        for message in messages {
+            if message.role == .user {
+                finish(segment); segment = []
+            } else {
+                segment.append(message)
+            }
+        }
+        if !isGenerating { finish(segment) }
+        return groups
+    }
+}
+
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
@@ -217,22 +310,61 @@ enum AIScrollBottomLogic {
         return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
     }
 
-    /// 流式跟随开关：只有用户本人滚动（拖动/惯性）才改变跟随状态——
-    /// 上滑离底超过 hideThreshold 即停跟随（查看历史不被新内容强拉），
-    /// 滑回 hideThreshold 以内恢复跟随。程序自动滚动、流式内容长高
-    /// 造成的离底不算用户上滑，不得关掉跟随（旧实现靠拖拽手势+
-    /// 1.2 秒计时判定，计时窗口内内容长高会被误判成手动上滑，
-    /// 跟随被误关后思考/正文再长也不跟底）。
+    /// 流式跟随开关（v1.0.13 口径）：只有用户本人滚动
+    /// （拖动/惯性）才改变跟随状态——上滑离底超过
+    /// hideThreshold 即停跟随，滑回以内恢复。程序自动
+    /// 滚动、内容长高、键盘容器缩放不算用户上滑。
     static func followBottom(current: Bool, distanceFromBottom: Double,
                              userScrolling: Bool) -> Bool {
         guard userScrolling else { return current }
         return distanceFromBottom <= hideThreshold
     }
 
-    /// 是否应自动滚到底：跟随开且用户不在滚动中（滚动中不与手势抢位置，
-    /// 停稳后由停滚回调补滚）。
-    static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool) -> Bool {
-        followBottom && !userScrolling
+    /// 是否应自动滚到底（Wentao 2027-01-01 确认口径）：
+    /// 运行中与最后输出锁底部的前提是仍在锁底态
+    /// （followBottom）。运行中可手动上滑离底停看，
+    /// 松手停稳不自动拉回；只有用户滑回底部近底阈值
+    /// 内、点浮钮或再发消息才恢复锁底。输入法打开/
+    /// 缩掉改变容器高时，锁底态重贴底、停看态不拉回，
+    /// 同走此判定，不受输入法影响。isGenerating 只
+    /// 标识锁底活跃期，不绕过停看。
+    static func shouldAutoScroll(followBottom: Bool, userScrolling: Bool,
+                                 isGenerating: Bool = false) -> Bool {
+        _ = isGenerating
+        return !userScrolling && followBottom
+    }
+
+    /// 生成中强制锁底判定：生成中且仍在锁底态、
+    /// 手指不在拖动/惯性期才锁；手动上滑离底后
+    /// 生成内容不强拉。
+    static func shouldForceLockBottom(isFollowing: Bool,
+                                      isGenerating: Bool,
+                                      userScrolling: Bool) -> Bool {
+        isFollowing && isGenerating && !userScrolling
+    }
+
+    /// 初始定位锚只认空/非空，不认上一会话遗留的
+    /// fits 测量：新聊天欢迎文字永远顶锚不回落，
+    /// 历史切回任意对话（长短）一律底锚锁底呈现。
+    static func shouldUseTopInitialAnchor(isEmpty: Bool) -> Bool {
+        isEmpty
+    }
+
+    /// 内容高度变化是否补滚底：生成中锁底态一律贴
+    /// （不查近底，手指暂停由执行器另查），手动上滑
+    /// 停看态不强拉；
+    /// 非生成时只认跟随态贴底附近的附件卡异步长高/
+    /// 折叠（文件解析完成、图片解码、视频比例修正、
+    /// 运行结束思考折叠），距底约等于本次增量说明
+    /// 变化前就在底部。加载更早距底远大于增量不抢位。
+    static func shouldFollowHeightChange(isFollowing: Bool,
+                                         isGenerating: Bool,
+                                         distanceFromBottom: Double,
+                                         heightDelta: Double) -> Bool {
+        if isGenerating { return isFollowing }
+        guard isFollowing else { return false }
+        return distanceFromBottom
+            <= max(hideThreshold, abs(heightDelta) + hideThreshold)
     }
 }
 
@@ -315,16 +447,101 @@ extension AIChatSettings {
 
 enum AIMessageRole: String, Codable { case user, assistant, tool, system }
 
-struct AIAttachment: Identifiable, Codable, Equatable {
+struct AIAttachment: Identifiable, Codable, Equatable, Sendable {
     enum Kind: String, Codable { case image, file, video }
+    /// 附件内容解析状态：nil=解析完成（旧附件同此口径，
+    /// 内容已真实抽取或已明说无法识别）；parsing=占位附件
+    /// 解析中，内容尚未发送，发送请求须等解析完成更新
+    /// 本附件后才组装；failed=解析失败，note 明说原因，
+    /// 内容未发送。解析中附件落盘后 App 退出，解码时
+    /// 转 failed 明说中断，不冒充仍在解析或已发送。
+    enum ParseState: String, Codable { case parsing, failed }
     var id: UUID = UUID()
     var kind: Kind
     var name: String
     var mimeType: String = "application/octet-stream"
     var base64: String? = nil      // 图片随消息发给视觉模型
     var textContent: String? = nil // 文件文本注入
-    var note: String? = nil        // 视频等占位说明
-    var previewPath: String? = nil // 本地预览文件路径（视频），不发送内容
+    var note: String? = nil        // 内容说明（抽帧数/转写/无法识别原因）
+    var previewPath: String? = nil // 本地预览文件路径（视频）
+    /// 视频关键帧 / 扫描 PDF 页图（JPEG base64），随消息走视觉通道发送
+    var frameBase64s: [String] = []
+    /// 音频/视频音轨本机转写文本，随消息发送
+    var transcript: String? = nil
+    var durationSeconds: Double? = nil
+    /// 原文件在 Documents/AIWorkspace 内的相对路径（仅本地直接显示，
+    /// 不随消息发送给模型）；旧附件无此字段。
+    var storedRelativePath: String? = nil
+    /// 原文件字节数（文件卡显示用）；旧附件无此字段。
+    var byteCount: Int? = nil
+    var parseState: ParseState? = nil
+
+    /// 全部要发给视觉模型的图片 base64（单图 + 帧图/页图）
+    var visualBase64s: [String] {
+        (base64.map { [$0] } ?? []) + frameBase64s
+    }
+
+    /// 视觉图 base64 字符总量（附件总量上限检查用）
+    var visualBase64Chars: Int {
+        (base64?.count ?? 0) + frameBase64s.reduce(0) { $0 + $1.count }
+    }
+
+    init(id: UUID = UUID(), kind: Kind, name: String,
+         mimeType: String = "application/octet-stream",
+         base64: String? = nil, textContent: String? = nil,
+         note: String? = nil, previewPath: String? = nil,
+         frameBase64s: [String] = [], transcript: String? = nil,
+         durationSeconds: Double? = nil,
+         storedRelativePath: String? = nil, byteCount: Int? = nil,
+         parseState: ParseState? = nil) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.mimeType = mimeType
+        self.base64 = base64
+        self.textContent = textContent
+        self.note = note
+        self.previewPath = previewPath
+        self.frameBase64s = frameBase64s
+        self.transcript = transcript
+        self.durationSeconds = durationSeconds
+        self.storedRelativePath = storedRelativePath
+        self.byteCount = byteCount
+        self.parseState = parseState
+    }
+
+    // 旧 JSON 无 frameBase64s/transcript/durationSeconds 字段，解码给默认值
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decode(Kind.self, forKey: .kind)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
+            ?? "application/octet-stream"
+        base64 = try c.decodeIfPresent(String.self, forKey: .base64)
+        textContent = try c.decodeIfPresent(String.self, forKey: .textContent)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        previewPath = try c.decodeIfPresent(String.self, forKey: .previewPath)
+        frameBase64s = try c.decodeIfPresent([String].self, forKey: .frameBase64s) ?? []
+        transcript = try c.decodeIfPresent(String.self, forKey: .transcript)
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        storedRelativePath = try c.decodeIfPresent(String.self,
+                                                   forKey: .storedRelativePath)
+        byteCount = try c.decodeIfPresent(Int.self, forKey: .byteCount)
+        parseState = try c.decodeIfPresent(ParseState.self,
+                                           forKey: .parseState)
+        // 解析中落盘后被读回 = 解析已被 App 退出/终止打断，
+        // 没有任务会再完成它：转失败明说中断，内容未发送，
+        // 不让附件卡永远显示解析中、也不冒充已发送。
+        if parseState == .parsing {
+            parseState = .failed
+            textContent = nil
+            transcript = nil
+            base64 = nil
+            frameBase64s = []
+            note = AIAttachmentParseLogic.interruptedNote
+        }
+    }
 }
 
 struct AIMessage: Identifiable, Codable, Equatable {
@@ -351,11 +568,12 @@ struct AIMessage: Identifiable, Codable, Equatable {
 extension AIMessage {
     /// 正文是否有可见内容（纯空白不算：工具轮次模型常只回空白+工具调用）。
     var hasVisibleContent: Bool {
-        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // 长会话逐条判定不整串拷贝 trimming：扫到首个非空白即停
+        content.contains { !$0.isWhitespace }
     }
     /// 思考过程是否有可见内容。
     var hasVisibleReasoning: Bool {
-        !(reasoning?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        reasoning?.contains { !$0.isWhitespace } ?? false
     }
     /// 空助手占位：正文和思考都为空（工具轮次残留）。这种消息不渲染、
     /// 不落盘；只有思考、正文为空的保留思考卡，不算占位。
@@ -509,14 +727,25 @@ struct AIConversation: Identifiable, Codable, Equatable {
     var serverName: String? = nil
     /// 本对话记忆开关（/memory），默认开：关时不读取也不写入记忆库
     var memoryEnabled: Bool = true
+    /// MCP 工具模式（会话级锁定）：新聊天默认关（正常聊天模式，不拉
+    /// MCP 工具）；显式调用需 MCP 的技能（如 /call-muse）且 fetch
+    /// 成功拿到工具后才置 true（失败不锁），本会话后续普通消息也
+    /// 继续加载 MCP 工具；新聊天与 /clear 后恢复 false。旧数据无
+    /// 此字段，解码为 false。
+    var mcpToolModeEnabled: Bool = false
     /// 聊天历史置顶：置顶聊天在所属分类内排最前。旧数据无此字段，解码为 false。
     var isPinned: Bool = false
     var pinnedAt: Date? = nil
     var updatedAt: Date = Date()
     var contextTokens: Int = 0   // 最近一次请求的输入 token（当前上下文）
     var summary: String {
-        messages.last { $0.role == .assistant && !$0.content.isEmpty }?.content
-            .replacingOccurrences(of: "\n", with: " ") ?? ""
+        // 历史行预览/搜索用：只取开头一段再换行替换，
+        // 不对整篇长回复全文扫描拷贝（历史列表每行每帧调用）。
+        guard let content = messages.last(
+            where: { $0.role == .assistant && !$0.content.isEmpty }
+        )?.content else { return "" }
+        return String(content.prefix(500))
+            .replacingOccurrences(of: "\n", with: " ")
     }
 }
 
@@ -546,6 +775,7 @@ extension AIConversation {
         serverID = try c.decodeIfPresent(UUID.self, forKey: .serverID)
         serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
         memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? false
+        mcpToolModeEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .mcpToolModeEnabled)) ?? false
         isPinned = (try? c.decodeIfPresent(Bool.self, forKey: .isPinned)) ?? false
         pinnedAt = try c.decodeIfPresent(Date.self, forKey: .pinnedAt)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
@@ -1591,9 +1821,12 @@ enum AIToolCardLogic {
 
     static func lineCount(_ text: String) -> Int {
         if text.isEmpty { return 0 }
-        var lines = text.components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }   // 末尾换行不算一行
-        return lines.count
+        // 无分配计数：components 会把全文切成行数组，
+        // 流式思考卡每帧调用是 O(n) 分配；数换行字节即可
+        var count = 1
+        for byte in text.utf8 where byte == 0x0A { count += 1 }
+        if text.hasSuffix("\n") { count -= 1 }   // 末尾换行不算一行
+        return count
     }
 
     static func preview(_ text: String, maxLines: Int = previewLineLimit) -> String {

@@ -327,7 +327,7 @@ final class AIFeatureTests: XCTestCase {
         // 连续文本块合并为单个富文本：跨段落选择/全选的前提
         let md = "# 标题\n第一段 **粗体**\n- 甲\n- 乙\n> 引用\n最后一段"
         let blocks = AIMarkdownParser.parse(md)
-        let attr = AIMarkdownTextRun.attributed(blocks: blocks)
+        let attr = AIMarkdownTextRun.attributed(text: md, segmentIndex: 0, blocks: blocks)
         let plain = attr.string
         XCTAssertTrue(plain.contains("标题"))
         XCTAssertTrue(plain.contains("第一段 粗体"))
@@ -337,7 +337,7 @@ final class AIFeatureTests: XCTestCase {
         // 段落间有换行分隔，复制出来不粘连
         XCTAssertTrue(plain.contains("标题\n第一段"))
         // 缓存同一对象：滚动重绘不重建、不打断选择
-        XCTAssertTrue(AIMarkdownTextRun.attributed(blocks: blocks) === attr)
+        XCTAssertTrue(AIMarkdownTextRun.attributed(text: md, segmentIndex: 0, blocks: blocks) === attr)
     }
 
     func testToolMessageFieldsRoundTripAndOldJSON() throws {
@@ -574,30 +574,96 @@ final class AIFeatureTests: XCTestCase {
             distanceFromBottom: AIScrollBottomLogic.showThreshold, wasNearBottom: true))
     }
 
-    func testStreamFollowBottomStateMachine() {
-        // 流式长高/程序滚动离底（非用户滚动）：跟随不被关，思考/正文继续跟底
+    func testScrollFollowBottomV1013Logic() {
+        // 非用户滚动（程序滚动/内容长高/键盘缩放）不改跟随
         XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 500, userScrolling: false))
+            current: true, distanceFromBottom: 600,
+            userScrolling: false))
         XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 0, userScrolling: false),
-            "非用户滚动也不擅自恢复跟随")
-        // 用户上滑查看历史：离底超过阈值停跟随，不强拉
+            current: false, distanceFromBottom: 0,
+            userScrolling: false))
+        // 用户上滑离底停跟随，滑回底部附近恢复
         XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 31, userScrolling: true))
-        XCTAssertFalse(AIScrollBottomLogic.followBottom(
-            current: true, distanceFromBottom: 500, userScrolling: true))
-        // 用户滑回底部附近：恢复跟随
+            current: true, distanceFromBottom: 200,
+            userScrolling: true))
         XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 30, userScrolling: true))
-        XCTAssertTrue(AIScrollBottomLogic.followBottom(
-            current: false, distanceFromBottom: 0, userScrolling: true))
-        // 自动滚底：跟随开且用户不在滚动中才滚，滚动中不抢位置
+            current: false, distanceFromBottom: 10,
+            userScrolling: true))
+        // 自动滚底：跟随开且用户不在滚动中
         XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: true, userScrolling: false))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: true, userScrolling: true))
         XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
             followBottom: false, userScrolling: false))
+        // 运行中锁底：锁底态贴，手动上滑停看后生成
+        // 内容不强拉，松手停稳不自动恢复；滑回底部
+        // （followBottom 恢复）才再锁
+        XCTAssertTrue(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: false,
+            isGenerating: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: false, userScrolling: false,
+            isGenerating: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldAutoScroll(
+            followBottom: true, userScrolling: true,
+            isGenerating: true))
+        XCTAssertTrue(AIScrollBottomLogic.shouldForceLockBottom(
+            isFollowing: true, isGenerating: true,
+            userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
+            isFollowing: false, isGenerating: true,
+            userScrolling: false))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
+            isFollowing: true, isGenerating: true,
+            userScrolling: true))
+        XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
+            isFollowing: true, isGenerating: false,
+            userScrolling: false))
+        // 初始锚：新聊天顶锚不回落，历史切回底锚锁底
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldUseTopInitialAnchor(isEmpty: true))
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldUseTopInitialAnchor(isEmpty: false))
+    }
+
+    func testFollowHeightChangeScenes() {
+        // 生成中长高一律贴底（文本/附件/思考）
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: true,
+                                      distanceFromBottom: 600,
+                                      heightDelta: 40))
+        // 生成结束附件卡异步长高：距底≈增量，贴底
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: false,
+                                      distanceFromBottom: 220,
+                                      heightDelta: 220))
+        // 运行结束思考折叠变矮：距底小，贴底
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: false,
+                                      distanceFromBottom: 10,
+                                      heightDelta: -180))
+        // 加载更早前置插入：距底远大于增量，不抢位
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: true,
+                                      isGenerating: false,
+                                      distanceFromBottom: 2400,
+                                      heightDelta: 800))
+        // 生成中手动上滑停看：内容长高不强拉
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: false,
+                                      isGenerating: true,
+                                      distanceFromBottom: 600,
+                                      heightDelta: 220))
+        // 非生成手动停看不拉回
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldFollowHeightChange(isFollowing: false,
+                                      isGenerating: false,
+                                      distanceFromBottom: 0,
+                                      heightDelta: 220))
     }
 
     // MARK: - 设置名实一致审计
@@ -1211,6 +1277,205 @@ final class AIFeatureTests: XCTestCase {
         return conversation
     }
 
+    func testAttachmentAsyncParseLogic() throws {
+        // 占位：解析中、无内容字段、note 明说尚未发送
+        let placeholder = AIAttachmentParseLogic.placeholder(
+            name: "报告.pdf", byteCount: 12345)
+        XCTAssertEqual(placeholder.parseState, .parsing)
+        XCTAssertEqual(placeholder.byteCount, 12345)
+        XCTAssertNil(placeholder.textContent)
+        XCTAssertNil(placeholder.base64)
+        XCTAssertTrue(placeholder.note?.contains("解析中") == true)
+        XCTAssertEqual(AIAttachmentParseLogic.pendingIDs(
+            in: [placeholder, AIAttachment(kind: .file, name: "a.txt")]),
+            [placeholder.id])
+        // 模型明示行：解析中只说明未发送
+        let modelNote = AIAttachmentParseLogic.modelNote(for: placeholder)
+        XCTAssertTrue(modelNote?.contains("内容未发送") == true)
+        XCTAssertNil(AIAttachmentParseLogic.modelNote(
+            for: AIAttachment(kind: .file, name: "a.txt")))
+        // 完成写回：保留占位 id、清状态、内容就位
+        var parsed = AIAttachment(kind: .file, name: "报告.pdf",
+                                  textContent: "正文内容")
+        parsed.byteCount = 12345
+        let completed = AIAttachmentParseLogic.completed(
+            parsed, placeholderID: placeholder.id,
+            otherVisualBase64Chars: 0)
+        XCTAssertEqual(completed.id, placeholder.id)
+        XCTAssertNil(completed.parseState)
+        XCTAssertEqual(completed.textContent, "正文内容")
+        // 视觉总量超限：去图并明说，文本照常
+        var visual = AIAttachment(kind: .file, name: "图.pdf",
+                                  textContent: "文本")
+        visual.base64 = String(repeating: "A", count: 100)
+        let capped = AIAttachmentParseLogic.completed(
+            visual, placeholderID: placeholder.id,
+            otherVisualBase64Chars:
+                AIAttachmentLimits.maxVisualBase64Chars)
+        XCTAssertNil(capped.base64)
+        XCTAssertEqual(capped.textContent, "文本")
+        XCTAssertTrue(capped.note?.contains("图片未发送") == true)
+        // 失败写回：保留身份、清内容、明说原因与未发送
+        let failed = AIAttachmentParseLogic.failed(
+            placeholder: placeholder, reason: "文件损坏")
+        XCTAssertEqual(failed.id, placeholder.id)
+        XCTAssertEqual(failed.parseState, .failed)
+        XCTAssertNil(failed.textContent)
+        XCTAssertTrue(failed.note?.contains("文件损坏") == true)
+        XCTAssertTrue(failed.note?.contains("内容未发送") == true)
+        // 落盘读回仍解析中 = 被 App 退出打断，转失败明说
+        let revived = try JSONDecoder().decode(
+            AIAttachment.self,
+            from: JSONEncoder().encode(placeholder))
+        XCTAssertEqual(revived.parseState, .failed)
+        XCTAssertTrue(revived.note?.contains("解析中断") == true)
+        XCTAssertNil(revived.textContent)
+        // 旧 JSON 无 parseState 字段：解码为 nil（已完成口径）
+        let legacy = #"{"kind":"file","name":"旧.txt"}"#
+        let legacyDecoded = try JSONDecoder().decode(
+            AIAttachment.self, from: Data(legacy.utf8))
+        XCTAssertNil(legacyDecoded.parseState)
+    }
+
+    func testProcessGroupLogicWindowSegment() {
+        func msg(_ role: AIMessageRole, _ content: String,
+                 reasoning: String? = nil) -> AIMessage {
+            AIMessage(role: role, content: content, reasoning: reasoning)
+        }
+        let messages = [
+            msg(.user, "第一问"),
+            msg(.assistant, "", reasoning: "想一想"),
+            msg(.tool, "工具输出"),
+            msg(.assistant, "第一答", reasoning: "答前思考"),
+            msg(.user, "第二问"),
+            msg(.assistant, "", reasoning: "再想"),
+            msg(.assistant, "第二答"),
+        ]
+        // 窗口首行在第二段中部：段首回退到第二问之后，
+        // 不回退到全表开头（只扫角色不读正文）
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 6), 5)
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 4), 4)
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 0), 0)
+        XCTAssertEqual(AIProcessGroupLogic.segmentStartIndex(
+            messages: messages, windowStart: 99), 5)
+        // 窗口段分组与全量分组对窗口行一致
+        let windowGroups = AIProcessGroupLogic.groups(
+            messages: messages[5...], isGenerating: false)
+        XCTAssertEqual(windowGroups[messages[5].id]?.key, messages[5].id)
+        XCTAssertEqual(windowGroups[messages[5].id]?.items.count, 1)
+        // 生成中最后一段不分组（过程不收起）
+        XCTAssertTrue(AIProcessGroupLogic.groups(
+            messages: messages[5...], isGenerating: true).isEmpty)
+        // 全量：第一段思考+工具+最终答复思考收成一组
+        let all = AIProcessGroupLogic.groups(
+            messages: messages[...], isGenerating: false)
+        XCTAssertEqual(all[messages[1].id]?.key, messages[1].id)
+        XCTAssertEqual(all[messages[1].id]?.items.count, 3)
+        XCTAssertEqual(all[messages[3].id]?.key, messages[1].id)
+        XCTAssertNil(all[messages[0].id])
+        XCTAssertNil(all[messages[4].id])
+    }
+
+    func testConversationSummaryCapped() {
+        var conversation = AIConversation()
+        conversation.messages = [
+            AIMessage(role: .assistant,
+                      content: String(repeating: "长\n", count: 2000)),
+        ]
+        // 摘要只取开头一段，历史行每帧调用不全文扫描拷贝
+        XCTAssertLessThanOrEqual(conversation.summary.count, 500)
+        XCTAssertFalse(conversation.summary.contains("\n"))
+    }
+
+    @MainActor
+    func testOrdinarySaveIsAsyncAndEventuallyPersists() async {
+        let suite = "async-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var conversation = AIConversation()
+        conversation.messages = [AIMessage(role: .user, content: "点开历史")]
+        store.beginDeferredSave()
+        store.upsertConversation(conversation)
+        store.endDeferredSave()
+        store.flushPendingSave()
+        // 普通路径（markOpen 等）不再主线程同步等全量编码，
+        // 后台写最终落达。markOpen 的快照排在 flush 在途
+        // 写之后，靠写完的 MainActor 回调续写；必须异步
+        // 让出主 actor 等待——同步自旋 RunLoop 占住主
+        // actor，续写回调永不执行、openChatIDs 永不落盘
+        // （CI 实测 5 秒超时，与 coalesced 测试同因）。
+        store.markOpen(conversation.id)
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              AIStore(defaults: defaults).openChatIDs.isEmpty {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(AIStore(defaults: defaults).openChatIDs,
+                       [conversation.id])
+        // 落达后在途标记必须真清，不假阳性残留
+        let clearDeadline = Date().addingTimeInterval(5)
+        while Date() < clearDeadline, store.hasPendingSave {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
+    }
+
+    @MainActor
+    func testRestoreInvalidatesInFlightSaveAndDeferredDirtyWins() async {
+        let suite = "restore-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var old = AIConversation()
+        old.messages = [AIMessage(role: .user, content: "旧值")]
+        store.upsertConversation(old)
+        store.flushPendingSave()
+        // 等在途写真正落完再走恢复流程，避免与恢复写入竞态
+        let flushDeadline = Date().addingTimeInterval(10)
+        while store.hasPendingSave, Date() < flushDeadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
+        XCTAssertTrue(store.hasPendingSave
+                      || !AIStore(defaults: defaults)
+                        .conversations.isEmpty)
+        // 恢复前作废在途旧写并排空，再写恢复数据重读：
+        // 旧快照不覆盖恢复值（互审 P0）
+        store.prepareForRestore()
+        var restored = AIConversation()
+        restored.messages = [AIMessage(role: .user, content: "恢复值")]
+        defaults.set(try! JSONEncoder().encode([restored]),
+                     forKey: "ai.conversations.v1")
+        store.reloadFromDefaults()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(store.conversations.first?.id, restored.id)
+        XCTAssertEqual(AIStore(defaults: defaults)
+            .conversations.first?.id, restored.id)
+        // pending 快照之后 deferred 变更：flush 写最新
+        // 状态，不写旧快照清脏丢变更（互审 P1）
+        var newer = AIConversation()
+        newer.messages = [AIMessage(role: .user, content: "更新值")]
+        store.beginDeferredSave()
+        store.upsertConversation(newer)
+        store.flushPendingSave()
+        store.endDeferredSave()
+        let deadline2 = Date().addingTimeInterval(5)
+        while Date() < deadline2,
+              !AIStore(defaults: defaults).conversations
+                .contains(where: { $0.id == newer.id }) {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(AIStore(defaults: defaults).conversations
+            .contains(where: { $0.id == newer.id }))
+    }
+
     func testHistoryGroupingByServer() {
         let serverA = UUID()
         let serverB = UUID()
@@ -1270,22 +1535,92 @@ final class AIFeatureTests: XCTestCase {
     }
 
     @MainActor
-    func testConversationPinPersistenceAndStaleCopy() {
+    func testConversationPinPersistenceAndStaleCopy() async {
         let suite = "pin-test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AIStore(defaults: defaults)
+        // 落盘异步化：flush 后轮询 defaults 落达再重读断言，
+        // 异步让出主 actor，不等在途标记（标记清位时序
+        // 与落达不一致时等待会挂到测试超时）
+        func waitPinned(_ expected: Bool) async {
+            store.flushPendingSave()
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline,
+                  AIStore(defaults: defaults).conversations.first?.isPinned != expected {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, expected)
+        }
         var conversation = AIConversation()
         conversation.messages = [AIMessage(role: .user, content: "置顶测试")]
         store.upsertConversation(conversation)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: true))
-        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, true)
+        await waitPinned(true)
         // 引擎旧副本未置顶，落盘不覆盖库里的置顶状态
         store.upsertConversation(conversation)
         XCTAssertEqual(store.conversations.first?.isPinned, true)
+        await waitPinned(true)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: false))
         XCTAssertNil(store.conversations.first?.pinnedAt)
+        await waitPinned(false)
         XCTAssertFalse(store.setConversationPinned(id: UUID(), pinned: true))
+    }
+    @MainActor
+    func testDeferredSaveWritesSnapshotInBackground() async {
+        let suite = "deferred-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        var conversation = AIConversation()
+        conversation.messages = [AIMessage(role: .user, content: "发送即时上屏")]
+        store.beginDeferredSave()
+        store.upsertConversation(conversation)
+        // 内存已更新（首屏渲染不等待落盘）
+        XCTAssertEqual(store.conversations.first?.id, conversation.id)
+        store.endDeferredSave()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              AIStore(defaults: defaults).conversations.isEmpty {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.id,
+                       conversation.id)
+    }
+
+    @MainActor
+    func testCoalescedSaveKeepsLatestAndFlushWrites() async {
+        let suite = "coalesced-save-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AIStore(defaults: defaults)
+        // 流式高频 upsert：只留最新快照节流合并，不逐份排队
+        for index in 0..<20 {
+            var conversation = AIConversation()
+            conversation.messages = [
+                AIMessage(role: .assistant, content: "第\(index)版")]
+            store.beginDeferredSave()
+            store.upsertConversation(conversation)
+            store.endDeferredSave()
+        }
+        XCTAssertTrue(store.hasPendingSave)
+        // 进后台 flush：立即写最新一份并保活
+        store.flushPendingSave()
+        // flush 立即启动写，在途写完成前 hasPendingSave
+        // 为真不假阴性；等写完才清。必须异步让出主 actor：
+        // 同步自旋 RunLoop 不执行 MainActor 完成回调，
+        // 在途标记永远不清（CI 实测 5 秒超时）。
+        let flushDeadline = Date().addingTimeInterval(5)
+        while Date() < flushDeadline, store.hasPendingSave {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              AIStore(defaults: defaults).conversations.count < 20 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(AIStore(defaults: defaults).conversations.count, 20)
     }
 
     func testHistoryGroupingSearchMatchesServerName() {
@@ -1384,7 +1719,7 @@ final class AIFeatureTests: XCTestCase {
     // MARK: - 会话自定义标题（重命名，v1.1.3）
 
     @MainActor
-    func testRenameConversationPersistenceAndEmptyRejected() {
+    func testRenameConversationPersistenceAndEmptyRejected() async {
         let suite = "rename-test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1395,6 +1730,12 @@ final class AIFeatureTests: XCTestCase {
             AIMessage(role: .assistant, content: "磁盘用了 40%。"),
         ]
         store.upsertConversation(conversation)
+        // 等异步落盘完成再改名重读，不与在途旧快照竞态
+        let saveDeadline = Date().addingTimeInterval(10)
+        while store.hasPendingSave, Date() < saveDeadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
         XCTAssertEqual(store.conversations.first?.title, "帮我巡检荷兰机磁盘")   // 自动标题
         XCTAssertEqual(store.conversations.first?.titleIsCustom, false)
 
