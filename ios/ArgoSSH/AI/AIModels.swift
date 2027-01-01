@@ -343,9 +343,11 @@ enum AIScrollBottomLogic {
         isFollowing && isGenerating && !userScrolling
     }
 
-    /// 初始定位锚：内容一屏放得下顶锚，超一屏底锚。
-    static func shouldUseTopInitialAnchor(contentFits: Bool) -> Bool {
-        contentFits
+    /// 初始定位锚只认空/非空，不认上一会话遗留的
+    /// fits 测量：新聊天欢迎文字永远顶锚不回落，
+    /// 历史切回任意对话（长短）一律底锚锁底呈现。
+    static func shouldUseTopInitialAnchor(isEmpty: Bool) -> Bool {
+        isEmpty
     }
 
     /// 内容高度变化是否补滚底：生成中锁底态一律贴

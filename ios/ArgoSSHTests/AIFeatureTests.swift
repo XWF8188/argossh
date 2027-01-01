@@ -620,6 +620,11 @@ final class AIFeatureTests: XCTestCase {
         XCTAssertFalse(AIScrollBottomLogic.shouldForceLockBottom(
             isFollowing: true, isGenerating: false,
             userScrolling: false))
+        // 初始锚：新聊天顶锚不回落，历史切回底锚锁底
+        XCTAssertTrue(AIScrollBottomLogic
+            .shouldUseTopInitialAnchor(isEmpty: true))
+        XCTAssertFalse(AIScrollBottomLogic
+            .shouldUseTopInitialAnchor(isEmpty: false))
     }
 
     func testFollowHeightChangeScenes() {

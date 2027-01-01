@@ -1389,6 +1389,9 @@ struct AIChatView: View {
     /// 运行结束收尾），不绕过停看与手指暂停。
     private func scrollToBottomDeferred(_ proxy: ScrollViewProxy,
                                         force: Bool = false) {
+        // 空会话欢迎文字永远在顶部：任何贴底通道
+        // （容器缩放/待发附件/签名）都不拉走欢迎区
+        guard !engine.conversation.messages.isEmpty else { return }
         let forced = force || isForceLockActive
         guard forced || !scrollContentFits else { return }
         guard AIScrollBottomLogic.shouldAutoScroll(
@@ -1512,20 +1515,20 @@ struct AIChatView: View {
                 // 只在松手时按纯逻辑判定（起点<28、横移>80、横向占优）。
                 // 只挂消息滚动区，输入框里拖光标不会误触发清输入
                 .id("\(sessions.currentID)-\(scrollResetToken)")
-                // 初始定位与短内容对齐保持顶锚（欢迎区/进会话定位不变）；
-                // 生成中跟随走延后滚底（v1.0.13 口径）。
+                // 初始锚只认空/非空（不认上一会话 fits
+                // 残留）：新聊天欢迎文字顶锚永远在顶部
+                // 不回落，历史切回任意对话底锚锁底呈现
+                // 最近内容。alignment 同口径恒定，空顶
+                // 非空底，不随 fits 测量翻转跳动；短历史
+                // 一屏内也贴底呈现。
                 .defaultScrollAnchor(
                     AIScrollBottomLogic.shouldUseTopInitialAnchor(
-                        contentFits: scrollContentFits)
+                        isEmpty: engine.conversation.messages.isEmpty)
                         ? .top : .bottom,
                     for: .initialOffset)
-                // 对齐顶锚只给空会话欢迎区：短内容高度测量
-                // 变化时 fits 翻转会让 alignment 锚在顶锚/nil
-                // 间切换，内容时上时下跳动。非空短内容不设
-                // alignment 锚，位置只由用户滚动决定。
                 .defaultScrollAnchor(
                     engine.conversation.messages.isEmpty
-                        ? .top : nil,
+                        ? .top : .bottom,
                     for: .alignment)
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     geo.contentSize.height <= geo.containerSize.height + 1
@@ -1792,6 +1795,21 @@ struct AIChatView: View {
                     openingConversationID =
                         isOpeningConversation ? sessions.currentID : nil
                     resetScrollState()
+                    // 切回定位不只靠锚与几何回调：下一帧
+                    // 显式定位，历史锁底、新聊天顶锚，
+                    // 无需手滑动；会话已再切走则放弃
+                    let switchedID = sessions.currentID
+                    let switchedEmpty =
+                        engine.conversation.messages.isEmpty
+                    DispatchQueue.main.async { [self] in
+                        guard sessions.currentID == switchedID
+                        else { return }
+                        if switchedEmpty {
+                            proxy.scrollTo("chat-top", anchor: .top)
+                        } else {
+                            scrollToBottomDeferred(proxy, force: true)
+                        }
+                    }
                     // 防永久转圈的最后兜底：8 秒仍无已显示
                     // 信号才清指示（正常路径几何定位/哨兵
                     // 出现即清，不按固定时长猜首帧）；兜底
