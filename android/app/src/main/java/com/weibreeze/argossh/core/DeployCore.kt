@@ -25,6 +25,13 @@ object CommandBuilder {
 
     fun validate(config: DeployConfig): List<String> {
         val problems = mutableListOf<String>()
+        val enabledArgo = DeployInterlocks.argoVariables.filter {
+            config.state(it).enabled
+        }
+        if (enabledArgo.size > 1) {
+            problems += "VLESS-WS-enc / VMess-WS / VLESS-XHTTP-enc 三个协议互斥，" +
+                "同时只能开一个"
+        }
         if (config.enabledVariables.isEmpty()) {
             problems += "至少选择一个协议"
         }
@@ -36,14 +43,30 @@ object CommandBuilder {
         if (config.subEnabled && !isValidPort(config.subpt)) {
             problems += "订阅端口无效，留空为随机端口"
         }
-        if (config.argoMode.isNotEmpty() && !config.state(config.argoMode).enabled) {
+        if (config.argoMode.isNotEmpty() &&
+            config.argoMode !in DeployInterlocks.argoVariables
+        ) {
+            problems += "Argo 隧道选择无效，请重新选择"
+        } else if (config.argoMode.isNotEmpty() &&
+            !config.state(config.argoMode).enabled
+        ) {
+            // Mismatch guard: never let normalized() silently swap the
+            // deployed protocol to the Argo-selected one.
             val title = ProtocolCatalog.title(config.argoMode)
-            problems += "Argo 已选择 $title，但该协议未启用"
+            problems += "Argo 已选择 $title，但该协议未启用，" +
+                "与协议开关不一致，请重新选择 Argo 隧道协议"
+        } else if (config.argoMode.isEmpty() && enabledArgo.isNotEmpty()) {
+            // Protocol on means Argo on; a raw config like this (legacy
+            // preset before normalized write-back) must not deploy
+            // without the tunnel the locked rows imply.
+            val title = ProtocolCatalog.title(enabledArgo.first())
+            problems += "$title 已开启但 Argo 隧道未选择，" +
+                "开启该协议即走 Argo，请确认隧道选择"
         }
         if (config.argoMode == "vxpt" &&
             (config.agn.trim().isEmpty() || config.agk.trim().isEmpty())
         ) {
-            problems += "Vless-xhttp-enc 走 Argo 时必须填写固定隧道域名和 Token"
+            problems += "VLESS-XHTTP-enc 走 Argo 时必须填写固定隧道域名和 Token"
         }
         if (config.state("nvpt").enabled && !config.alns) {
             problems += "Naiveproxy 需要先开启域名 IP 证书 TLS（alns）"
@@ -85,7 +108,10 @@ object CommandBuilder {
         return problems
     }
 
-    fun variableAssignments(config: DeployConfig): String {
+    fun variableAssignments(rawConfig: DeployConfig): String {
+        // Defense in depth: even a raw multi-open config (legacy preset,
+        // hand-built) must never emit more than one Argo protocol.
+        val config = DeployInterlocks.normalized(rawConfig)
         val pairs = mutableListOf<Pair<String, String>>()
 
         config.enabledVariables.forEach { variable ->

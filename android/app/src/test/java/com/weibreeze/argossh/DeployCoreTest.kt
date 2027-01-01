@@ -38,6 +38,103 @@ class DeployCoreTest {
     }
 
     @Test
+    fun eachArgoProtocolOpeningClosesTheOtherTwo() {
+        for (first in DeployInterlocks.argoVariables) {
+            for (second in DeployInterlocks.argoVariables) {
+                var config = DeployInterlocks.setProtocol(DeployConfig(), first, true)
+                config = DeployInterlocks.setProtocol(config, second, true)
+                val enabled = DeployInterlocks.argoVariables.filter {
+                    config.state(it).enabled
+                }
+                assertEquals(listOf(second), enabled)
+                assertEquals(second, config.argoMode)
+            }
+        }
+    }
+
+    @Test
+    fun argoSelectorSwitchingMovesProtocolSwitch() {
+        for (mode in DeployInterlocks.argoVariables) {
+            var config = DeployInterlocks.setArgoMode(DeployConfig(), "vwpt")
+            config = DeployInterlocks.setArgoMode(config, mode)
+            val enabled = DeployInterlocks.argoVariables.filter {
+                config.state(it).enabled
+            }
+            assertEquals(listOf(mode), enabled)
+            assertEquals(mode, config.argoMode)
+        }
+    }
+
+    @Test
+    fun allArgoProtocolsOffIsAllowed() {
+        var config = DeployInterlocks.setProtocol(DeployConfig(), "vxpt", true)
+        config = DeployInterlocks.setProtocol(config, "vxpt", false)
+        assertTrue(
+            DeployInterlocks.argoVariables.none { config.state(it).enabled }
+        )
+        assertEquals("", config.argoMode)
+        // Turning the current one off must not auto-open another.
+        assertTrue(
+            DeployInterlocks.argoVariables.none {
+                DeployInterlocks.lockedByOtherArgo(config, it)
+            }
+        )
+    }
+
+    @Test
+    fun lockedByOtherArgoMatchesIosRowLocking() {
+        val config = DeployInterlocks.setProtocol(DeployConfig(), "vmpt", true)
+        assertFalse(DeployInterlocks.lockedByOtherArgo(config, "vmpt"))
+        assertTrue(DeployInterlocks.lockedByOtherArgo(config, "vwpt"))
+        assertTrue(DeployInterlocks.lockedByOtherArgo(config, "vxpt"))
+        assertFalse(DeployInterlocks.lockedByOtherArgo(config, "hypt"))
+    }
+
+    @Test
+    fun normalizedLegacyMultiOpenKeepsArgoModeFirst() {
+        val config = DeployConfig(argoMode = "vxpt")
+        DeployInterlocks.argoVariables.forEach {
+            config.setState(it, ProtocolState(enabled = true, port = "443"))
+        }
+        val normalized = DeployInterlocks.normalized(config)
+        val enabled = DeployInterlocks.argoVariables.filter {
+            normalized.state(it).enabled
+        }
+        assertEquals(listOf("vxpt"), enabled)
+        assertEquals("vxpt", normalized.argoMode)
+        assertEquals("", normalized.state("vwpt").port)
+    }
+
+    @Test
+    fun normalizedLegacyMultiOpenWithoutArgoModeKeepsIosOrder() {
+        // iOS trio order vwpt > vmpt > vxpt when argoMode does not decide.
+        val config = DeployConfig()
+        config.setState("vmpt", ProtocolState(enabled = true))
+        config.setState("vxpt", ProtocolState(enabled = true))
+        val normalized = DeployInterlocks.normalized(config)
+        assertTrue(normalized.state("vmpt").enabled)
+        assertFalse(normalized.state("vxpt").enabled)
+        assertEquals("vmpt", normalized.argoMode)
+    }
+
+    @Test
+    fun commandFromMultiOpenConfigContainsOnlyOneArgoProtocol() {
+        val config = DeployConfig(argoMode = "vmpt", agn = "a.example.com")
+        DeployInterlocks.argoVariables.forEach {
+            config.setState(it, ProtocolState(enabled = true, port = ""))
+        }
+        val command = CommandBuilder.deployCommand(config)
+        val emitted = DeployInterlocks.argoVariables.filter {
+            command.contains("$it=")
+        }
+        assertEquals(listOf("vmpt"), emitted)
+        assertTrue(command.contains("argo='vmpt'"))
+        assertTrue(
+            CommandBuilder.validate(config).any { it.contains("互斥") }
+        )
+    }
+
+    @Test
     fun setArgoModeEnablesProtocolAndDisablesOthers() {
         var config = DeployConfig()
         config.setState("vxpt", ProtocolState(enabled = true, port = "8443"))
@@ -69,21 +166,122 @@ class DeployCoreTest {
     }
 
     @Test
-    fun normalizedClearsInvalidArgoMode() {
+    fun normalizedClearsInvalidArgoModeKeepsToken() {
         val config = DeployConfig(argoMode = "bogus", agn = "a.example.com", agk = "tok")
         val normalized = DeployInterlocks.normalized(config)
         assertEquals("", normalized.argoMode)
-        assertEquals("", normalized.agk)
+        assertEquals("a.example.com", normalized.agn)
+        assertEquals("tok", normalized.agk)
+        assertTrue(
+            CommandBuilder.validate(config).any { it.contains("选择无效") }
+        )
     }
 
     @Test
-    fun turningArgoOffClearsToken() {
+    fun selectingArgoOffKeepsProtocolAndToken() {
         var config = DeployInterlocks.setArgoMode(DeployConfig(), "vxpt")
         config.agn = "a.example.com"
         config.agk = "secret-token"
+        config.agqcUdp = true
         config = DeployInterlocks.setArgoMode(config, "")
-        assertEquals("", config.agn)
-        assertEquals("", config.agk)
+        // Mis-tapping "off" must not lose the fixed-tunnel token, and
+        // the protocol switch stays on (iOS parity).
+        assertEquals("a.example.com", config.agn)
+        assertEquals("secret-token", config.agk)
+        assertTrue(config.state("vxpt").enabled)
+        // Protocol on means Argo on: normalized re-links the dropdown.
+        val normalized = DeployInterlocks.normalized(config)
+        assertEquals("vxpt", normalized.argoMode)
+        assertEquals("secret-token", normalized.agk)
+    }
+
+    @Test
+    fun argoOffWithProtocolOffEmitsNoTunnelParamsAndReselectRestores() {
+        var config = DeployInterlocks.setArgoMode(DeployConfig(), "vxpt")
+        config.agn = "a.example.com"
+        config.agk = "secret-token"
+        config.agqcUdp = true
+        config = DeployInterlocks.setProtocol(config, "vxpt", false)
+        assertEquals("", config.argoMode)
+        assertEquals("a.example.com", config.agn)
+        assertEquals("secret-token", config.agk)
+        val command = CommandBuilder.deployCommand(config)
+        assertFalse(command.contains("argo="))
+        assertFalse(command.contains("agn="))
+        assertFalse(command.contains("agk="))
+        assertFalse(command.contains("agqc="))
+        // Selecting the tunnel again restores domain/token into command.
+        config = DeployInterlocks.setArgoMode(config, "vxpt")
+        val restored = CommandBuilder.deployCommand(config)
+        assertTrue(restored.contains("argo='vxpt'"))
+        assertTrue(restored.contains("agn='a.example.com'"))
+        assertTrue(restored.contains("agk='secret-token'"))
+    }
+
+    @Test
+    fun singleArgoProtocolOnWithoutModeNormalizedFillsArgoMode() {
+        val config = DeployConfig()
+        config.setState("vmpt", ProtocolState(enabled = true))
+        // Raw legacy state is flagged, not silently deployed tunnel-less.
+        assertTrue(
+            CommandBuilder.validate(config).any { it.contains("Argo 隧道未选择") }
+        )
+        val normalized = DeployInterlocks.normalized(config)
+        assertEquals("vmpt", normalized.argoMode)
+        assertTrue(normalized.state("vmpt").enabled)
+        assertTrue(DeployInterlocks.lockedByOtherArgo(normalized, "vwpt"))
+        assertTrue(DeployInterlocks.lockedByOtherArgo(normalized, "vxpt"))
+        assertFalse(
+            CommandBuilder.validate(normalized)
+                .any { it.contains("Argo 隧道未选择") }
+        )
+        assertTrue(
+            CommandBuilder.deployCommand(normalized).contains("argo='vmpt'")
+        )
+    }
+
+    @Test
+    fun argoModeMismatchUnifiesOnArgoModeAndValidateFlagsRaw() {
+        val config = DeployConfig(
+            argoMode = "vxpt", agn = "a.example.com", agk = "tok"
+        )
+        config.setState("vmpt", ProtocolState(enabled = true))
+        assertTrue(
+            CommandBuilder.validate(config).any { it.contains("不一致") }
+        )
+        val normalized = DeployInterlocks.normalized(config)
+        assertEquals("vxpt", normalized.argoMode)
+        assertTrue(normalized.state("vxpt").enabled)
+        assertFalse(normalized.state("vmpt").enabled)
+        val command = CommandBuilder.deployCommand(normalized)
+        assertTrue(command.contains("vxpt="))
+        assertFalse(command.contains("vmpt="))
+    }
+
+    @Test
+    fun initialLoadMultiOpenNormalizedToOneWithOthersLocked() {
+        // Simulates first-load write-back: loadPreset returns normalized
+        // and DeployScreen saves it back, so the UI never shows all
+        // three open with none locked.
+        val config = DeployConfig()
+        DeployInterlocks.argoVariables.forEach {
+            config.setState(it, ProtocolState(enabled = true, port = "443"))
+        }
+        val normalized = DeployInterlocks.normalized(config)
+        val enabled = DeployInterlocks.argoVariables.filter {
+            normalized.state(it).enabled
+        }
+        assertEquals(listOf("vwpt"), enabled)
+        assertEquals("vwpt", normalized.argoMode)
+        assertTrue(DeployInterlocks.lockedByOtherArgo(normalized, "vmpt"))
+        assertTrue(DeployInterlocks.lockedByOtherArgo(normalized, "vxpt"))
+    }
+
+    @Test
+    fun argoProtocolTitlesMatchDropdownNames() {
+        assertEquals("VLESS-WS-enc", ProtocolCatalog.title("vwpt"))
+        assertEquals("VMess-WS", ProtocolCatalog.title("vmpt"))
+        assertEquals("VLESS-XHTTP-enc", ProtocolCatalog.title("vxpt"))
     }
 
     @Test

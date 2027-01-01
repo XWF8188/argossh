@@ -51,11 +51,11 @@ object ProtocolCatalog {
     val all: List<ProtocolOption> = listOf(
         ProtocolOption("vlpt", "Vless-tcp-reality-enc", "Xray"),
         ProtocolOption("xhpt", "Vless-xhttp-reality-enc", "Xray"),
-        ProtocolOption("vxpt", "Vless-xhttp-enc", "Xray"),
-        ProtocolOption("vwpt", "Vless-ws-enc", "Xray"),
+        ProtocolOption("vxpt", "VLESS-XHTTP-enc", "Xray"),
+        ProtocolOption("vwpt", "VLESS-WS-enc", "Xray"),
         ProtocolOption("xupt", "Vless-xhttp-tls-UDP", "Xray"),
         ProtocolOption("xcpt", "Vless-xhttp-tls-TCP/UDP", "Xray"),
-        ProtocolOption("vmpt", "Vmess-ws", "Sing-box"),
+        ProtocolOption("vmpt", "VMess-WS", "Sing-box"),
         ProtocolOption("hypt", "Hysteria2", "Sing-box"),
         ProtocolOption("tupt", "Tuic", "Sing-box"),
         ProtocolOption("anpt", "AnyTLS", "Sing-box"),
@@ -124,7 +124,19 @@ data class DeployConfig(
 }
 
 object DeployInterlocks {
+    // iOS trio order: normalization keeps argoMode when enabled, otherwise
+    // the first enabled in this order (vwpt > vmpt > vxpt).
     val argoVariables = listOf("vwpt", "vmpt", "vxpt")
+
+    /**
+     * iOS row locking: while one Argo protocol is on, the other two rows
+     * are greyed out and cannot be toggled; turn the current one off (or
+     * switch via the Argo selector) to free them.
+     */
+    fun lockedByOtherArgo(config: DeployConfig, variable: String): Boolean =
+        variable in argoVariables &&
+            !config.state(variable).enabled &&
+            argoVariables.any { it != variable && config.state(it).enabled }
 
     fun setProtocol(config: DeployConfig, variable: String, enabled: Boolean): DeployConfig {
         val next = config.deepCopy()
@@ -147,9 +159,13 @@ object DeployInterlocks {
         val next = config.deepCopy()
         next.argoMode = mode
         if (mode.isEmpty()) {
-            // Do not keep a fixed-tunnel token around after Argo is turned off.
-            next.agn = ""
-            next.agk = ""
+            // iOS parity: selecting "off" keeps the protocol switch and the
+            // fixed-tunnel domain/token, so a mis-tap never loses agk.
+            // normalized() then re-links argoMode to the still-enabled
+            // protocol ("protocol on means Argo on"); turning the tunnel
+            // off for real means turning the protocol switch off. While
+            // argoMode is empty the command builder emits no argo/agn/
+            // agk/agqc parameters.
             return next
         }
         require(mode in argoVariables) { "不支持的 Argo 模式" }
@@ -171,9 +187,10 @@ object DeployInterlocks {
     fun normalized(config: DeployConfig): DeployConfig {
         var next = config.deepCopy()
         if (next.argoMode.isNotEmpty() && next.argoMode !in argoVariables) {
+            // Invalid legacy mode: drop the mode only. agn/agk are kept
+            // (same retention rule as selecting "off") and are not emitted
+            // while argoMode is empty.
             next.argoMode = ""
-            next.agn = ""
-            next.agk = ""
         }
         if (!next.alns && next.state("nvpt").enabled) {
             // Consistent with setAlns(false): Naiveproxy cannot stay on
@@ -181,13 +198,35 @@ object DeployInterlocks {
             next.setState("nvpt", ProtocolState(enabled = false, port = ""))
         }
         val enabledArgo = argoVariables.filter { next.state(it).enabled }
-        if (enabledArgo.size > 1) {
-            val keep = if (next.argoMode in enabledArgo) next.argoMode else enabledArgo.first()
-            next.argoMode = keep
-            disableOtherArgoProtocols(next, keep)
-        }
-        if (next.argoMode.isNotEmpty() && !next.state(next.argoMode).enabled) {
-            next = setArgoMode(next, next.argoMode)
+        when {
+            enabledArgo.size > 1 -> {
+                // Legacy multi-open: keep argoMode when it is one of the
+                // enabled, otherwise the first in iOS trio order. The
+                // other two end up off and locked, never all-open.
+                val keep = if (next.argoMode in enabledArgo) {
+                    next.argoMode
+                } else {
+                    enabledArgo.first()
+                }
+                next.argoMode = keep
+                disableOtherArgoProtocols(next, keep)
+            }
+            enabledArgo.size == 1 && next.argoMode.isEmpty() -> {
+                // Protocol on means Argo on: a single enabled Argo
+                // protocol with no tunnel selection (legacy preset, or
+                // "off" picked while the switch stayed on) re-links the
+                // dropdown to that protocol instead of leaving the other
+                // two rows locked with no tunnel in the command.
+                next.argoMode = enabledArgo.single()
+            }
+            next.argoMode.isNotEmpty() && !next.state(next.argoMode).enabled -> {
+                // Mismatch (e.g. argoMode=vxpt but only vmpt on): unify
+                // on argoMode, as iOS does when parsing — enable the
+                // Argo-selected protocol and turn the other two off.
+                // validate() flags the raw mismatch so this never
+                // silently swaps the deployed protocol.
+                next = setArgoMode(next, next.argoMode)
+            }
         }
         return next
     }

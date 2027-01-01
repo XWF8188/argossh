@@ -1,6 +1,5 @@
 package com.weibreeze.argossh.ssh
 
-import android.util.Base64
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.HostKey
@@ -164,7 +163,14 @@ class SshService(
         onClosed: (String?) -> Unit
     ): TerminalHandle {
         val jsch = JSch()
-        jsch.hostKeyRepository = PromptingHostKeyRepository(server)
+        jsch.hostKeyRepository = PromptingHostKeyRepository(
+            server = server,
+            knownHostKey = { store.knownHostKey(server.host, server.port) },
+            saveHostKey = { algorithm, fingerprint ->
+                store.saveHostKey(server.host, server.port, algorithm, fingerprint)
+            },
+            hostKeyDecisionHandler = hostKeyDecisionHandler
+        )
         val session = jsch.getSession(server.username.trim(), server.host.trim(), server.port)
         activeSession = session
         session.setConfig("StrictHostKeyChecking", "yes")
@@ -275,7 +281,14 @@ class SshService(
         isStopped: () -> Boolean = { false }
     ): SshRunResult {
         val jsch = JSch()
-        jsch.hostKeyRepository = PromptingHostKeyRepository(server)
+        jsch.hostKeyRepository = PromptingHostKeyRepository(
+            server = server,
+            knownHostKey = { store.knownHostKey(server.host, server.port) },
+            saveHostKey = { algorithm, fingerprint ->
+                store.saveHostKey(server.host, server.port, algorithm, fingerprint)
+            },
+            hostKeyDecisionHandler = hostKeyDecisionHandler
+        )
         var passwordBytes: ByteArray? = null
         var privateKeyBytes: ByteArray? = null
         var passphraseBytes: ByteArray? = null
@@ -448,64 +461,6 @@ class SshService(
         return SshFailure(message, error)
     }
 
-    private inner class PromptingHostKeyRepository(
-        private val server: ServerProfile
-    ) : HostKeyRepository {
-        override fun check(host: String, key: ByteArray): Int {
-            val parsed = parseHostKey(key) ?: return HostKeyRepository.CHANGED
-            val known = store.knownHostKey(server.host, server.port)
-            if (known != null &&
-                known.algorithm == parsed.first &&
-                known.fingerprint == parsed.second
-            ) {
-                return HostKeyRepository.OK
-            }
-            val changed = known != null
-            val approved = hostKeyDecisionHandler.approve(
-                HostKeyPrompt(
-                    host = server.host,
-                    port = server.port,
-                    algorithm = parsed.first,
-                    fingerprint = parsed.second,
-                    changed = changed,
-                    knownFingerprint = known?.fingerprint
-                )
-            )
-            if (!approved) {
-                throw SshFailure(
-                    if (changed) {
-                        "服务器主机密钥已变化且未获信任，已阻止连接"
-                    } else {
-                        "未信任服务器主机密钥，连接已取消"
-                    }
-                )
-            }
-            store.saveHostKey(server.host, server.port, parsed.first, parsed.second)
-            return HostKeyRepository.OK
-        }
-
-        override fun add(hostkey: HostKey, ui: UserInfo?) = Unit
-        override fun remove(host: String, type: String) = Unit
-        override fun remove(host: String, type: String, key: ByteArray) = Unit
-        override fun getKnownHostsRepositoryID(): String = "argossh-android"
-        override fun getHostKey(): Array<HostKey> = emptyArray()
-        override fun getHostKey(host: String, type: String): Array<HostKey> = emptyArray()
-
-        private fun parseHostKey(key: ByteArray): Pair<String, String>? {
-            if (key.size < 4) return null
-            val length = ((key[0].toInt() and 0xff) shl 24) or
-                ((key[1].toInt() and 0xff) shl 16) or
-                ((key[2].toInt() and 0xff) shl 8) or
-                (key[3].toInt() and 0xff)
-            if (length <= 0 || 4 + length > key.size) return null
-            val algorithm = String(key, 4, length, Charsets.UTF_8)
-            val digest = MessageDigest.getInstance("SHA-256").digest(key)
-            val fingerprint = "SHA256:" + Base64.encodeToString(digest, Base64.NO_WRAP)
-                .trimEnd('=')
-            return algorithm to fingerprint
-        }
-    }
-
     companion object {
         private val bcInstalled = AtomicBoolean(false)
 
@@ -547,5 +502,74 @@ class SshService(
         override fun promptPassphrase(message: String?): Boolean = false
         override fun promptYesNo(message: String?): Boolean = false
         override fun showMessage(message: String?) = Unit
+    }
+}
+
+/**
+ * TOFU host-key repository. JSch (Java) may pass null for host/type/key
+ * (e.g. getHostKey(host, null) to query every type), so every override
+ * parameter is nullable; a non-null Kotlin signature would trip the
+ * Intrinsics null check and fail the connection before check() runs.
+ * Only the fingerprint is pinned, never the raw key, so getHostKey
+ * returns empty and JSch falls through to check() for the decision.
+ */
+internal class PromptingHostKeyRepository(
+    private val server: ServerProfile,
+    private val knownHostKey: () -> ArgoStore.KnownHostKey?,
+    private val saveHostKey: (algorithm: String, fingerprint: String) -> Unit,
+    private val hostKeyDecisionHandler: HostKeyDecisionHandler
+) : HostKeyRepository {
+    override fun check(host: String?, key: ByteArray?): Int {
+        val parsed = key?.let(::parseHostKey) ?: return HostKeyRepository.CHANGED
+        val known = knownHostKey()
+        if (known != null &&
+            known.algorithm == parsed.first &&
+            known.fingerprint == parsed.second
+        ) {
+            return HostKeyRepository.OK
+        }
+        val changed = known != null
+        val approved = hostKeyDecisionHandler.approve(
+            HostKeyPrompt(
+                host = server.host,
+                port = server.port,
+                algorithm = parsed.first,
+                fingerprint = parsed.second,
+                changed = changed,
+                knownFingerprint = known?.fingerprint
+            )
+        )
+        if (!approved) {
+            throw SshFailure(
+                if (changed) {
+                    "服务器主机密钥已变化且未获信任，已阻止连接"
+                } else {
+                    "未信任服务器主机密钥，连接已取消"
+                }
+            )
+        }
+        saveHostKey(parsed.first, parsed.second)
+        return HostKeyRepository.OK
+    }
+
+    override fun add(hostkey: HostKey?, ui: UserInfo?) = Unit
+    override fun remove(host: String?, type: String?) = Unit
+    override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
+    override fun getKnownHostsRepositoryID(): String = "argossh-android"
+    override fun getHostKey(): Array<HostKey> = emptyArray()
+    override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
+
+    private fun parseHostKey(key: ByteArray): Pair<String, String>? {
+        if (key.size < 4) return null
+        val length = ((key[0].toInt() and 0xff) shl 24) or
+            ((key[1].toInt() and 0xff) shl 16) or
+            ((key[2].toInt() and 0xff) shl 8) or
+            (key[3].toInt() and 0xff)
+        if (length <= 0 || 4 + length > key.size) return null
+        val algorithm = String(key, 4, length, Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256").digest(key)
+        val fingerprint = "SHA256:" + java.util.Base64.getEncoder()
+            .encodeToString(digest).trimEnd('=')
+        return algorithm to fingerprint
     }
 }
