@@ -1,14 +1,16 @@
 # ArgoSSH iOS
 
 ArgoSSH 的 iOS 原生版（SwiftUI + Liquid Glass 液态玻璃），与 `android/`、
-`windows/` 并列，版号独立（现行正式版 v1.0.15 build 16）。通过 SSH 把
+`windows/` 并列；iOS 与 Android 双端同版号同步发版，同一 Release 同时附
+IPA 与 APK，更新内容分 iOS / Android 两节（现行正式版 v1.0.15 build 16）。
+通过 SSH 把
 [argosbx](https://github.com/yonggekkk/argosbx) 一键部署到自己的 VPS，
 并在 App 内管理服务器、和 AI 聊天、用真终端手动敲命令。App 本身不包含
 argosbx 脚本代码，部署时由服务器拉取上游 `main` 最新版执行。
 
 项目主页：<https://argossh.weibreeze.com>；下载见仓库
 [Releases](https://github.com/XWF8188/argossh/releases)（tag `vX.Y.Z`，
-附未签名 IPA）。
+同一 Release 附未签名 IPA 与 Android APK）。
 
 ## 系统要求
 
