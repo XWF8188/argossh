@@ -28,7 +28,7 @@ argosbx 脚本代码，部署时由服务器拉取上游 `main` 最新版执行�
   列表每 20 秒、部署页每 15 秒刷新（低电量 60 秒），离线显示红色徽标
   与最后在线时间，进 App 先显示缓存状态。
 - 15 协议部署（Xray / Sing-box 分组，端口留空随机）；Argo 三隧道协议
-  互斥联动；Naiveproxy 与 alns 依赖联动；全局参数（UUID、Reality 域名、
+  互斥联动；Naiveproxy 与 alns 依赖（申请域名IP证书）联动；全局参数（UUID、Reality 域名、
   节点前缀、WARP 出站、订阅、Argo 临时 / 固定隧道）与高级选项
   （cfip / cdnym / alns / hyjpt / 双栈IP导出 ippz / oap）；预设按服务器
   分开保存；命令预览可编辑、复制、粘贴反解析；一键部署 SSH 流式执行、
