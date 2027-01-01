@@ -331,6 +331,20 @@ enum AIScrollBottomLogic {
         userPhaseActive && offsetDelta < 0 && !inProgrammaticWindow
     }
 
+    /// 键盘/输入法高度变化同帧的偏移修正：候选栏展开
+    /// 收起、键盘收起、accessory 显隐使容器变高时，
+    /// 系统把偏移钳制减小至多容器增量，这不是用户
+    /// 上滑——即使用户正处惯性/拖动期也不能误判停看。
+    /// 只抵消偏移减小中不超过容器增量的部分，超出
+    /// 部分仍是真实位移；容器变矮（键盘弹出）不修正。
+    static func adjustedOffsetDelta(offsetDelta: Double,
+                                    containerDelta: Double) -> Double {
+        guard offsetDelta < 0, containerDelta > 0 else {
+            return offsetDelta
+        }
+        return offsetDelta + min(containerDelta, -offsetDelta)
+    }
+
     /// 内容高度变化是否贴底：跟随态生成中一律贴；
     /// 非生成时只认贴底附近的异步长高/折叠变矮
     /// （附件卡解析完成、图片解码、视频比例修正、

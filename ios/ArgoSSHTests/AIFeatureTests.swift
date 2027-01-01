@@ -699,6 +699,25 @@ final class AIFeatureTests: XCTestCase {
                                        inProgrammaticWindow: false))
     }
 
+    func testKeyboardResizeOffsetAdjustment() {
+        // 键盘收起/候选栏收起容器变高，偏移钳制减小
+        // 不超过增量：不是用户上滑
+        XCTAssertEqual(AIScrollBottomLogic
+            .adjustedOffsetDelta(offsetDelta: -40,
+                                 containerDelta: 44), 0)
+        // 同帧真实上滑超出容器增量：超出部分保留
+        XCTAssertEqual(AIScrollBottomLogic
+            .adjustedOffsetDelta(offsetDelta: -90,
+                                 containerDelta: 44), -46)
+        // 键盘弹出容器变矮、偏移增大：不修正
+        XCTAssertEqual(AIScrollBottomLogic
+            .adjustedOffsetDelta(offsetDelta: -40,
+                                 containerDelta: -300), -40)
+        XCTAssertEqual(AIScrollBottomLogic
+            .adjustedOffsetDelta(offsetDelta: 40,
+                                 containerDelta: 44), 40)
+    }
+
     func testFollowHeightChangeScenes() {
         // 生成中长高一律贴底（文本/附件/思考）
         XCTAssertTrue(AIScrollBottomLogic

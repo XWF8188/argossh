@@ -1162,6 +1162,10 @@ final class AIChatScrollFollowState {
     /// 偏移减小才是用户把内容往上推，距底变大也可能
     /// 只是生成中内容长高。
     var lastContentOffsetY: Double?
+    /// 偏移几何回调自记的上一帧容器高：与偏移同帧
+    /// 取值算容器增量，抵消键盘/输入法高度变化的
+    /// 偏移钳制（不依赖容器回调与偏移回调的先后）。
+    var lastGeometryContainerHeight: Double?
     /// 顺序无关收尾：几何回调与阶段回调到达顺序不定
     /// （末次几何可能 idle 后才到、拖动几何可能先于
     /// phase 到）。偏移累计减小超阈值先记候选位移，
@@ -1423,6 +1427,7 @@ struct AIChatView: View {
         scrollFollow.sentinelVisible = false
         scrollFollow.distanceReported = false
         scrollFollow.lastContentOffsetY = nil
+        scrollFollow.lastGeometryContainerHeight = nil
         scrollFollow.awayRun = 0
         scrollFollow.pendingAwayAt = nil
         scrollFollow.programmaticScrollAt = nil
@@ -1828,10 +1833,17 @@ struct AIChatView: View {
                     [Double(geo.contentSize.height
                         - geo.contentOffset.y
                         - geo.containerSize.height),
-                     Double(geo.contentOffset.y)]
+                     Double(geo.contentOffset.y),
+                     Double(geo.containerSize.height)]
                 } action: { _, values in
                     let distance = values[0]
                     let offsetY = values[1]
+                    let geometryContainerHeight = values[2]
+                    let containerDelta =
+                        scrollFollow.lastGeometryContainerHeight
+                        .map { geometryContainerHeight - $0 } ?? 0
+                    scrollFollow.lastGeometryContainerHeight =
+                        geometryContainerHeight
                     let previousDistance =
                         scrollFollow.lastDistanceFromBottom
                     let previousOffsetY =
@@ -1843,8 +1855,15 @@ struct AIChatView: View {
                     // 变大也可能只是内容长高，不算位移。
                     // 累计减小超 8pt 记候选位移供顺序
                     // 无关收尾（程序滚动窗口内不记）。
-                    let offsetDelta = previousOffsetY
-                        .map { offsetY - $0 } ?? 0
+                    // 键盘/输入法同帧变高（候选栏/键盘
+                    // 收起）的偏移钳制不算用户位移，
+                    // 惯性期也不误判停看；超出容器
+                    // 增量的减小仍是真实上滑
+                    let offsetDelta = AIScrollBottomLogic
+                        .adjustedOffsetDelta(
+                            offsetDelta: previousOffsetY
+                                .map { offsetY - $0 } ?? 0,
+                            containerDelta: containerDelta)
                     let inProgrammaticWindow =
                         scrollFollow.programmaticScrollAt
                             .map { uptime - $0 < 0.4 } ?? false
