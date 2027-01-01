@@ -1445,6 +1445,12 @@ final class AIFeatureTests: XCTestCase {
         old.messages = [AIMessage(role: .user, content: "旧值")]
         store.upsertConversation(old)
         store.flushPendingSave()
+        // 等在途写真正落完再走恢复流程，避免与恢复写入竞态
+        let flushDeadline = Date().addingTimeInterval(10)
+        while store.hasPendingSave, Date() < flushDeadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
         XCTAssertTrue(store.hasPendingSave
                       || !AIStore(defaults: defaults)
                         .conversations.isEmpty)
@@ -1711,7 +1717,7 @@ final class AIFeatureTests: XCTestCase {
     // MARK: - 会话自定义标题（重命名，v1.1.3）
 
     @MainActor
-    func testRenameConversationPersistenceAndEmptyRejected() {
+    func testRenameConversationPersistenceAndEmptyRejected() async {
         let suite = "rename-test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1722,6 +1728,12 @@ final class AIFeatureTests: XCTestCase {
             AIMessage(role: .assistant, content: "磁盘用了 40%。"),
         ]
         store.upsertConversation(conversation)
+        // 等异步落盘完成再改名重读，不与在途旧快照竞态
+        let saveDeadline = Date().addingTimeInterval(10)
+        while store.hasPendingSave, Date() < saveDeadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(store.hasPendingSave)
         XCTAssertEqual(store.conversations.first?.title, "帮我巡检荷兰机磁盘")   // 自动标题
         XCTAssertEqual(store.conversations.first?.titleIsCustom, false)
 
