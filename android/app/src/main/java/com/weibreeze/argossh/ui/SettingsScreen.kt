@@ -6,6 +6,9 @@ import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,11 +46,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -70,6 +75,7 @@ import com.weibreeze.argossh.ai.ModelTestKey
 import com.weibreeze.argossh.ai.ProviderBook
 import com.weibreeze.argossh.ai.ProviderClient
 import com.weibreeze.argossh.ai.ProviderKind
+import com.weibreeze.argossh.ai.SettingsCollapse
 import com.weibreeze.argossh.ai.ProviderSettings
 import com.weibreeze.argossh.ai.ProviderValidation
 import com.weibreeze.argossh.ai.Skill
@@ -79,13 +85,64 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 
+/**
+ * Collapsible settings card, mirroring iOS GlassCard(collapseKey:):
+ * headline title row with chevron (down = expanded, rotated -90 =
+ * collapsed), whole title row tappable, collapsed card tappable
+ * anywhere, state persisted per section, first visit uses the
+ * section default. Card surface/spacing/blue accents unchanged.
+ */
 @Composable
-private fun SettingCard(title: String, content: @Composable () -> Unit) {
+private fun SettingCard(
+    title: String,
+    collapseKey: String,
+    defaultExpanded: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("settings_ui", android.content.Context.MODE_PRIVATE)
+    }
+    var expanded by remember(collapseKey) {
+        mutableStateOf(SettingsCollapse.resolve(
+            if (prefs.contains(SettingsCollapse.prefKey(collapseKey)))
+                prefs.getBoolean(SettingsCollapse.prefKey(collapseKey), defaultExpanded)
+            else null,
+            defaultExpanded))
+    }
+    fun toggle() {
+        expanded = !expanded
+        prefs.edit().putBoolean(SettingsCollapse.prefKey(collapseKey), expanded).apply()
+    }
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Spacer(Modifier.height(8.dp))
-            content()
+        Column(
+            Modifier
+                .then(if (!expanded) Modifier.clickable { toggle() } else Modifier)
+                .padding(horizontal = 14.dp, vertical = if (expanded) 14.dp else 10.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                    .clickable { toggle() },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    modifier = Modifier.weight(1f))
+                Text(
+                    "⌄", fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.rotate(if (expanded) 0f else -90f)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    content()
+                }
+            }
         }
     }
 }
@@ -339,7 +396,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("外观") {
+            SettingCard("外观", collapseKey = "appearance") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
                         .forEach { (value, label) ->
@@ -355,7 +412,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("AI 服务商") {
+            SettingCard("AI 服务商", collapseKey = "ai") {
                 ToggleLine("服务商删除保护（只防删除与备份覆盖，不防编辑）", settings.protectProviders) {
                     saveSettings(settings.copy(protectProviders = it))
                 }
@@ -364,9 +421,33 @@ fun SettingsScreen(
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 providerBook.providers.forEach { provider ->
+                    key(provider.id) {
                     val isActive = providerBook.active()?.id == provider.id
+                    // Each provider folds on its own (iOS style); first
+                    // visit only the active provider starts expanded.
+                    val uiPrefs = remember {
+                        context.getSharedPreferences(
+                            "settings_ui", android.content.Context.MODE_PRIVATE)
+                    }
+                    var providerExpanded by remember(provider.id) {
+                        mutableStateOf(SettingsCollapse.resolve(
+                            if (uiPrefs.contains(
+                                    SettingsCollapse.prefKey("provider.${provider.id}")))
+                                uiPrefs.getBoolean(
+                                    SettingsCollapse.prefKey("provider.${provider.id}"),
+                                    isActive)
+                            else null,
+                            isActive))
+                    }
+                    fun toggleProvider() {
+                        providerExpanded = !providerExpanded
+                        uiPrefs.edit().putBoolean(
+                            SettingsCollapse.prefKey("provider.${provider.id}"),
+                            providerExpanded).apply()
+                    }
                     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Row(Modifier.fillMaxWidth(),
+                        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                            .clickable { toggleProvider() },
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(provider.name.ifBlank { provider.kind.title },
@@ -374,10 +455,26 @@ fun SettingsScreen(
                                 Text(provider.baseUrl, fontSize = 12.sp, maxLines = 1,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (isActive && !providerExpanded) {
+                                Text("使用中", fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
                             TextButton(onClick = {
                                 editingProvider = provider; editingIsNew = false
                             }) { Text("编辑") }
+                            Text(
+                                "⌄", fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.rotate(
+                                    if (providerExpanded) 0f else -90f)
+                            )
                         }
+                        AnimatedVisibility(
+                            visible = providerExpanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
+                        ) {
+                        Column {
                         if (provider.models.isEmpty()) {
                             Text("暂无模型，编辑里同步或手动添加", fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -417,8 +514,11 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                        }
+                        }
                     }
                     HorizontalDivider()
+                    }
                 }
                 Text("添加服务商（预设）", fontSize = 13.sp,
                     fontWeight = FontWeight.Bold)
@@ -447,7 +547,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("聊天设置") {
+            SettingCard("聊天设置", collapseKey = "chatSettings", defaultExpanded = false) {
                 ToggleLine("启用温度", settings.temperatureEnabled) {
                     saveSettings(settings.copy(temperatureEnabled = it))
                 }
@@ -578,7 +678,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("名称与头像") {
+            SettingCard("名称与头像", collapseKey = "nameAvatar", defaultExpanded = false) {
                 val identityName = PersonaPrompt.nameFromMarkdown(
                     persona.firstOrNull { it.key == "IDENTITY.md" }?.content ?: "")
                 OutlinedTextField(settings.aiName,
@@ -600,7 +700,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("人格与规则") {
+            SettingCard("人格与规则", collapseKey = "persona", defaultExpanded = false) {
                 ToggleLine("删除保护（备份恢复跳过）", settings.protectPersona) {
                     saveSettings(settings.copy(protectPersona = it))
                 }
@@ -628,7 +728,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("记忆库") {
+            SettingCard("记忆库", collapseKey = "memory", defaultExpanded = false) {
                 ToggleLine("新聊天默认注入记忆", settings.memoryDefaultOn) {
                     saveSettings(settings.copy(memoryDefaultOn = it))
                 }
@@ -664,7 +764,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("技能") {
+            SettingCard("技能", collapseKey = "skills", defaultExpanded = false) {
                 ToggleLine("删除保护", settings.protectSkills) {
                     saveSettings(settings.copy(protectSkills = it))
                 }
@@ -695,7 +795,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("远程 MCP") {
+            SettingCard("远程 MCP", collapseKey = "mcp", defaultExpanded = false) {
                 ToggleLine("删除保护", settings.protectMcp) {
                     saveSettings(settings.copy(protectMcp = it))
                 }
@@ -749,7 +849,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("备份与恢复") {
+            SettingCard("备份与恢复", collapseKey = "backup", defaultExpanded = false) {
                 Text("逐项勾选类别（默认全选），导入只覆盖勾选且备份中存在的类别，" +
                     "缺项跳过不清空；删除保护开启的类别恢复时跳过，" +
                     "保护开关与（保护开启时）API Key 保留本机。旧版明文备份可兼容导入但会警示。",
@@ -785,7 +885,7 @@ fun SettingsScreen(
             }
         }
         item {
-            SettingCard("缓存与关于") {
+            SettingCard("缓存与关于", collapseKey = "storageAbout", defaultExpanded = false) {
                 OutlinedButton(onClick = {
                     executor.execute {
                         runCatching { context.cacheDir.deleteRecursively() }

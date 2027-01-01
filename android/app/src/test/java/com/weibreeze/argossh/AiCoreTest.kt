@@ -7,6 +7,10 @@ import com.weibreeze.argossh.ai.LimitedReader
 import com.weibreeze.argossh.ai.SensitiveAttachment
 import com.weibreeze.argossh.ai.WriteGuard
 import com.weibreeze.argossh.ai.BottomLock
+import com.weibreeze.argossh.ai.ChatMessage
+import com.weibreeze.argossh.ai.ChatRole
+import com.weibreeze.argossh.ai.SettingsCollapse
+import com.weibreeze.argossh.ai.messageSnapshots
 import com.weibreeze.argossh.ai.McpProtocol
 import com.weibreeze.argossh.ai.MemoryEntry
 import com.weibreeze.argossh.ai.PersonaDoc
@@ -54,6 +58,46 @@ class AiCoreTest {
         assertFalse("new chat pinned at top", lock.shouldScrollToBottom())
         lock.onOpenConversation()
         assertTrue("opening history lands at bottom", lock.shouldScrollToBottom())
+    }
+
+    @Test
+    fun messageSnapshotsExposeInPlaceStreamingMutations() {
+        // Regression: messages mutated in place were invisible to Compose,
+        // so sent/streamed bubbles only appeared after reopening history.
+        val assistant = ChatMessage(id = "a1", role = ChatRole.ASSISTANT, content = "")
+        val live = mutableListOf(
+            ChatMessage(id = "u1", role = ChatRole.USER, content = "你好"),
+            assistant
+        )
+        val before = messageSnapshots(live)
+        assertEquals(2, before.size)
+        assertEquals("", before[1].content)
+        assistant.content += "回复"
+        assistant.processNote = "思考中…"
+        // Old snapshot is frozen; re-taking exposes the mutation as an
+        // unequal bubble, which is what forces recomposition.
+        assertEquals("", before[1].content)
+        val after = messageSnapshots(live)
+        assertEquals("回复", after[1].content)
+        assertEquals("思考中…", after[1].processNote)
+        assertTrue(before[1] != after[1])
+        assertEquals(before[0], after[0])
+        // Appended messages appear in the next snapshot.
+        live += ChatMessage(id = "u2", role = ChatRole.USER, content = "再问")
+        assertEquals(3, messageSnapshots(live).size)
+    }
+
+    @Test
+    fun settingsCollapsePersistedStateWinsOverDefault() {
+        // First visit: section default (only active provider expanded).
+        assertTrue(SettingsCollapse.resolve(null, defaultExpanded = true))
+        assertFalse(SettingsCollapse.resolve(null, defaultExpanded = false))
+        // Persisted user choice wins either way.
+        assertTrue(SettingsCollapse.resolve(true, defaultExpanded = false))
+        assertFalse(SettingsCollapse.resolve(false, defaultExpanded = true))
+        assertEquals("settingsSectionExpanded.ai", SettingsCollapse.prefKey("ai"))
+        assertEquals("settingsSectionExpanded.provider.p1",
+            SettingsCollapse.prefKey("provider.p1"))
     }
 
     @Test

@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -81,6 +82,7 @@ import com.weibreeze.argossh.ai.McpClient
 import com.weibreeze.argossh.ai.OpenAiClient
 import com.weibreeze.argossh.ai.PersonaPrompt
 import com.weibreeze.argossh.ai.Redactor
+import com.weibreeze.argossh.ai.messageSnapshots
 import com.weibreeze.argossh.ai.SecretCollector
 import com.weibreeze.argossh.ai.StopToken
 import com.weibreeze.argossh.ai.ToolCall
@@ -121,13 +123,16 @@ fun AiChatScreen(
     val context = LocalContext.current
     val executor = remember { Executors.newCachedThreadPool() }
     var loadError by remember { mutableStateOf<String?>(null) }
+    // neverEqualPolicy: conversations/messages are mutated in place, so a
+    // copied list compares equal to the old one and Compose would skip
+    // recomposition (sent messages only appeared after reopening history).
     var conversations by remember {
         mutableStateOf(try {
             aiStore.loadConversations()
         } catch (error: Exception) {
             loadError = error.message
             mutableListOf()
-        })
+        }, neverEqualPolicy())
     }
     var currentId by remember { mutableStateOf<String?>(null) }
     var showHistory by remember { mutableStateOf(conversations.isEmpty()) }
@@ -259,7 +264,7 @@ fun AiChatScreen(
             .onFailure { onNotice(it.message ?: "聊天保存失败") }
     }
 
-    fun newConversation(serverId: String?) {
+    fun newConversation(serverId: String?): Conversation {
         val conv = Conversation(
             id = UUID.randomUUID().toString(),
             title = "新聊天",
@@ -272,6 +277,7 @@ fun AiChatScreen(
         showHistory = false
         lock.onNewChat()
         persist()
+        return conv
     }
 
     val attachmentPicker = rememberLauncherForActivityResult(
@@ -347,6 +353,12 @@ fun AiChatScreen(
         }
     }
     val messageCount = current?.messages?.size ?: 0
+    // Render copies, re-taken whenever a message is appended/removed
+    // (messageCount) or streaming mutates content in place (streamTick);
+    // the live MutableList and plain-var fields are invisible to Compose.
+    val visibleMessages = remember(currentId, streamTick, messageCount) {
+        messageSnapshots(current?.messages ?: emptyList())
+    }
     LaunchedEffect(messageCount, streamTick, currentId) {
         if (messageCount > 0 && lock.shouldScrollToBottom()) {
             programmaticScroll.set(true)
@@ -516,7 +528,6 @@ fun AiChatScreen(
     }
 
     fun send() {
-        val conv = current ?: run { newConversation(null); return }
         val text = input.trim()
         if (text.isEmpty() && pendingAttachments.isEmpty()) return
         if (streaming) return
@@ -548,6 +559,9 @@ fun AiChatScreen(
             return
         }
         val skill = freshSkills.firstOrNull { it.id == selectedSkillId && it.enabled }
+        // No open conversation: create one and send into it in the same
+        // tap instead of silently swallowing the prompt.
+        val conv = current ?: newConversation(null)
         if (skill != null && !plan) conv.mcpLockedSkillId = skill.id
         val userMessage = ChatMessage(
             id = UUID.randomUUID().toString(), role = ChatRole.USER,
@@ -561,6 +575,9 @@ fun AiChatScreen(
             id = UUID.randomUUID().toString(), role = ChatRole.ASSISTANT, content = "")
         conv.messages += assistant
         conversations = conversations.toMutableList()
+        // Force the render snapshot + bottom-lock effect to re-take now,
+        // so the user bubble is on screen before the first delta.
+        streamTick++
         streaming = true
         lock.onStreamStart()
         persist()
@@ -816,7 +833,7 @@ fun AiChatScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (current.messages.isEmpty()) item(key = "welcome") {
+                if (visibleMessages.isEmpty()) item(key = "welcome") {
                     Column(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
@@ -833,7 +850,7 @@ fun AiChatScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                items(current.messages, key = { it.id }) { msg ->
+                items(visibleMessages, key = { it.id }) { msg ->
                     MessageBubble(
                         msg = msg,
                         aiName = resolvedAiName,

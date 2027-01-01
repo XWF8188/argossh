@@ -111,6 +111,33 @@ data class AiSettings(
 }
 
 /**
+ * Immutable render snapshots of a conversation's messages.
+ *
+ * ChatMessage content/processNote are plain vars mutated in place while
+ * streaming, and Conversation.messages is a plain MutableList: Compose
+ * cannot observe either, and a copied conversations list compares equal
+ * to the old one (same mutated elements), so the LazyColumn was skipped
+ * and sent/streamed messages never appeared until the conversation was
+ * reopened from history. The UI renders these copies instead, re-taken
+ * on every stream tick / message-count change, so each delta produces a
+ * new list whose changed bubble compares unequal and recomposes.
+ */
+fun messageSnapshots(messages: List<ChatMessage>): List<ChatMessage> =
+    messages.map { it.copy() }
+
+/**
+ * Settings section collapse state (iOS GlassCard collapseKey behaviour):
+ * persisted per section, first visit falls back to the section default.
+ * Provider sub-cards use key "provider.<id>" with default = is active,
+ * so only the current provider starts expanded.
+ */
+object SettingsCollapse {
+    fun prefKey(section: String): String = "settingsSectionExpanded.$section"
+    fun resolve(saved: Boolean?, defaultExpanded: Boolean): Boolean =
+        saved ?: defaultExpanded
+}
+
+/**
  * Bottom-lock state machine (iOS v1.0.14 settled behaviour):
  * - streaming and final output are locked to the bottom;
  * - the user may scroll up during streaming, which pauses following;
