@@ -184,22 +184,18 @@ final class AIStore: ObservableObject {
         let generation = self.saveGeneration
         let writeLock = self.saveWriteLock
         let inFlight = self.saveWriteInFlight
-        // 每份写各自保活：并发 flush 不共用 keeper，
-        // 先写完的一份 end 不误杀后一份的后台时间。
-        let keeper = BackgroundTaskKeeper()
-        keeper.begin(name: "argossh.ai.save.flush")
+        // 不为每份合并写申请后台保活：beginBackgroundTask 是
+        // UIKit 同步 IPC，高频合并写逐份调用会在主线程堵住
+        // （CI 置顶测试同步死锁超 1 分钟被剔除即此路径）；
+        // 进后台的保活由 flushPendingSave 的 flushKeeper 承担。
         saveQueue.async {
             Self.writeSaveSnapshot(snapshot, to: defaults,
                                    generation: generation,
                                    writeLock: writeLock)
-            // 写完立即清在途标记，不等主线程回调、也不被
-            // keeper.end()（UIKit 调用）挡在前面：标记只
+            // 写完立即清在途标记，不等主线程回调：标记只
             // 表示写本身在途，数据落达即清，名实一致。
             inFlight.set(false)
             Task { @MainActor [weak self] in
-                // keeper 在主线程 end，不占用串行写队列，
-                // 续写不被 UIKit 调用堵在队列后面。
-                keeper.end()
                 guard let self else { return }
                 // 不在此清在途标记：写线程已清；期间主线程
                 // 可能已启动下一份写，清标记会误清新写。

@@ -72,7 +72,7 @@ extension L10n {
         "deploy.certificateOpenTerminal": ["进终端填入", "進終端填入", "Open Terminal and fill in", "ターミナルを開いて入力", "터미널 열고 입력", "Terminal öffnen und eintragen", "Ouvrir le terminal et saisir", "Abrir terminal y escribir"],
         "deploy.hy2PortHopping": ["HY2 端口跳跃 hyjpt", "HY2 連接埠跳躍 hyjpt", "HY2 port hopping hyjpt", "HY2 ポートホッピング hyjpt", "HY2 포트 호핑 hyjpt", "HY2-Port-Hopping hyjpt", "Saut de port HY2 hyjpt", "Salto de puertos HY2 hyjpt"],
         "deploy.hy2Placeholder": ["如 20000:30000", "如 20000:30000", "e.g. 20000:30000", "例：20000:30000", "예: 20000:30000", "z. B. 20000:30000", "ex. 20000:30000", "p. ej. 20000:30000"],
-        "deploy.exportIppz": ["配置导出 ippz", "設定匯出 ippz", "Config export ippz", "設定エクスポート ippz", "설정 내보내기 ippz", "Konfig-Export ippz", "Export de config ippz", "Exportación de config. ippz"],
+        "deploy.exportIppz": ["双栈IP导出 ippz", "雙棧IP匯出 ippz", "Dual-stack IP export ippz", "デュアルスタックIPエクスポート ippz", "듀얼 스택 IP 내보내기 ippz", "Dual-Stack-IP-Export ippz", "Export IP double pile ippz", "Exportación IP de doble pila ippz"],
         "deploy.auto": ["自动", "自動", "Auto", "自動", "자동", "Automatisch", "Auto", "Automático"],
         "deploy.exportIPv4": ["导出 IPv4", "匯出 IPv4", "Export IPv4", "IPv4 をエクスポート", "IPv4 내보내기", "IPv4 exportieren", "Exporter IPv4", "Exportar IPv4"],
         "deploy.exportIPv6": ["导出 IPv6", "匯出 IPv6", "Export IPv6", "IPv6 をエクスポート", "IPv6 내보내기", "IPv6 exportieren", "Exporter IPv6", "Exportar IPv6"],
