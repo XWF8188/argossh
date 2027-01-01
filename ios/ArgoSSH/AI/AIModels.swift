@@ -296,6 +296,20 @@ enum AIProcessGroupLogic {
 enum AIScrollBottomLogic {
     static let showThreshold: Double = 90
     static let hideThreshold: Double = 30
+
+    static func isNearBottom(distanceFromBottom: Double, wasNearBottom: Bool) -> Bool {
+        if distanceFromBottom <= hideThreshold { return true }
+        if distanceFromBottom >= showThreshold { return false }
+        return wasNearBottom
+    }
+
+    static func showsBackToBottomButton(distanceFromBottom: Double, wasNearBottom: Bool,
+                                        isGenerating: Bool = false,
+                                        isScrollActive: Bool = true) -> Bool {
+        if isGenerating || !isScrollActive { return false }
+        return !isNearBottom(distanceFromBottom: distanceFromBottom, wasNearBottom: wasNearBottom)
+    }
+
     /// 流式跟随开关（v1.0.13 口径）：只有用户本人滚动
     /// （拖动/惯性）才改变跟随状态——上滑离底超过
     /// hideThreshold 即停跟随，滑回以内恢复。程序自动
