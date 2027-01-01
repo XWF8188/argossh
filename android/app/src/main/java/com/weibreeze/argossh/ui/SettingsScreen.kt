@@ -568,7 +568,7 @@ fun SettingsScreen(
                     }
                 }) { Text("清理缓存") }
                 Spacer(Modifier.height(8.dp))
-                Text("ArgoSSH Android v0.2.0（versionCode 2）")
+                Text("ArgoSSH Android v1.0.15（versionCode 3）")
                 Text("全量复刻 iOS：服务器/部署/AI 聊天/终端/备份。" +
                     "Android 10（API 29）及以上，未真机验证。",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -738,7 +738,7 @@ object McpProtocol {
         """{"jsonrpc":"2.0","id":$id,"method":${jsonString(method)},"params":$paramsJson}"""
 
     fun initializeParams(): String =
-        """{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ArgoSSH Android","version":"0.2.0"}}"""
+        """{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ArgoSSH Android","version":"1.0.15"}}"""
 
     fun callParams(tool: String, argumentsJson: String): String =
         """{"name":${jsonString(tool)},"arguments":${argumentsJson.ifBlank { "{}" }}}"""

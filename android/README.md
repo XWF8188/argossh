@@ -1,7 +1,7 @@
 # ArgoSSH Android
 
 ArgoSSH 的 Android 原生版（Kotlin + Jetpack Compose），与 `ios/`、`windows/`
-并列，版号独立（现 v0.2.0）。2027-01-01 起由技术验证版扩为全量复刻 iOS，
+并列，与 iOS 同版号同步发版（现 v1.0.15，同一 Release 下载 IPA+APK）。2027-01-01 起由技术验证版扩为全量复刻 iOS，
 含 AI 聊天全套修复。**尚未真机验证，未构建交付安装包。**
 
 ## 系统要求

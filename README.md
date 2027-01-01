@@ -73,11 +73,11 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 
 ## 下载与安装
 
-到 [Releases](https://github.com/XWF8188/argossh/releases) 下载，两端版本独立：
+到 [Releases](https://github.com/XWF8188/argossh/releases) 下载，双端同版号、同一 Release：
 
 - **iOS v1.0.15**：`ArgoSSH-v1.0.15-unsigned.ipa`，未签名 IPA，需用你自己的
   证书签名后安装，最低系统 iOS 26。
-- **Android v0.2.0**：`ArgoSSH-Android-v0.2.0.apk`，正式签名 APK 直接安装，
+- **Android v1.0.15**：`ArgoSSH-Android-v1.0.15.apk`（与 iOS 同版号，同一 Release 下载），正式签名 APK 直接安装，
   最低系统 Android 10。源码在 `android/` 目录（Kotlin + Jetpack Compose）。
 
 仓库里另有 `windows/` 目录的 Windows 版（Tauri），可自行编译使用。
