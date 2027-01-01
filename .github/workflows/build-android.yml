@@ -27,7 +27,21 @@ jobs:
       - name: Install SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" || true
+          if ! "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"; then
+            echo "sdkmanager channel lacks android-37, falling back to direct zips"
+            curl -fsSL https://dl.google.com/android/repository/platform-37.0_r02.zip -o /tmp/platform.zip
+            mkdir -p "$ANDROID_HOME/platforms"
+            unzip -q -o /tmp/platform.zip -d "$ANDROID_HOME/platforms"
+            curl -fsSL https://dl.google.com/android/repository/build-tools_r37_linux.zip -o /tmp/build-tools.zip
+            mkdir -p /tmp/bt "$ANDROID_HOME/build-tools/37.0.0"
+            unzip -q -o /tmp/build-tools.zip -d /tmp/bt
+            cp -r /tmp/bt/android-37.0/. "$ANDROID_HOME/build-tools/37.0.0/"
+          fi
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            cp -r "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
