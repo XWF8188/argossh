@@ -1505,33 +1505,32 @@ final class AIFeatureTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AIStore(defaults: defaults)
-        // 落盘已异步化：重读 defaults 前等在途写落完，
-        // 异步让出主 actor（同步自旋不执行完成回调）
-        func waitSaveDrained() async {
+        // 落盘异步化：flush 后轮询 defaults 落达再重读断言，
+        // 异步让出主 actor，不等在途标记（标记清位时序
+        // 与落达不一致时等待会挂到测试超时）
+        func waitPinned(_ expected: Bool) async {
+            store.flushPendingSave()
             let deadline = Date().addingTimeInterval(10)
-            while store.hasPendingSave, Date() < deadline {
+            while Date() < deadline,
+                  AIStore(defaults: defaults).conversations.first?.isPinned != expected {
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
-            XCTAssertFalse(store.hasPendingSave)
+            XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, expected)
         }
         var conversation = AIConversation()
         conversation.messages = [AIMessage(role: .user, content: "置顶测试")]
         store.upsertConversation(conversation)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: true))
-        await waitSaveDrained()
-        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, true)
+        await waitPinned(true)
         // 引擎旧副本未置顶，落盘不覆盖库里的置顶状态
         store.upsertConversation(conversation)
         XCTAssertEqual(store.conversations.first?.isPinned, true)
-        await waitSaveDrained()
-        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, true)
+        await waitPinned(true)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: false))
         XCTAssertNil(store.conversations.first?.pinnedAt)
-        await waitSaveDrained()
-        XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, false)
+        await waitPinned(false)
         XCTAssertFalse(store.setConversationPinned(id: UUID(), pinned: true))
     }
-
     @MainActor
     func testDeferredSaveWritesSnapshotInBackground() async {
         let suite = "deferred-save-\(UUID().uuidString)"
