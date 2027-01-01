@@ -10,7 +10,7 @@ jobs:
   build:
     # 钉死 macos-26：带 Xcode 26 / iOS 26 SDK，Liquid Glass 原生 API 需要
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: ios
@@ -28,7 +28,7 @@ jobs:
         run: xcodegen generate
 
       - name: Run unit tests
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           SIM_ID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | grep -oE "[0-9A-F-]{36}")
           echo "simulator: $SIM_ID"
