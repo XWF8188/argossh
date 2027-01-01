@@ -1,6 +1,7 @@
 package com.weibreeze.argossh.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,8 +103,16 @@ fun TerminalScreen(
         onDispose { handleRef.get()?.close() }
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row(Modifier.fillMaxWidth()) {
+    Column(
+        Modifier.fillMaxSize().padding(
+            horizontal = GlassTokens.pagePadding, vertical = 10.dp
+        )
+    ) {
+        GlassBar(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
             OutlinedButton(onClick = onBack) { Text("返回") }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
@@ -125,8 +134,9 @@ fun TerminalScreen(
                 Button(onClick = { connect() }, enabled = !connecting) { Text("连接") }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row {
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
             listOf("ls -la", "df -h", "free -m", "ss -tlnp", "systemctl status ssh --no-pager")
                 .forEach { snippet ->
                     FilterChip(
@@ -144,12 +154,19 @@ fun TerminalScreen(
             fontSize = 13.sp,
             color = Color(0xFFE6EDF3),
             modifier = Modifier.weight(1f).fillMaxWidth()
-                .background(Color(0xFF0D1117))
-                .padding(10.dp)
+                .glassSurface(
+                    GlassTokens.cardShape, GlassLevel.INSET,
+                    tint = Color(0xFF0D1117)
+                )
+                .padding(14.dp)
                 .verticalScroll(scrollState)
         )
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(10.dp))
+        GlassBar(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.Bottom
+        ) {
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
@@ -177,6 +194,7 @@ fun TerminalScreen(
                     handleRef.get()?.send("\u0003")
                 }, enabled = connected) { Text("Ctrl+C") }
             }
+        }
         }
     }
 }

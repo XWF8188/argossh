@@ -114,18 +114,27 @@ private fun SettingCard(
         expanded = !expanded
         prefs.edit().putBoolean(SettingsCollapse.prefKey(collapseKey), expanded).apply()
     }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+    GlassCard(
+        modifier = Modifier.padding(
+            horizontal = GlassTokens.pagePadding,
+            vertical = GlassTokens.cardGap / 2
+        ),
+        contentPadding = 0.dp
+    ) {
         Column(
             Modifier
                 .then(if (!expanded) Modifier.clickable { toggle() } else Modifier)
-                .padding(horizontal = 14.dp, vertical = if (expanded) 14.dp else 10.dp)
+                .padding(
+                    horizontal = GlassTokens.cardPadding,
+                    vertical = if (expanded) GlassTokens.cardPadding else 12.dp
+                )
         ) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 32.dp)
                     .clickable { toggle() },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                Text(title, style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f))
                 Text(
                     "⌄", fontSize = 16.sp, fontWeight = FontWeight.Bold,
@@ -139,7 +148,7 @@ private fun SettingCard(
                 exit = shrinkVertically()
             ) {
                 Column {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(GlassTokens.rowGap))
                     content()
                 }
             }
@@ -149,8 +158,12 @@ private fun SettingCard(
 
 @Composable
 private fun ToggleLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
@@ -445,8 +458,12 @@ fun SettingsScreen(
                             SettingsCollapse.prefKey("provider.${provider.id}"),
                             providerExpanded).apply()
                     }
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                            .glassSurface(GlassTokens.insetShape, GlassLevel.INSET)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
                             .clickable { toggleProvider() },
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -482,6 +499,15 @@ fun SettingsScreen(
                         provider.models.forEach { model ->
                             val selected = isActive && provider.selectedModel == model
                             Row(Modifier.fillMaxWidth()
+                                .clip(GlassTokens.insetShape)
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                            .copy(alpha = 0.14f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
                                 .clickable {
                                     if (!provider.canActivate) {
                                         onNotice("该服务商协议尚未接入" +
@@ -492,7 +518,7 @@ fun SettingsScreen(
                                             "已切换到 ${provider.name} / $model")
                                     }
                                 }
-                                .padding(vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (selected) "◉" else "○",
                                     color = if (selected)
@@ -517,9 +543,9 @@ fun SettingsScreen(
                         }
                         }
                     }
-                    HorizontalDivider()
                     }
                 }
+                Spacer(Modifier.height(GlassTokens.rowGap))
                 Text("添加服务商（预设）", fontSize = 13.sp,
                     fontWeight = FontWeight.Bold)
                 ProviderKind.entries.chunked(4).forEach { row ->

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,7 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Typography
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,10 +65,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -174,12 +180,56 @@ fun ArgoSshApp() {
         "light" -> false
         else -> systemDark
     }
+    // Liquid glass: translucent surface tiers over the glow background,
+    // blue accents and background glow unchanged.
     val scheme = if (dark) {
-        darkColorScheme(primary = AccentDark, secondary = Accent2)
+        darkColorScheme(
+            primary = AccentDark, secondary = Accent2,
+            background = Color(0xFF101018),
+            surface = Color(0xFF23232E),
+            surfaceVariant = Color(0xFF2C2C38),
+            surfaceContainer = Color(0xFF262633),
+            surfaceContainerHigh = Color(0xFF2E2E3C),
+            surfaceContainerHighest = Color(0xFF363646),
+            outline = Color.White.copy(alpha = 0.28f),
+            outlineVariant = Color.White.copy(alpha = 0.16f),
+            primaryContainer = AccentDark.copy(alpha = 0.22f),
+            secondaryContainer = Accent2.copy(alpha = 0.18f)
+        )
     } else {
-        lightColorScheme(primary = Accent, secondary = Accent2)
+        lightColorScheme(
+            primary = Accent, secondary = Accent2,
+            background = Color(0xFFF2F2F7),
+            surface = Color(0xFFFFFFFF),
+            surfaceVariant = Color(0xFFE9E9F2),
+            surfaceContainer = Color(0xFFF7F7FC),
+            surfaceContainerHigh = Color(0xFFFFFFFF),
+            surfaceContainerHighest = Color(0xFFFFFFFF),
+            outline = Color.Black.copy(alpha = 0.22f),
+            outlineVariant = Color.Black.copy(alpha = 0.12f),
+            primaryContainer = Accent.copy(alpha = 0.14f),
+            secondaryContainer = Accent2.copy(alpha = 0.12f)
+        )
     }
-    MaterialTheme(colorScheme = scheme) {
+    MaterialTheme(
+        colorScheme = scheme,
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(10.dp),
+            small = RoundedCornerShape(14.dp),
+            medium = RoundedCornerShape(16.dp),
+            large = RoundedCornerShape(22.dp),
+            extraLarge = RoundedCornerShape(28.dp)
+        ),
+        typography = Typography(
+            headlineMedium = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold),
+            titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+            titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+            bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+            bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
+            labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        )
+    ) {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 settingsLoadError?.let { error ->
@@ -203,6 +253,9 @@ private fun ArgoSshRoot(
     onSettingsChanged: (AiSettings) -> Unit
 ) {
     var terminalPrefill by remember { mutableStateOf<String?>(null) }
+    // Terminal is a bottom-tab entry of its own; only the deploy-page
+    // entry returns to deploy, the tab entry returns to hosts.
+    var terminalFromDeploy by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val executor = remember { Executors.newFixedThreadPool(2) }
     // Probes run one at a time so host-key prompts can never pile up.
@@ -391,22 +444,38 @@ private fun ArgoSshRoot(
     }
 
     BackHandler(enabled = screen in listOf(Screen.DEPLOY, Screen.EDIT, Screen.TERMINAL)) {
-        screen = if (screen == Screen.TERMINAL) Screen.DEPLOY else Screen.SERVERS
+        screen = if (screen == Screen.TERMINAL && terminalFromDeploy) {
+            Screen.DEPLOY
+        } else {
+            Screen.SERVERS
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        BackgroundGlow.copy(alpha = 0.14f),
-                        MaterialTheme.colorScheme.background,
-                        BackgroundGlow2.copy(alpha = 0.10f)
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Original purple/blue glow, softened into two orbs so the
+        // translucent glass cards have something to frost over.
+        Box(
+            Modifier.size(420.dp).offset(x = (-140).dp, y = (-160).dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(BackgroundGlow.copy(alpha = 0.34f), Color.Transparent)
                     )
                 )
-            )
-    ) {
+        )
+        Box(
+            Modifier.size(460.dp).offset(x = 160.dp, y = 420.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(BackgroundGlow2.copy(alpha = 0.28f), Color.Transparent)
+                    )
+                )
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -416,11 +485,11 @@ private fun ArgoSshRoot(
         ) {
             Header(
                 title = when (screen) {
-                    Screen.SERVERS -> "ArgoSSH"
+                    Screen.SERVERS -> "服务器"
                     Screen.DEPLOY ->
                         servers.firstOrNull { it.id == selectedId }?.displayName ?: "部署"
                     Screen.EDIT -> if (editingId == null) "添加服务器" else "编辑服务器"
-                    Screen.AI -> "AI 聊天"
+                    Screen.AI -> "会话"
                     Screen.SETTINGS -> "设置"
                     Screen.TERMINAL -> "终端"
                 },
@@ -432,24 +501,37 @@ private fun ArgoSshRoot(
                     Screen.SETTINGS -> "服务商 · 人格 · 记忆 · 技能/MCP · 备份"
                     Screen.TERMINAL -> "SSH 交互终端"
                 },
-                showBack = screen in listOf(Screen.DEPLOY, Screen.EDIT, Screen.TERMINAL),
+                showBack = screen in listOf(Screen.DEPLOY, Screen.EDIT) ||
+                    (screen == Screen.TERMINAL && terminalFromDeploy),
                 onBack = {
-                    screen = if (screen == Screen.TERMINAL) Screen.DEPLOY else Screen.SERVERS
+                    screen = if (screen == Screen.TERMINAL && terminalFromDeploy) {
+                        Screen.DEPLOY
+                    } else {
+                        Screen.SERVERS
+                    }
                 }
             )
             if (notice.isNotEmpty()) {
-                Text(
-                    notice,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = GlassTokens.pagePadding, vertical = 4.dp)
+                        .glassSurface(GlassTokens.insetShape, GlassLevel.INSET)
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Text(notice, color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
             }
             store.lastLoadError?.let { loadError ->
-                Text(
-                    loadError,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = GlassTokens.pagePadding, vertical = 4.dp)
+                        .glassSurface(GlassTokens.insetShape, GlassLevel.INSET)
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Text(loadError, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
             }
             interrupted?.let { (serverId, title) ->
                 if (runningTitle == null) {
@@ -622,6 +704,7 @@ private fun ArgoSshRoot(
                             onNotice = { notice = it },
                             onOpenTerminal = { prefill ->
                                 terminalPrefill = prefill
+                                terminalFromDeploy = true
                                 screen = Screen.TERMINAL
                             }
                         )
@@ -654,7 +737,71 @@ private fun ArgoSshRoot(
                 Screen.TERMINAL -> {
                     val server = servers.firstOrNull { it.id == selectedId }
                     if (server == null) {
-                        Text("服务器不存在", modifier = Modifier.padding(16.dp))
+                        Column(
+                            Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            SectionCard("选择服务器打开终端") {
+                                if (servers.isEmpty()) {
+                                    Text(
+                                        "还没有服务器。先到「服务器」添加一台，" +
+                                            "再回来打开终端。",
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(onClick = { screen = Screen.SERVERS }) {
+                                        Text("去添加服务器")
+                                    }
+                                } else {
+                                    servers.forEach { candidate ->
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .padding(vertical = 4.dp)
+                                                .glassSurface(
+                                                    GlassTokens.insetShape,
+                                                    GlassLevel.INSET
+                                                )
+                                                .clickable {
+                                                    selectedId = candidate.id
+                                                    terminalPrefill = null
+                                                }
+                                                .padding(
+                                                    horizontal = 14.dp,
+                                                    vertical = 12.dp
+                                                ),
+                                            verticalAlignment =
+                                                Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    candidate.displayName,
+                                                    style = MaterialTheme
+                                                        .typography.titleMedium
+                                                )
+                                                Text(
+                                                    "${candidate.username}@" +
+                                                        "${candidate.host}:" +
+                                                        "${candidate.port}",
+                                                    style = MaterialTheme
+                                                        .typography.bodySmall,
+                                                    color = MaterialTheme
+                                                        .colorScheme
+                                                        .onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                "打开 ›",
+                                                color = MaterialTheme
+                                                    .colorScheme.primary,
+                                                style = MaterialTheme
+                                                    .typography.labelLarge
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         key(server.id + (terminalPrefill ?: "")) {
                             TerminalScreen(
@@ -662,7 +809,13 @@ private fun ArgoSshRoot(
                                 store = store,
                                 newSshService = { newSshService() },
                                 prefillCommand = terminalPrefill,
-                                onBack = { screen = Screen.DEPLOY },
+                                onBack = {
+                                    screen = if (terminalFromDeploy) {
+                                        Screen.DEPLOY
+                                    } else {
+                                        Screen.SERVERS
+                                    }
+                                },
                                 onNotice = { notice = it }
                             )
                         }
@@ -690,22 +843,59 @@ private fun ArgoSshRoot(
                     )
                 }
             }
-            // Bottom three tabs: servers / AI chat / settings.
-            if (screen in listOf(Screen.SERVERS, Screen.AI, Screen.SETTINGS)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+            // Bottom four entries in a floating glass bar:
+            // terminal / servers / sessions / settings.
+            if (screen in listOf(
+                    Screen.TERMINAL, Screen.SERVERS, Screen.AI, Screen.SETTINGS
+                )
+            ) {
+                GlassBar(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = GlassTokens.pagePadding, vertical = 10.dp)
                 ) {
-                    listOf(
-                        Screen.SERVERS to "🖥 服务器",
-                        Screen.AI to "💬 AI 聊天",
-                        Screen.SETTINGS to "⚙ 设置"
-                    ).forEach { (tab, label) ->
-                        FilterChip(
-                            selected = screen == tab,
-                            onClick = { screen = tab },
-                            label = { Text(label) }
-                        )
+                    Row(
+                        Modifier.fillMaxWidth().padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        listOf(
+                            Screen.TERMINAL to "⌨ 终端",
+                            Screen.SERVERS to "🖥 服务器",
+                            Screen.AI to "💬 会话",
+                            Screen.SETTINGS to "⚙ 设置"
+                        ).forEach { (tab, label) ->
+                            val selected = screen == tab
+                            Box(
+                                Modifier.weight(1f)
+                                    .clip(GlassTokens.pillShape)
+                                    .background(
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                                .copy(alpha = 0.18f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .clickable {
+                                        if (tab == Screen.TERMINAL) {
+                                            terminalFromDeploy = false
+                                            terminalPrefill = null
+                                        }
+                                        screen = tab
+                                    }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -796,18 +986,29 @@ private fun Header(title: String, subtitle: String, showBack: Boolean, onBack: (
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = GlassTokens.pagePadding, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (showBack) {
-            TextButton(onClick = onBack) { Text("‹ 返回") }
+            Box(
+                Modifier.glassSurface(GlassTokens.pillShape, GlassLevel.INSET)
+                    .clickable { onBack() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    "‹ 返回",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
         Column {
-            Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.headlineMedium)
             Text(
                 subtitle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp
+                style = MaterialTheme.typography.bodySmall
             )
         }
     }
@@ -815,20 +1016,15 @@ private fun Header(title: String, subtitle: String, showBack: Boolean, onBack: (
 
 @Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    GlassCard(
+        modifier = Modifier.padding(
+            horizontal = GlassTokens.pagePadding,
+            vertical = GlassTokens.cardGap / 2
         )
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Spacer(Modifier.height(10.dp))
-            content()
-        }
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(GlassTokens.rowGap))
+        content()
     }
 }
 
@@ -1223,7 +1419,13 @@ private fun DeployScreen(
 
         SectionCard("协议（端口留空为随机）") {
             listOf("Xray", "Sing-box").forEach { group ->
-                Text(group, fontWeight = FontWeight.Bold)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .glassSurface(GlassTokens.insetShape, GlassLevel.INSET)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                Text(group, style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
                 ProtocolCatalog.all.filter { it.group == group }.forEach { option ->
                     val state = config.state(option.variable)
                     val naiveBlocked = option.variable == "nvpt" && !config.alns
@@ -1237,7 +1439,7 @@ private fun DeployScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 3.dp)
+                            .padding(vertical = 5.dp)
                             .alpha(if (argoLocked || naiveBlocked) 0.45f else 1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1288,7 +1490,8 @@ private fun DeployScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
 

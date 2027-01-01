@@ -767,8 +767,12 @@ fun AiChatScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
+        GlassBar(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = GlassTokens.pagePadding, vertical = 6.dp)
+        ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = { showHistory = !showHistory }) {
@@ -790,6 +794,7 @@ fun AiChatScreen(
             )
             Spacer(Modifier.width(6.dp))
             OutlinedButton(onClick = { newConversation(current?.serverId) }) { Text("新聊天") }
+        }
         }
 
         if (showHistory) {
@@ -830,15 +835,14 @@ fun AiChatScreen(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = GlassTokens.pagePadding),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (visibleMessages.isEmpty()) item(key = "welcome") {
                     Column(
                         Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(12.dp)
+                            .glassSurface(GlassTokens.cardShape, GlassLevel.CARD)
+                            .padding(GlassTokens.cardPadding)
                     ) {
                         Text("你好，我是 ArgoSSH AI 助手", fontWeight = FontWeight.Bold)
                         Text(
@@ -910,9 +914,12 @@ fun AiChatScreen(
                 )
             }
         }
+        GlassBar(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = GlassTokens.pagePadding, vertical = 8.dp)
+        ) {
         Row(
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             OutlinedButton(onClick = {
@@ -932,6 +939,7 @@ fun AiChatScreen(
             } else {
                 Button(onClick = { send() }, enabled = current != null) { Text("发送") }
             }
+        }
         }
     }
 
@@ -1064,7 +1072,7 @@ private fun HistoryList(
         ).forEach { map.getOrPut(it.serverId) { mutableListOf() } += it }
         map
     }
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(horizontal = 12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(horizontal = GlassTokens.pagePadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = { onNew(null) }) { Text("＋单独聊天") }
@@ -1089,7 +1097,9 @@ private fun HistoryList(
             if (title !in collapsed) {
                 items(list, key = { it.id }) { conv ->
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        Modifier.fillMaxWidth()
+                            .glassSurface(GlassTokens.insetShape, GlassLevel.INSET)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -1139,13 +1149,17 @@ private fun MessageBubble(
         Column(
             Modifier.widthIn(max = 560.dp)
                 .padding(horizontal = 6.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (isUser) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    else MaterialTheme.colorScheme.surfaceVariant
+                .glassSurface(
+                    GlassTokens.bubbleShape,
+                    GlassLevel.CARD,
+                    tint = if (isUser) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
                 )
                 .combinedClickable(onClick = {}, onLongClick = onLongPress)
-                .padding(10.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp)
         ) {
             Text(if (isUser) userName else aiName,
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
@@ -1241,8 +1255,8 @@ private fun MarkdownText(text: String) {
                 Text(block.trimEnd(),
                     fontFamily = FontFamily.Monospace, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.06f),
-                            RoundedCornerShape(8.dp)).padding(8.dp))
+                        .glassSurface(GlassTokens.insetShape, GlassLevel.INSET)
+                        .padding(10.dp))
             } else {
                 block.lines().forEach { line ->
                     when {
