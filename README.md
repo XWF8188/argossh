@@ -1,6 +1,6 @@
 # ArgoSSH
 
-ArgoSSH 是一款 iOS 上的 SSH 部署与服务器管理 App：把 VPS 的 SSH 信息存进
+ArgoSSH 是一款 iOS / Android 上的 SSH 部署与服务器管理 App：把 VPS 的 SSH 信息存进
 App，选好协议和参数，点一下就通过 SSH 在服务器上执行
 [argosbx](https://github.com/yonggekkk/argosbx) 部署脚本，日志实时看，
 节点链接直接复制；还能在 App 里和 AI 聊天、让 AI 帮你巡检服务器，
@@ -73,9 +73,12 @@ App 本身不包含 argosbx 的脚本代码，部署时由服务器拉取官方�
 
 ## 下载与安装
 
-到 [Releases](https://github.com/XWF8188/argossh/releases) 下载
-`ArgoSSH-v1.0.15-unsigned.ipa`。这是未签名 IPA，需用你自己的证书签名后安装。
-最低系统 iOS 26。
+到 [Releases](https://github.com/XWF8188/argossh/releases) 下载，两端版本独立：
+
+- **iOS v1.0.15**：`ArgoSSH-v1.0.15-unsigned.ipa`，未签名 IPA，需用你自己的
+  证书签名后安装，最低系统 iOS 26。
+- **Android v0.2.0**：`ArgoSSH-Android-v0.2.0.apk`，正式签名 APK 直接安装，
+  最低系统 Android 10。源码在 `android/` 目录（Kotlin + Jetpack Compose）。
 
 仓库里另有 `windows/` 目录的 Windows 版（Tauri），可自行编译使用。
 
