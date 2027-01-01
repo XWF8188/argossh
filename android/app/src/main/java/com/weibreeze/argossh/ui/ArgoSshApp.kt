@@ -8,8 +8,10 @@ import android.os.Handler
 import android.os.PersistableBundle
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +77,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.weibreeze.argossh.core.CommandBuilder
@@ -1066,36 +1070,129 @@ private fun ServerList(
             }
         }
         items(servers, key = { it.id }) { server ->
-            SectionCard(server.displayName) {
-                Text(
-                    "${server.username}@${server.host}:${server.port}",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                when {
-                    probing[server.id] == true -> Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在探测状态…")
-                    }
-                    statuses[server.id] != null -> StatusSummary(statuses.getValue(server.id))
-                    errors[server.id] != null -> Text(
-                        errors.getValue(server.id),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    else -> Text("尚未探测")
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onOpen(server) }) { Text("部署") }
-                    OutlinedButton(onClick = { onProbe(server) }) { Text("刷新") }
-                    OutlinedButton(onClick = { onEdit(server) }) { Text("编辑") }
-                }
-            }
+            ServerCard(
+                server = server,
+                status = statuses[server.id],
+                error = errors[server.id],
+                probing = probing[server.id] == true,
+                onOpen = { onOpen(server) },
+                onEdit = { onEdit(server) },
+                onProbe = { onProbe(server) }
+            )
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/**
+ * Server list card (Wentao 2027-01-01 layout): left column name over
+ * address, right column status dot + label over latency, both columns
+ * top-aligned so long names/addresses ellipsize instead of squeezing
+ * the status column. Whole card opens deploy, long-press edits; the
+ * action row keeps the explicit entries. Latency has no data source
+ * yet (the status probe sleeps 1s for CPU sampling, so its elapsed
+ * time is not latency), so the slot shows a fixed placeholder that
+ * keeps the card height stable until TCP-connect timing lands.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ServerCard(
+    server: ServerProfile,
+    status: ServerStatus?,
+    error: String?,
+    probing: Boolean,
+    onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onProbe: () -> Unit
+) {
+    val (dotColor, statusText) = when {
+        probing -> Color(0xFFF2C94C) to "探测中"
+        status != null -> Color(0xFF34C759) to "在线"
+        error != null -> MaterialTheme.colorScheme.error to "离线"
+        else -> MaterialTheme.colorScheme.onSurfaceVariant to "未探测"
+    }
+    GlassCard(
+        modifier = Modifier
+            .padding(
+                horizontal = GlassTokens.pagePadding,
+                vertical = GlassTokens.cardGap / 2
+            )
+            .combinedClickable(onClick = onOpen, onLongClick = onEdit)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    server.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "${server.username}@${server.host}:${server.port}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(
+                modifier = Modifier.width(76.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        statusText,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "延迟 — ms",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(Modifier.height(GlassTokens.rowGap))
+        when {
+            probing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("正在探测状态…")
+            }
+            status != null -> StatusSummary(status)
+            error != null -> Text(error, color = MaterialTheme.colorScheme.error)
+            else -> Text(
+                "尚未探测",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onOpen) { Text("部署") }
+            OutlinedButton(onClick = onProbe) { Text("刷新") }
+            OutlinedButton(onClick = onEdit) { Text("编辑") }
+        }
     }
 }
 
