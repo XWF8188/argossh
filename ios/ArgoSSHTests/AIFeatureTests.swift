@@ -1436,7 +1436,7 @@ final class AIFeatureTests: XCTestCase {
     }
 
     @MainActor
-    func testRestoreInvalidatesInFlightSaveAndDeferredDirtyWins() {
+    func testRestoreInvalidatesInFlightSaveAndDeferredDirtyWins() async {
         let suite = "restore-save-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1458,7 +1458,7 @@ final class AIFeatureTests: XCTestCase {
         store.reloadFromDefaults()
         let deadline = Date().addingTimeInterval(3)
         while Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(store.conversations.first?.id, restored.id)
         XCTAssertEqual(AIStore(defaults: defaults)
@@ -1475,7 +1475,7 @@ final class AIFeatureTests: XCTestCase {
         while Date() < deadline2,
               !AIStore(defaults: defaults).conversations
                 .contains(where: { $0.id == newer.id }) {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertTrue(AIStore(defaults: defaults).conversations
             .contains(where: { $0.id == newer.id }))
@@ -1559,7 +1559,7 @@ final class AIFeatureTests: XCTestCase {
     }
 
     @MainActor
-    func testDeferredSaveWritesSnapshotInBackground() {
+    func testDeferredSaveWritesSnapshotInBackground() async {
         let suite = "deferred-save-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1574,7 +1574,7 @@ final class AIFeatureTests: XCTestCase {
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline,
               AIStore(defaults: defaults).conversations.isEmpty {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.id,
                        conversation.id)
