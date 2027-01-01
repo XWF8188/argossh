@@ -86,8 +86,10 @@ import com.weibreeze.argossh.core.CommandParser
 import com.weibreeze.argossh.core.DeployConfig
 import com.weibreeze.argossh.core.DeployInterlocks
 import com.weibreeze.argossh.core.LinkExtractor
+import com.weibreeze.argossh.core.LatencyResult
 import com.weibreeze.argossh.core.ProtocolCatalog
 import com.weibreeze.argossh.core.ServerProfile
+import com.weibreeze.argossh.core.TcpLatency
 import com.weibreeze.argossh.ai.AiSettings
 import com.weibreeze.argossh.ai.AiStore
 import com.weibreeze.argossh.core.ServerStatus
@@ -275,6 +277,7 @@ private fun ArgoSshRoot(
     var notice by remember { mutableStateOf("") }
 
     val statuses = remember { mutableStateMapOf<String, ServerStatus>() }
+    val latencies = remember { mutableStateMapOf<String, LatencyResult>() }
     val statusErrors = remember { mutableStateMapOf<String, String>() }
     val probing = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -357,6 +360,25 @@ private fun ArgoSshRoot(
         }
         probing[server.id] = true
         probeExecutor.execute {
+            // Real TCP connect timing for the card latency slot, before
+            // SSH. The probe command sleeps 1s for CPU sampling, so its
+            // elapsed time must never stand in for latency. A failed
+            // connect means SSH to the same host:port cannot succeed
+            // either, so report and stop instead of waiting twice.
+            val latency = TcpLatency.measure(server.host, server.port)
+            mainHandler.post { latencies[server.id] = latency }
+            if (latency !is LatencyResult.Measured) {
+                mainHandler.post {
+                    statusErrors[server.id] = when (latency) {
+                        LatencyResult.Timeout ->
+                            "连接 ${server.host}:${server.port} 超时，服务器离线或端口未开放"
+                        else ->
+                            "无法连接 ${server.host}:${server.port}，服务器离线或端口未开放"
+                    }
+                    probing[server.id] = false
+                }
+                return@execute
+            }
             val service = newSshService()
             try {
                 val result = service.runCommand(
@@ -570,6 +592,7 @@ private fun ArgoSshRoot(
                 Screen.SERVERS -> ServerList(
                     servers = servers,
                     statuses = statuses,
+                    latencies = latencies,
                     errors = statusErrors,
                     probing = probing,
                     onAdd = {
@@ -660,6 +683,7 @@ private fun ArgoSshRoot(
                                         store.forgetHostKey(target.host, target.port)
                                     }
                                     statuses.remove(target.id)
+                                    latencies.remove(target.id)
                                     statusErrors.remove(target.id)
                                     notice = "服务器已删除"
                                     screen = Screen.SERVERS
@@ -1036,6 +1060,7 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 private fun ServerList(
     servers: List<ServerProfile>,
     statuses: Map<String, ServerStatus>,
+    latencies: Map<String, LatencyResult>,
     errors: Map<String, String>,
     probing: Map<String, Boolean>,
     onAdd: () -> Unit,
@@ -1073,6 +1098,7 @@ private fun ServerList(
             ServerCard(
                 server = server,
                 status = statuses[server.id],
+                latency = latencies[server.id],
                 error = errors[server.id],
                 probing = probing[server.id] == true,
                 onOpen = { onOpen(server) },
@@ -1089,16 +1115,17 @@ private fun ServerList(
  * address, right column status dot + label over latency, both columns
  * top-aligned so long names/addresses ellipsize instead of squeezing
  * the status column. Whole card opens deploy, long-press edits; the
- * action row keeps the explicit entries. Latency has no data source
- * yet (the status probe sleeps 1s for CPU sampling, so its elapsed
- * time is not latency), so the slot shows a fixed placeholder that
- * keeps the card height stable until TCP-connect timing lands.
+ * action row keeps the explicit entries. Latency is a real TCP
+ * connect timing measured during the status probe (see TcpLatency);
+ * before the first probe, and on timeout/failure, the slot shows a
+ * fixed placeholder so the card height never jumps.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ServerCard(
     server: ServerProfile,
     status: ServerStatus?,
+    latency: LatencyResult?,
     error: String?,
     probing: Boolean,
     onOpen: () -> Unit,
@@ -1164,7 +1191,7 @@ private fun ServerCard(
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "延迟 — ms",
+                    latency?.cardText ?: "延迟 — ms",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
