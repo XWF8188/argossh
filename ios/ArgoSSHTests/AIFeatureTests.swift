@@ -1550,11 +1550,23 @@ final class AIFeatureTests: XCTestCase {
         var conversation = AIConversation()
         conversation.messages = [AIMessage(role: .user, content: "置顶测试")]
         store.upsertConversation(conversation)
+        // 等异步落盘完成再同步置顶：同步 save() 等写锁时与
+        // 在途异步写互等会死锁（CI 三轮挂超 1 分钟被剔除；
+        // 改名测试同理先等 hasPendingSave 清空）
+        func waitSaveSettled() async {
+            let deadline = Date().addingTimeInterval(10)
+            while store.hasPendingSave, Date() < deadline {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertFalse(store.hasPendingSave)
+        }
+        await waitSaveSettled()
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: true))
         assertPinned(true)
         // 引擎旧副本未置顶，落盘不覆盖库里的置顶状态
         store.upsertConversation(conversation)
         XCTAssertEqual(store.conversations.first?.isPinned, true)
+        await waitSaveSettled()
         assertPinned(true)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: false))
         XCTAssertNil(store.conversations.first?.pinnedAt)
