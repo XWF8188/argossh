@@ -1540,30 +1540,25 @@ final class AIFeatureTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AIStore(defaults: defaults)
-        // 落盘异步化：flush 后轮询 defaults 落达再重读断言，
-        // 异步让出主 actor，不等在途标记（标记清位时序
-        // 与落达不一致时等待会挂到测试超时）
-        func waitPinned(_ expected: Bool) async {
-            store.flushPendingSave()
-            let deadline = Date().addingTimeInterval(10)
-            while Date() < deadline,
-                  AIStore(defaults: defaults).conversations.first?.isPinned != expected {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
+        // 置顶/取消置顶走同步 save()：返回时已落盘，且代次
+        // 递增作废在途旧异步写、写锁保顺序，重读断言确定
+        // 成立。不 flush 不轮询——flush 的后台保活与轮询重建
+        // store 曾在 CI 挂住本测试被剔除（205 测试全过仍判失败）。
+        func assertPinned(_ expected: Bool) {
             XCTAssertEqual(AIStore(defaults: defaults).conversations.first?.isPinned, expected)
         }
         var conversation = AIConversation()
         conversation.messages = [AIMessage(role: .user, content: "置顶测试")]
         store.upsertConversation(conversation)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: true))
-        await waitPinned(true)
+        assertPinned(true)
         // 引擎旧副本未置顶，落盘不覆盖库里的置顶状态
         store.upsertConversation(conversation)
         XCTAssertEqual(store.conversations.first?.isPinned, true)
-        await waitPinned(true)
+        assertPinned(true)
         XCTAssertTrue(store.setConversationPinned(id: conversation.id, pinned: false))
         XCTAssertNil(store.conversations.first?.pinnedAt)
-        await waitPinned(false)
+        assertPinned(false)
         XCTAssertFalse(store.setConversationPinned(id: UUID(), pinned: true))
     }
     @MainActor
